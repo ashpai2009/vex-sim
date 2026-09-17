@@ -8,15 +8,15 @@ set(VEXSIM_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/.deps" CACHE PATH "Local dependenci
 if(NOT APPLE)
   message(FATAL_ERROR "V0 dependency bootstrap currently targets macOS")
 endif()
-set(MUJOCO_FRAMEWORK "${VEXSIM_DEPS}/mujoco.framework")
-if(NOT EXISTS "${MUJOCO_FRAMEWORK}/Versions/A/libmujoco.3.3.7.dylib")
+set(MUJOCO_FRAMEWORK "${VEXSIM_DEPS}/mujoco-3.4.0/mujoco.framework")
+if(NOT EXISTS "${MUJOCO_FRAMEWORK}/Versions/A/libmujoco.3.4.0.dylib")
   message(FATAL_ERROR "MuJoCo missing. Run ./tools/bootstrap-macos.sh first.")
 endif()
 add_library(mujoco_native SHARED IMPORTED GLOBAL)
 set_target_properties(mujoco_native PROPERTIES
-  IMPORTED_LOCATION "${MUJOCO_FRAMEWORK}/Versions/A/libmujoco.3.3.7.dylib"
-  INTERFACE_INCLUDE_DIRECTORIES "${VEXSIM_DEPS}/include")
-set(CMAKE_BUILD_RPATH "${VEXSIM_DEPS}")
+  IMPORTED_LOCATION "${MUJOCO_FRAMEWORK}/Versions/A/libmujoco.3.4.0.dylib"
+  INTERFACE_INCLUDE_DIRECTORIES "${VEXSIM_DEPS}/include-3.4.0")
+set(CMAKE_BUILD_RPATH "${VEXSIM_DEPS}/mujoco-3.4.0")
 add_library(vexsim_config src/config.cpp src/field.cpp src/override_geometry.cpp)
 target_include_directories(vexsim_config PUBLIC include PRIVATE "${VEXSIM_DEPS}/json")
 target_compile_options(vexsim_config PRIVATE -Wall -Wextra -Wpedantic)

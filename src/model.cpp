@@ -67,7 +67,7 @@ std::string make_model(const Config& c) {
     << "<visual><global fovy='50'/><quality shadowsize='2048' numslices='40' numstacks='12' numquads='8'/>"
     << "<headlight ambient='.25 .25 .28' diffuse='.22 .22 .24' specular='.25 .25 .25'/></visual>"
     << "<option timestep='" << c.timestep_s << "' gravity='0 0 " << -c.gravity_m_s2
-    << "' integrator='implicitfast' cone='elliptic' iterations='"<<(c.has_field&&c.field.game=="Override"?40:100)<<"' tolerance='"<<(c.has_field&&c.field.game=="Override"?"1e-6":"1e-10")<<"'/>"
+    << "' integrator='implicitfast' cone='elliptic' iterations='"<<(c.has_field&&c.field.game=="Override"?40:100)<<"' tolerance='"<<(c.has_field&&c.field.game=="Override"?"1e-6":"1e-10")<<"'>"<<(c.has_field&&c.field.game=="Override"?"<flag sleep='enable'/>":"")<<"</option>"
     << "<default><geom solref='" << c.contact_time_s << " 1' friction='" << c.collision_friction
     << " 0.005 0.0001'/></default><asset>"
     << "<texture name='floor_tex' type='2d' builtin='flat' rgb1='.4 .4 .4' width='512' height='512'/>"
@@ -90,7 +90,7 @@ std::string make_model(const Config& c) {
   const double yaw = radians(c.start_heading_deg);
   double chassis_rollers=0;for(const auto& r:c.rollers)if(r.parent=="chassis")chassis_rollers+=r.mass_kg;
   const double mass = c.mass_kg - 4 * c.wheel_mass_kg - (c.lift.enabled?c.lift.carriage_mass_kg:0) - chassis_rollers;
-  x << "<body name='chassis' pos='" << c.start_x_m << ' ' << c.start_y_m << ' ' << c.start_z_m
+  x << "<body name='chassis' sleep='never' pos='" << c.start_x_m << ' ' << c.start_y_m << ' ' << c.start_z_m
     << "' quat='" << std::cos(yaw / 2) << " 0 0 " << std::sin(yaw / 2) << "'><freejoint name='chassis_free'/>"
     << "<inertial pos='" << c.com_offset_m[0] << ' ' << c.com_offset_m[1] << ' ' << c.com_offset_m[2]
     << "' mass='" << mass << "' diaginertia='"

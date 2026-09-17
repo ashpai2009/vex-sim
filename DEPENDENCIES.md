@@ -1,6 +1,6 @@
 # Pinned dependencies
 
-- MuJoCo 3.3.7 official macOS universal2 framework (Apache-2.0). SHA256: `0076e4629f9ad482ef99d968a4ef2888bde9f30cf5726dd15027b614557ec7ba`.
+- MuJoCo 3.4.0 official macOS universal2 framework (Apache-2.0). SHA256: `4697ccedc9e92135f5aae758458588801141efc78a9c92c699ed9df8d7b498e0`.
 - GLFW 3.4 source archive (zlib). SHA256: `c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01`.
 - nlohmann/json 3.11.3 single header (MIT). SHA256: `9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6`.
 

@@ -164,8 +164,12 @@ int main(int argc, char** argv) {
         "structures":[{"name":"loader","shape":"override_loader","position_m":[-1,-0.8,0],"size_m":[0.095,0.1021,0.365]}]})";
       Simulation sim(load_config(write_profile(field,"")));
       require(sim.match_stock(0,false)==1,"one reserved red Pin");
+      const int reserve=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+      require(sim.model()->opt.enableflags & mjENBL_SLEEP,"Override enables sleeping");
+      require(sim.data()->body_awake[reserve]==mjS_ASLEEP,"off-field stock starts asleep");
       require(!sim.introduce_match_load(-1,false),"invalid Loader refused");
       require(sim.introduce_match_load(0,false),"Pin introduced from above");
+      require(sim.data()->body_awake[reserve]==mjS_AWAKE,"loading wakes stock before gravity integration");
       require(sim.match_stock(0,false)==0 && !sim.introduce_match_load(0,false),"stock cannot be reused");
       for(int i=0;i<400;++i)sim.step({});
       const int body=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");

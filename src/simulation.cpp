@@ -229,7 +229,7 @@ void Simulation::step(Command command) {
     wheels_[i].torque_nm = motor_torque(config_, voltages_[i], data_->qvel[dof_[i]], brake_, config_.wheel_motors[i]);
     data_->qfrc_applied[dof_[i]] = wheels_[i].torque_nm;
   }
-  for(size_t i=0;i<piece_active_.size();++i)if(!piece_active_[i])
+  for(size_t i=0;i<piece_active_.size();++i)if(!piece_active_[i] && !(model_->opt.enableflags & mjENBL_SLEEP))
     data_->qfrc_applied[piece_dof_[i]+2]+=model_->body_mass[piece_body_[i]]*config_.gravity_m_s2;
   for(size_t i=0;i<loader_dof_.size();++i){const int d=loader_dof_[i],q=loader_qpos_[i];
     data_->qfrc_applied[d]+=std::clamp(.3*config_.gravity_m_s2+180*(loader_target_[i]-data_->qpos[q])-14*data_->qvel[d],-30.,30.);}
@@ -245,11 +245,13 @@ void Simulation::step(Command command) {
   apply_contacts();
   mj_step2(model_.get(), data_.get());
   capture_loads();
-  update_score();
   ++ticks_;
-  // Refresh transforms for rendering/telemetry after integration. Captured loads
-  // still come from the completed split step, not this auxiliary forward solve.
-  mj_forward(model_.get(), data_.get());
+  // Rendering needs current poses, not a second collision detection and force solve.
+  // Contacts/loads retain the completed physics step; step1 refreshes them next tick.
+  mj_kinematics(model_.get(), data_.get());
+  mj_comPos(model_.get(), data_.get());
+  mj_camlight(model_.get(), data_.get());
+  update_score();
   for (int i = 0; i < model_->nq; ++i)
     if (!std::isfinite(data_->qpos[i])) throw std::runtime_error("Non-finite physics state; check profile/timestep");
   for (int i = 0; i < mjNWARNING; ++i)

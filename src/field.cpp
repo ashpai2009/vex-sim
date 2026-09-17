@@ -273,7 +273,7 @@ std::string field_mjcf(const Field& field) {
       const double py=piece.match_load?5+.15*(i/8):piece.position_m[1];
       const double pz=piece.match_load?-5:piece.position_m[2]+height;
       x<<"<body name='piece"<<i<<"' pos='"<<px<<' '<<py<<' '<<pz
-       <<"' euler='"<<roll<<" 0 "<<yaw<<"'><freejoint name='piece"<<i<<"_free'/>"
+       <<"' sleep='"<<(piece.match_load?"init":"allowed")<<"' euler='"<<roll<<" 0 "<<yaw<<"'><freejoint name='piece"<<i<<"_free'/>"
        <<"<inertial pos='0 0 0' mass='"<<type.mass_kg<<"' diaginertia='"<<type.mass_kg*(3*type.radius_m*type.radius_m+type.height_m*type.height_m)/12<<' '
        <<type.mass_kg*(3*type.radius_m*type.radius_m+type.height_m*type.height_m)/12<<' '<<type.mass_kg*type.radius_m*type.radius_m/2<<"'/>"
        <<override_piece(type,piece)<<"</body>";continue;

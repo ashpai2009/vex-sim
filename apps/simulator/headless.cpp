@@ -69,6 +69,8 @@ int main(int argc, char** argv) {
     }
     const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
     const auto s = sim.state();
+    if(sim.model()->opt.enableflags & mjENBL_SLEEP)
+      std::cout << "awake_trees=" << sim.data()->ntree_awake << " of " << sim.model()->ntree << "\n";
     if (config.lift.enabled)
       std::cout << "lift=" << s.mechanisms.lift_height_m << "m claw=" << s.mechanisms.claw_angle_deg
         << "deg held=" << s.mechanisms.held << '\n';
