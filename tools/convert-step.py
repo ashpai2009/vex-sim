@@ -16,6 +16,8 @@ from pathlib import Path
 
 from OCP.BRep import BRep_Tool
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.BRepGProp import BRepGProp
+from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Quantity import Quantity_ColorRGBA
 from OCP.STEPCAFControl import STEPCAFControl_Reader
@@ -98,7 +100,7 @@ def finite_positive(value):
     return result
 
 
-def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24):
+def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24, skip_unmeshed_below_mm2=0.):
     source = Path(source).resolve(strict=True)
     output = Path(output)
     if output.exists():
@@ -106,7 +108,8 @@ def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24):
     if source.suffix.lower() not in ('.step', '.stp'):
         raise ValueError('source must be a STEP file')
     if not (math.isfinite(linear_mm) and linear_mm > 0 and
-            math.isfinite(angular_deg) and 0 < angular_deg <= 90 and 1 <= max_materials <= 32):
+            math.isfinite(angular_deg) and 0 < angular_deg <= 90 and 1 <= max_materials <= 32 and
+            math.isfinite(skip_unmeshed_below_mm2) and 0 <= skip_unmeshed_below_mm2 <= 1.):
         raise ValueError('invalid tessellation/material limits')
     print('Reading STEP...', flush=True)
     reader = STEPCAFControl_Reader()
@@ -130,7 +133,7 @@ def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24):
         mesh = BRepMesh_IncrementalMesh(shape, linear_mm, False, math.radians(angular_deg), True)
         if not mesh.IsDone():
             raise ValueError('tessellation failed: ' + '/'.join(branch))
-        component = {'id': number, 'name': branch[-1], 'path': branch,
+        component = {'id': number, 'name': branch[-1], 'path': branch, 'zero_area_faces': 0, 'unmeshed_face_areas_mm2': [],
                      'triangles': 0, 'bounds_m': [[math.inf] * 3, [-math.inf] * 3]}
         transform = placement.Transformation()
         component['transform_mm'] = [[transform.Value(row, col) for col in range(1, 5)] for row in range(1, 4)]
@@ -140,7 +143,22 @@ def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24):
             location = TopLoc_Location()
             tri = BRep_Tool.Triangulation_s(face, location)
             if tri is None or tri.NbTriangles() == 0:
-                raise ValueError('face has no triangulation: ' + '/'.join(branch))
+                properties = GProp_GProps()
+                BRepGProp.SurfaceProperties_s(face, properties)
+                area = properties.Mass()
+                if math.isfinite(area) and area <= 1e-6:
+                    component['zero_area_faces'] += 1
+                    explorer.Next()
+                    continue
+                # Retry small/sliver faces independently at a tighter tolerance.
+                BRepMesh_IncrementalMesh(face, linear_mm / 10, False, math.radians(angular_deg) / 2, False)
+                tri = BRep_Tool.Triangulation_s(face, location)
+                if tri is None or tri.NbTriangles() == 0:
+                    if math.isfinite(area) and 0 < area <= skip_unmeshed_below_mm2:
+                        component['unmeshed_face_areas_mm2'].append(area)
+                        explorer.Next()
+                        continue
+                    raise ValueError(f'face has no triangulation (area {area:.9g} mm^2): ' + '/'.join(branch))
             if not tri.HasNormals():
                 tri.ComputeNormals()
             color = tuple(round(v, 6) for v in source_color(colors, shapes=(face,), default=inherited))
@@ -214,7 +232,8 @@ def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24):
                 'source_sha256': source_hash,
                 'converter': 'vexsim convert-step.py v1', 'cadquery_ocp': version('cadquery-ocp-novtk'),
                 'system_unit': 'millimeter', 'output_unit': 'meter',
-                'tessellation': {'linear_mm': linear_mm, 'angular_deg': angular_deg},
+                'tessellation': {'linear_mm': linear_mm, 'angular_deg': angular_deg,
+                                 'skip_unmeshed_below_mm2': skip_unmeshed_below_mm2},
                 'bounds_m': [bounds_min, bounds_max], 'components': components,
                 'triangles': sum(c['triangles'] for c in components), 'mesh_bytes': byte_total,
                 'visual_meshes': assets,
@@ -224,6 +243,9 @@ def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24):
     print(f'Exported {len(components)} parts, {manifest["triangles"]:,} triangles, '
           f'{len(assets)} materials, {byte_total / 1024**2:.1f} MiB', flush=True)
     print('Bounds (m):', manifest['bounds_m'], flush=True)
+    missing = [area for c in components for area in c['unmeshed_face_areas_mm2']]
+    if missing:
+        print(f'WARNING: explicitly omitted {len(missing)} unmeshable tiny faces, total {sum(missing):.6g} mm^2; see component inventory', flush=True)
     return manifest
 
 
@@ -234,8 +256,10 @@ def main():
     parser.add_argument('--linear-mm', type=finite_positive, default=.25)
     parser.add_argument('--angular-deg', type=finite_positive, default=15.)
     parser.add_argument('--max-materials', type=int, default=24)
+    parser.add_argument('--skip-unmeshed-below-mm2', type=float, default=0.,
+                        help='explicitly omit and inventory failed visual sliver faces up to this area (0..1 mm^2, default strict)')
     args = parser.parse_args()
-    convert(args.source, args.output, args.linear_mm, args.angular_deg, args.max_materials)
+    convert(args.source, args.output, args.linear_mm, args.angular_deg, args.max_materials, args.skip_unmeshed_below_mm2)
 
 
 if __name__ == '__main__':

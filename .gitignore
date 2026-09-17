@@ -6,3 +6,5 @@
 **/local-assets/
 *.csv
 .DS_Store
+__pycache__/
+*.pyc
