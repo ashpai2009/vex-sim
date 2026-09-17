@@ -5,7 +5,7 @@ Build a native, measurable VEX V5 simulator in small working slices. The supplie
 ## Commit milestones
 
 - [x] M0: inspect repository/toolchain, document architecture and physics plan.
-- [ ] M1: reproducible C++20/CMake build, native MuJoCo, validated versioned robot profile.
+- [x] M1: reproducible C++20/CMake build, native MuJoCo, validated versioned robot profile. Native gravity smoke test and profile tests pass on Intel macOS.
 - [ ] M2: headless free-body simulation, articulated wheel inertia, voltage-driven motors, contact-limited directional traction, CSV telemetry.
 - [ ] M3: GLFW window, field/perimeter, keyboard input, camera, telemetry, pause/step/reset.
 - [ ] M4: physics/configuration regression tests, timestep comparison, runtime verification, exact build instructions.
