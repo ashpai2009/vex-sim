@@ -59,7 +59,8 @@ static std::string flex_rollers(const Config& c,const std::string& parent){
   return x.str();
 }
 std::string make_model(const Config& c) {
-  const auto robot=has_mesh(c,"chassis")?VisualParts{}:robot_visuals(c);
+  const bool cad_robot=has_mesh(c,"chassis");
+  const auto robot=cad_robot?VisualParts{}:robot_visuals(c);
   std::ostringstream x;
   x.imbue(std::locale::classic()); x << std::setprecision(17);
   x << "<mujoco model='vexsim'><compiler angle='radian'/>"
@@ -144,7 +145,7 @@ std::string make_model(const Config& c) {
         << stage_mass*height*height/12 << ' ' << stage_mass*height*height/12 << ' ' << stage_mass*.001 << "'/>";
       x << mesh_geoms(c,"lift_stage"+std::to_string(i));
       for(int side=-1;side<=1;side+=2)
-        if(!has_mesh(c,"lift_stage"+std::to_string(i)))
+        if(!cad_robot && !has_mesh(c,"lift_stage"+std::to_string(i)))
         x << "<geom name='lift_stage" << i << "_rail" << (side>0?1:0) << "' type='box' pos='"
           << side*(l.size_m[0]/2+.006+.008*i) << " 0 " << height/2 << "' size='.007 .018 " << height/2
           << "' rgba='" << (.74-.04*i) << ' ' << (.76-.04*i) << ' ' << (.79-.04*i)
@@ -161,7 +162,7 @@ std::string make_model(const Config& c) {
       << mass*(l.size_m[0]*l.size_m[0]+l.size_m[1]*l.size_m[1])/12 << "'/>"
       << (has_mesh(c,"lift")?mesh_geoms(c,"lift")
           :"<geom name='lift_carriage' type='box' size='"+format(l.size_m[0]/2)+" "+format(l.size_m[1]/2)+" "
-           +format(l.size_m[2]/2)+"' rgba='.62 .64 .68 1' material='aluminum' contype='4' conaffinity='5' mass='0' group='1'/>");
+           +format(l.size_m[2]/2)+"' rgba='.62 .64 .68 1' material='aluminum' contype='4' conaffinity='5' mass='0' group='"+(cad_robot?"3":"1")+"'/>");
     if(has_mesh(c,"lift"))x<<"<geom name='lift_collision' type='box' size='"<<l.size_m[0]/2<<' '<<l.size_m[1]/2<<' '<<l.size_m[2]/2<<"' contype='4' conaffinity='17' mass='0' group='3'/>";
     if(c.claw.enabled){
       const auto& w=c.claw;
@@ -179,8 +180,8 @@ std::string make_model(const Config& c) {
         // Mouth opens along +Y at 0 degrees, and points at the floor at -90.
         << (has_mesh(c,"claw")?mesh_geoms(c,"claw")
             :"<geom name='claw_mouth' type='box' pos='0 "+format(w.length_m/2)+" 0' size='"+format(w.width_m/2)+" "
-             +format(w.length_m/2)+" .012' rgba='.85 .35 .12 1' contype='4' conaffinity='5' mass='0' group='1'/>")
-        << (has_mesh(c,"claw")?std::string{}:
+             +format(w.length_m/2)+" .012' rgba='.85 .35 .12 1' contype='4' conaffinity='5' mass='0' group='"+(cad_robot?"3":"1")+"'/>")
+        << (has_mesh(c,"claw")||cad_robot?std::string{}:
             "<geom name='claw_finger0' type='box' pos='"+format(w.width_m/2)+" "+format(w.length_m*.8)+" .03' size='.006 "
             +format(w.length_m*.2)+" .03' rgba='.85 .35 .12 1' contype='0' conaffinity='0' mass='0' group='1'/>"
             "<geom name='claw_finger1' type='box' pos='"+format(-w.width_m/2)+" "+format(w.length_m*.8)+" .03' size='.006 "

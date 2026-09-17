@@ -1,5 +1,7 @@
 #include "vexsim/override_geometry.hpp"
 #include <cmath>
+#include <array>
+#include <vector>
 #include <iomanip>
 #include <locale>
 #include <sstream>
@@ -13,6 +15,7 @@ std::string color(const std::string& name){
   if(name=="red")return ".82 .055 .09 1";
   if(name=="blue")return ".025 .46 .75 1";
   if(name=="yellow")return ".96 .83 .045 1";
+  if(name=="gray")return ".30 .32 .34 1";
   if(name=="clear")return ".72 .83 .89 .27";
   return ".16 .17 .19 1";
 }
@@ -30,6 +33,52 @@ std::string mesh(const std::string& name,double bottom,double top,double z0,doub
   }
   s<<"'/>";return s.str();
 }
+std::string pin_visual_mesh(const std::string& name,bool upper){
+  using Vertex=std::array<double,3>;using Face=std::array<int,3>;
+  std::vector<Vertex> vertices;std::vector<Face> faces;
+  auto vertex=[&](Vertex p){vertices.push_back(p);return static_cast<int>(vertices.size()-1);};
+  auto face=[&](int a,int b,int c){faces.push_back({a,b,c});};
+  constexpr int sides=12;const double z[4]={0,.008,.066313,.0825},r[4]={.04015,.0298,.0178,.0178};
+  for(int level=0;level<4;++level){const int source=upper?level:3-level;
+    for(int i=0;i<sides;++i){const double a=2*pi*i/sides+pi/sides;vertex({r[source]*std::cos(a),r[source]*std::sin(a),(upper?1:-1)*z[source]});}}
+  for(int level=0;level<3;++level)for(int i=0;i<sides;++i){const int a=level*sides+i,b=level*sides+(i+1)%sides;
+    face(a,b,b+sides);face(a,b+sides,a+sides);}
+  const int bottom=vertex({0,0,upper?0:-.0825}),top=vertex({0,0,upper?.0825:0});
+  for(int i=0;i<sides;++i){const int j=(i+1)%sides;face(bottom,j,i);face(top,3*sides+i,3*sides+j);}
+  // Six smooth capped ribs, batched with the tapered shaft in the same colored half.
+  constexpr int rib_sides=16;constexpr double radius=.0012;
+  for(int rib=0;rib<6;++rib){const double a=2*pi*rib/6,sign=upper?1:-1;
+    Vertex p0{.0188*std::cos(a),.0188*std::sin(a),sign*.066},p1{.031*std::cos(a),.031*std::sin(a),sign*.010};
+    Vertex u{},v{-std::sin(a),std::cos(a),0};double length=0;
+    for(int k=0;k<3;++k){u[k]=p1[k]-p0[k];length+=u[k]*u[k];}length=std::sqrt(length);for(auto& q:u)q/=length;
+    Vertex w{u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]};
+    auto point=[&](const Vertex& center,double axial,double radial,double theta){Vertex p{};for(int k=0;k<3;++k)p[k]=center[k]+axial*u[k]+radial*(v[k]*std::cos(theta)+w[k]*std::sin(theta));return p;};
+    const int pole0=vertex(point(p0,-radius,0,0)),first=static_cast<int>(vertices.size());
+    for(int ring=0;ring<8;++ring){const double phi=(ring<4?ring-3:ring-4)*pi/8;
+      for(int i=0;i<rib_sides;++i)vertex(point(ring<4?p0:p1,radius*std::sin(phi),radius*std::cos(phi),2*pi*i/rib_sides));}
+    const int pole1=vertex(point(p1,radius,0,0));
+    for(int i=0;i<rib_sides;++i){const int j=(i+1)%rib_sides;
+      face(pole0,first+j,first+i);face(first+7*rib_sides+i,first+7*rib_sides+j,pole1);
+      for(int ring=0;ring<7;++ring){const int b=first+ring*rib_sides;face(b+i,b+j,b+rib_sides+j);face(b+i,b+rib_sides+j,b+rib_sides+i);}}
+  }
+  auto s=stream();s<<"<mesh name='"<<name<<"' vertex='";
+  for(const auto& p:vertices)s<<p[0]<<' '<<p[1]<<' '<<p[2]<<' ';
+  s<<"' face='";for(const auto& f:faces)s<<f[0]<<' '<<f[1]<<' '<<f[2]<<' ';s<<"'/>";return s.str();
+}
+// Explicit faces preserve the hole in a single render mesh; a convex hull would fill it.
+std::string cup_visual_mesh(const std::string& name,bool upper){
+  constexpr int n=16;auto s=stream();s<<"<mesh name='"<<name<<"' vertex='";
+  const double radii[4]={upper?.0295:.0401,upper?.0401:.0295,upper?.028:.0386,upper?.0386:.028};
+  for(int ring=0;ring<4;++ring)for(int i=0;i<n;++i){const double a=2*pi*i/n+pi/n;
+    s<<radii[ring]*std::cos(a)<<' '<<radii[ring]*std::sin(a)<<' '<<((ring%2)?(upper?.08225:0):(upper?0:-.08225))<<' ';}
+  s<<"' face='";
+  for(int i=0;i<n;++i){const int j=(i+1)%n;
+    s<<i<<' '<<j<<' '<<n+j<<' '<<i<<' '<<n+j<<' '<<n+i<<' '
+     <<2*n+i<<' '<<3*n+j<<' '<<2*n+j<<' '<<2*n+i<<' '<<3*n+i<<' '<<3*n+j<<' '
+     <<i<<' '<<2*n+i<<' '<<2*n+j<<' '<<i<<' '<<2*n+j<<' '<<j<<' '
+     <<n+i<<' '<<n+j<<' '<<3*n+j<<' '<<n+i<<' '<<3*n+j<<' '<<3*n+i<<' ';}
+  s<<"'/>";return s.str();
+}
 std::string geom(const std::string& mesh_name,const std::string& rgba,const std::string& extra=""){
   return "<geom type='mesh' mesh='"+mesh_name+"' rgba='"+rgba+"' contype='16' conaffinity='31' condim='3' mass='0' group='1' "+extra+"/>";
 }
@@ -45,8 +94,8 @@ std::string override_assets(){
     const double z[4]={0,.008,.066313,.0825},r[4]={.04015,.0298,.0178,.0178};
     for(int i=0;i<3;++i){const double lo=half?z[i]:-z[i+1],hi=half?z[i+1]:-z[i];
       s<<mesh("ov_pin"+std::to_string(half)+"_"+std::to_string(i),half?r[i]:r[i+1],half?r[i+1]:r[i],lo,hi,12);}
-    for(int i=0;i<16;++i){s<<mesh("ov_cup"+std::to_string(half)+"_"+std::to_string(i),half?.0295:.0401,half?.0401:.0295,
-      half?0:-.08225,half?.08225:0,16,i,half?.028:.0386,half?.0386:.028);}
+    s<<pin_visual_mesh("ov_pin_visual"+std::to_string(half),half!=0);
+    s<<cup_visual_mesh("ov_cup_visual"+std::to_string(half),half!=0);
     (void)sign;
   }
   for(int i=0;i<8;++i)s<<mesh("ov_goal_"+std::to_string(i),.07712,.04806,0,.0825,8,i,.03005/std::cos(pi/8),.03005/std::cos(pi/8));
@@ -65,21 +114,15 @@ std::string override_piece(const PieceType& type,const PieceInstance& piece){
   auto s=stream();
   if(type.shape=="override_pin"){
     for(int half=0;half<2;++half){const auto rgba=color(half?piece.top_color:piece.bottom_color);
-      for(int i=0;i<3;++i)s<<geom("ov_pin"+std::to_string(half)+"_"+std::to_string(i),rgba);
-      for(int i=0;i<6;++i){const double a=2*pi*i/6,sign=half?1:-1;
-        s<<"<geom type='capsule' fromto='"<<.0188*std::cos(a)<<' '<<.0188*std::sin(a)<<' '<<sign*.066<<' '
-          <<.031*std::cos(a)<<' '<<.031*std::sin(a)<<' '<<sign*.010<<"' size='.0012' rgba='"<<rgba
-          <<"' contype='0' conaffinity='0' mass='0' group='2'/>";}
+      for(int i=0;i<3;++i){auto contact=geom("ov_pin"+std::to_string(half)+"_"+std::to_string(i),rgba);
+        const auto group=contact.find("group='1'");contact.replace(group,9,"group='3'");s<<contact;}
+      s<<"<geom type='mesh' mesh='ov_pin_visual"<<half<<"' rgba='"<<rgba<<"' contype='0' conaffinity='0' mass='0' group='1'/>";
     }
   }else{
     for(int half=0;half<2;++half){
       const auto rgba=color(half?"gray":"clear");
-      for(int i=0;i<16;++i){
-        auto visual=geom("ov_cup"+std::to_string(half)+"_"+std::to_string(i),rgba);
-        const auto begin=visual.find("contype='16' conaffinity='31'");
-        visual.replace(begin,std::string("contype=\'16\' conaffinity=\'31\'").size(),"contype='0' conaffinity='0'");
-        s<<visual;
-      }
+      s<<"<geom type='mesh' mesh='ov_cup_visual"<<half<<"' rgba='"<<rgba
+       <<"' contype='0' conaffinity='0' mass='0' group='1'/>";
       // Eight thin tapered wall boxes are much cheaper than 32 mesh contacts.
       // Their inner aperture stays open; render sectors retain the smooth rim.
       for(int i=0;i<8;++i){const double a=2*pi*i/8,tilt=(half?1:-1)*std::atan(.0106/.08225);
