@@ -1,0 +1,35 @@
+# Development plan
+
+Build a native, measurable VEX V5 simulator in small working slices. The supplied project brief is design input; the user's priority is realistic driving physics and frequent GitHub commits. No robot-specific behavior is claimed until measured calibration.
+
+## Commit milestones
+
+- [x] M0: inspect repository/toolchain, document architecture and physics plan.
+- [ ] M1: reproducible C++20/CMake build, native MuJoCo, validated versioned robot profile.
+- [ ] M2: headless free-body simulation, articulated wheel inertia, voltage-driven motors, contact-limited directional traction, CSV telemetry.
+- [ ] M3: GLFW window, field/perimeter, keyboard input, camera, telemetry, pause/step/reset.
+- [ ] M4: physics/configuration regression tests, timestep comparison, runtime verification, exact build instructions.
+
+Commit and push each completed milestone. Commit fixes separately when they resolve a distinct problem. Never commit build products, dependency binaries, private CAD, or generated local assets.
+
+## V0 acceptance
+
+- Build natively on this Intel Mac; design for Apple Silicon.
+- Launch a window, drive forward/strafe/turn using forces, hit a wall, reset, see live pose.
+- Physics at 500 Hz; control at 100 Hz; render independent of physics.
+- Demonstrate gravity/rest, symmetric commands, braking/coasting, traction saturation, airborne behavior, wall collision, deterministic reruns, and smaller-timestep convergence.
+- Document provisional motor/traction values and limitations honestly.
+
+## Later milestones
+
+- [ ] V1: actual robot profile, gamepads/mappings, tank drivetrain, official local Override static geometry, input replay, measured drive calibration.
+- [ ] V2: optional STEP conversion, visual/collision assets, rigid-body/joint manifest, mechanisms.
+- [ ] V3: autonomous runner, virtual sensors, perfect/noisy modes, seeded batch runs.
+- [ ] V4: limited desktop PROS facade and competition lifecycle.
+- [ ] V5: unmodified high-level LemLib proof using the facade.
+- [ ] V6: automated parameter fitting and quantified transfer accuracy.
+- [ ] V7: Override game objects, interaction physics, scoring/timers.
+
+## Accuracy gates
+
+Before calling a profile realistic, compare real/sim acceleration, steady speed, turn rate, strafe response, and stopping distance at several voltages. Separate fitting runs from validation runs. Report errors and measurement uncertainty; choose acceptable tolerances from actual practice needs. Until then, it is a physically motivated example, not a validated digital twin.

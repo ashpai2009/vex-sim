@@ -1,0 +1,6 @@
+/build*/
+/.deps/
+/assets/local/
+/assets/generated/
+*.csv
+.DS_Store
