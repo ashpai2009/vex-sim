@@ -27,7 +27,8 @@ Close an older simulator window before trying the rebuilt version. Click the new
 | 3 / 4 | Introduce a practice load through either blue Loader |
 | M / comma | Select Pin or Cup / flip the next load |
 | 5–8 | Raise / lower the corresponding Loader |
-| F / C / O | Third-person chase / orbit / overhead |
+| O | Cycle third-person chase → overhead → orbit → chase |
+| F / C | Recenter chase / field orbit |
 | P / N / R / B | Pause / step while paused / reset / brake or coast |
 | F2 / V / Esc | Toggle input mode / collision proxies / quit |
 

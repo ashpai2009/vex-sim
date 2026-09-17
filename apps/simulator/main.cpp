@@ -45,6 +45,8 @@ struct App {
   mjvCamera camera{};
   mjvOption options{};
   vexsim::ChaseCamera chase;
+  enum class View { Follow, Overhead, Orbit };
+  View view{View::Follow};
   bool keyboard_only{}, load_cups{}, flipped_load{};
   bool paused{}, single_step{}, reset_requested{}, third_person{true}, collision_shapes{};
   // Driver skills: the clock starts on the first driver input and stops the robot at zero.
@@ -58,7 +60,7 @@ struct App {
     mjv_defaultCamera(&camera); mjv_defaultOption(&options); chase.recenter(sim.state());camera=chase.view();options.geomgroup[3]=0;
   }
   void orbit() { camera.type=mjCAMERA_FREE; camera.lookat[0]=camera.lookat[1]=0;camera.lookat[2]=0;
-    camera.distance=sim.config().field_side_m*1.75;camera.azimuth=90;camera.elevation=-55;third_person=false; }
+    camera.distance=sim.config().field_side_m*1.75;camera.azimuth=90;camera.elevation=-55;third_person=false;view=View::Orbit; }
   void key(int key) {
     if(key>=GLFW_KEY_1&&key<=GLFW_KEY_4){
       const int loader=key-GLFW_KEY_1;
@@ -75,8 +77,12 @@ struct App {
       skills_remaining_s=sim.config().has_field?sim.config().field.skills_duration_s:60;}
     if(key==GLFW_KEY_B)sim.set_brake(!sim.brake());
     if(key==GLFW_KEY_C)orbit();
-    if(key==GLFW_KEY_O){orbit();camera.elevation=-90;camera.distance=sim.config().field_side_m*1.5;}
-    if(key==GLFW_KEY_F){third_person=true;chase.recenter(sim.state());camera=chase.view();}
+    if(key==GLFW_KEY_O){
+      if(view==View::Follow){orbit();view=View::Overhead;camera.elevation=-90;camera.distance=sim.config().field_side_m*1.5;}
+      else if(view==View::Overhead)orbit();
+      else this->key(GLFW_KEY_F);
+    }
+    if(key==GLFW_KEY_F){view=View::Follow;third_person=true;chase.recenter(sim.state());camera=chase.view();}
     if(key==GLFW_KEY_V){collision_shapes=!collision_shapes;options.geomgroup[3]=collision_shapes;}
   }
   int pad{-1};                       // Active gamepad slot, or -1 for keyboard.
@@ -153,7 +159,7 @@ void cursor_callback(GLFWwindow* w,double x,double y){
   // Camera rotation/panning in explicit world units.
   if(action==mjMOUSE_ROTATE_V){if(a.third_person)a.chase.orbit(dx,dy);else {a.camera.azimuth-=dx*.3;a.camera.elevation=std::clamp(a.camera.elevation-dy*.3,-89.9,-5.0);}}
   else if(action==mjMOUSE_ZOOM){if(a.third_person)a.chase.zoom(dy*.01);else a.camera.distance=std::clamp(a.camera.distance*std::exp(dy*.01),.5,20.0);}
-  else {a.third_person=false;a.camera.lookat[0]-=dx/height*a.camera.distance;a.camera.lookat[1]+=dy/height*a.camera.distance;}
+  else {a.view=App::View::Orbit;a.third_person=false;a.camera.lookat[0]-=dx/height*a.camera.distance;a.camera.lookat[1]+=dy/height*a.camera.distance;}
 }
 void scroll_callback(GLFWwindow* w,double,double y){auto& a=app(w);if(a.third_person)a.chase.zoom(-y*.1);else a.camera.distance=std::clamp(a.camera.distance*std::exp(-y*.1),.5,20.0);}
 // A framebuffer artifact for the app's own smoke run; no desktop capture.
@@ -199,8 +205,8 @@ int main(int argc,char** argv){
         std::cout<<"\n  Practice zone counts are not official scoring. See drawing sources and physics assumptions in docs/OVERRIDE_IMPLEMENTATION.md. See the field file's notes.\n";
       }
     }
-    if(sim.config().cad_preview)std::cout<<"Static CAD preview; physics disabled. Left drag orbit, scroll zoom, F recenter, C field orbit, O overhead, Esc quit\n";
-    else std::cout<<"Drive keys from profile; P/Space pause, N step, R reset, B coast/brake, O overhead, C orbit, F third-person/recenter, V support shapes, Esc quit\n";
+    if(sim.config().cad_preview)std::cout<<"Static CAD preview; physics disabled. Left drag orbit, scroll zoom, F recenter, C field orbit, O cycle POV, Esc quit\n";
+    else std::cout<<"Drive keys from profile; P/Space pause, N step, R reset, B coast/brake, O cycle POV, C orbit, F third-person/recenter, V support shapes, Esc quit\n";
     // Keep the accuracy status visible; the profile lists the unmeasured parameters.
     std::string provisional="UNCALIBRATED PHYSICS";
     if(smoke_field){a.orbit();a.camera.elevation=-75;a.camera.distance=sim.config().field_side_m*1.3;}
@@ -267,8 +273,8 @@ int main(int argc,char** argv){
             s.field.points_red,s.field.points_blue,s.field.scored,s.field.pieces);
           mjr_overlay(mjFONT_NORMAL,mjGRID_BOTTOMRIGHT,viewport,mechanisms,nullptr,&r.context);
         }
-        std::snprintf(footer,sizeof(footer),"Drive: %c/%c forward  %c/%c strafe  %c/%c turn\nP pause | N step | R reset | B brake | O overhead | C orbit | F third person | V supports\nCamera %s | Physics %.0f Hz | control %.0f Hz | FPS %.0f | backlog %.3f s",sim.config().drive_keys[0],sim.config().drive_keys[1],sim.config().drive_keys[2],sim.config().drive_keys[3],sim.config().drive_keys[4],sim.config().drive_keys[5],a.third_person?"THIRD PERSON":"FREE",1/sim.config().timestep_s,1/sim.config().control_period_s,a.fps,a.lag_s);
-        if(sim.config().cad_preview)std::snprintf(footer,sizeof(footer),"Left drag: orbit robot | Scroll: zoom | F: third person / recenter | C: field orbit | Esc: quit\nCamera %s | FPS %.0f | Static CAD assembly",a.third_person?"THIRD PERSON":"FREE",a.fps);
+        std::snprintf(footer,sizeof(footer),"Drive: %c/%c forward  %c/%c strafe  %c/%c turn\nP pause | N step | R reset | B brake | O cycle POV | C orbit | F third person | V supports\nCamera %s | Physics %.0f Hz | control %.0f Hz | FPS %.0f | backlog %.3f s",sim.config().drive_keys[0],sim.config().drive_keys[1],sim.config().drive_keys[2],sim.config().drive_keys[3],sim.config().drive_keys[4],sim.config().drive_keys[5],a.third_person?"THIRD PERSON":a.view==App::View::Overhead?"OVERHEAD":"ORBIT",1/sim.config().timestep_s,1/sim.config().control_period_s,a.fps,a.lag_s);
+        if(sim.config().cad_preview)std::snprintf(footer,sizeof(footer),"Left drag: orbit robot | Scroll: zoom | F: third person / recenter | C: field orbit | Esc: quit\nCamera %s | FPS %.0f | Static CAD assembly",a.third_person?"THIRD PERSON":a.view==App::View::Overhead?"OVERHEAD":"ORBIT",a.fps);
         mjr_overlay(mjFONT_NORMAL,mjGRID_BOTTOMLEFT,viewport,footer,nullptr,&r.context);
         char input_status[512];
         std::snprintf(input_status,sizeof(input_status),"INPUT: %s | F2 changes mode\nWindow %s | command F %.2f S %.2f T %.2f%s",
@@ -298,6 +304,16 @@ int main(int argc,char** argv){
           if(std::hypot(s.x_m-sim.config().start_x_m,s.y_m-sim.config().start_y_m)<.05)throw std::runtime_error("drive smoke failure: robot did not move");
           save_frame(r.context,width,height,"/private/tmp/vex-sim-smoke.ppm");
           std::cout<<"Smoke displacement="<<std::hypot(s.x_m-sim.config().start_x_m,s.y_m-sim.config().start_y_m)<<"m FPS="<<a.fps<<" backlog="<<a.lag_s<<"s\n";
+          const auto camera_ticks=sim.ticks();a.key(GLFW_KEY_F);
+          for(int cycle=0;cycle<3;++cycle){
+            a.key(GLFW_KEY_O);
+            if(a.view!=App::View::Overhead||a.third_person||a.camera.elevation!=-90)throw std::runtime_error("overhead camera cycle failure");
+            a.key(GLFW_KEY_O);
+            if(a.view!=App::View::Orbit||a.third_person)throw std::runtime_error("orbit camera cycle failure");
+            a.key(GLFW_KEY_O);
+            if(a.view!=App::View::Follow||!a.third_person)throw std::runtime_error("follow camera cycle failure");
+          }
+          if(sim.ticks()!=camera_ticks)throw std::runtime_error("camera changed physics clock");
           const bool before_input_mode=a.keyboard_only;a.key(GLFW_KEY_F2);
           if(a.keyboard_only==before_input_mode)throw std::runtime_error("F2 input-mode smoke failure");
           a.key(GLFW_KEY_F2);
