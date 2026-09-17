@@ -137,6 +137,26 @@ int main(int argc, char** argv) {
       require(unconfirmed[1].find("goal") != std::string::npos, "the zone is named");
     });
 
+    test("Override sockets remain hollow and pins nest physically", [&] {
+      const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06},
+                       "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045}},
+        "pieces":[{"type":"pin","position_m":[0.8,0.8,0.04],"top_color":"red","bottom_color":"yellow"},
+                  {"type":"cup","position_m":[-0.8,0.8,0]}],
+        "structures":[{"name":"socket","shape":"override_goal","position_m":[0.8,0.8,0],"size_m":[0.1425,0.1425,0.0825]}],
+        "toggles":[{"name":"bar","rotary":true,"position_m":[0,1.8,0.3353],"size_m":[0.6602,0.06,0.06]}]})";
+      Simulation sim(load_config(write_profile(field,"")));
+      mjtNum origin[3]{-.8,.8,.3},direction[3]{0,0,-1};int geom_id=-1;
+      const double distance=mj_ray(sim.model(),sim.data(),origin,direction,nullptr,1,-1,&geom_id);
+      require(distance>.20 && distance<.24,"ray enters the hollow cup and hits its middle web");
+      const int joint=mj_name2id(sim.model(),mjOBJ_JOINT,"bar_hinge");
+      require(joint>=0 && !sim.model()->jnt_limited[joint],"Toggle rotates instead of hinging as a paddle");
+      for(int i=0;i<1200;++i)sim.step({});
+      const int pin=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+      const double height=sim.data()->xpos[3*pin+2];
+      require(height>.09 && height<.17,"pin rests nested in Goal socket rather than on a filled top");
+      require(std::isfinite(sim.state().x_m),"compound contact stays finite");
+    });
     if (failures) { std::cerr << failures << " field test(s) failed\n"; return 1; }
     std::cout << "PASS: game piece bodies, tipping, intake capture and release, zone scoring, field validation\n";
   } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

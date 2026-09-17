@@ -48,7 +48,7 @@ std::string make_model(const Config& c) {
     << "<default><geom solref='" << c.contact_time_s << " 1' friction='" << c.collision_friction
     << " 0.005 0.0001'/></default><asset>"
     << "<texture name='floor_tex' type='2d' builtin='flat' rgb1='.4 .4 .4' width='512' height='512'/>"
-    << "<material name='floor_mat' texture='floor_tex' texrepeat='1 1' texuniform='true' specular='.08' shininess='.1'/>" << visual_materials() << robot.assets << mesh_assets(c) << "</asset><worldbody>"
+    << "<material name='floor_mat' texture='floor_tex' texrepeat='1 1' texuniform='true' specular='.08' shininess='.1'/>" << visual_materials() << robot.assets << (c.has_field?field_assets(c.field):std::string{}) << mesh_assets(c) << "</asset><worldbody>"
     << "<light pos='-2 -2 3.7' dir='.25 .25 -1' directional='true' diffuse='.65 .63 .6' specular='.55 .55 .55' castshadow='true'/>"
     << "<light pos='2 1.5 3.5' dir='-.3 -.2 -1' directional='true' diffuse='.3 .34 .4' specular='.2 .2 .25' castshadow='false'/>"
     << (has_mesh(c,"field")?mesh_geoms(c,"field"):field_visuals(c)) << practice_room_visuals()

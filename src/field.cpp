@@ -1,4 +1,5 @@
 #include "vexsim/field.hpp"
+#include "vexsim/override_geometry.hpp"
 #include <json.hpp>
 #include <algorithm>
 #include <cmath>
@@ -58,7 +59,7 @@ void Field::validate() const {
   for (const auto& type : piece_types) {
     if (type.name.empty() || type.name.size() > 32) throw std::runtime_error("piece type needs a name of 1..32 characters");
     if (!names.insert("type:" + type.name).second) throw std::runtime_error("duplicate piece type: " + type.name);
-    if (type.shape != "cylinder" && type.shape != "box") throw std::runtime_error("piece shape must be cylinder or box");
+    if (type.shape != "cylinder" && type.shape != "box" && type.shape != "override_pin" && type.shape != "override_cup") throw std::runtime_error("piece shape must be cylinder, box, override_pin or override_cup");
     for (double v : {type.radius_m, type.height_m, type.mass_kg})
       if (!std::isfinite(v) || v <= 0) throw std::runtime_error("piece dimensions and mass must be positive: " + type.name);
     if (type.radius_m > .5 || type.height_m > 1) throw std::runtime_error("piece is implausibly large: " + type.name);
@@ -73,12 +74,15 @@ void Field::validate() const {
     if (!find_type(piece.type)) throw std::runtime_error("game piece uses an undefined type: " + piece.type);
     finite(piece.position_m, "piece position_m");
     if (!std::isfinite(piece.heading_deg)) throw std::runtime_error("piece heading must be finite");
+    if (!std::isfinite(piece.roll_deg)) throw std::runtime_error("piece roll must be finite");
+    for(const auto& c : {piece.top_color,piece.bottom_color})
+      if(c!="red"&&c!="blue"&&c!="yellow")throw std::runtime_error("pin half color must be red, blue or yellow");
     if (piece.position_m[2] < 0) throw std::runtime_error("a game piece cannot start below the floor");
   }
   for (const auto& s : structures) {
     if (s.name.empty() || s.name.size() > 40) throw std::runtime_error("structure needs a name of 1..40 characters");
     if (!names.insert("body:" + s.name).second) throw std::runtime_error("duplicate field element name: " + s.name);
-    if (s.shape != "box" && s.shape != "cylinder") throw std::runtime_error("structure shape must be box or cylinder");
+    if (s.shape != "box" && s.shape != "cylinder" && s.shape != "override_goal" && s.shape != "override_loader") throw std::runtime_error("structure shape must be box or cylinder");
     finite(s.position_m, "structure position_m"); positive(s.size_m, "structure size_m"); colour(s.rgba);
     if (!std::isfinite(s.heading_deg)) throw std::runtime_error("structure heading must be finite");
   }
@@ -150,6 +154,9 @@ Field load_field(const std::filesystem::path& path) {
       piece.alliance = entry.value("alliance", std::string{});
       piece.position_m = read3(entry, "position_m", {});
       piece.heading_deg = entry.value("heading_deg", 0.);
+      piece.roll_deg = entry.value("roll_deg", 0.);
+      piece.top_color = entry.value("top_color", piece.alliance.empty()?std::string("yellow"):piece.alliance);
+      piece.bottom_color = entry.value("bottom_color", std::string("yellow"));
       field.pieces.push_back(std::move(piece));
     }
     const auto& structures = j.contains("structures") ? j.at("structures") : empty_array;
@@ -170,6 +177,7 @@ Field load_field(const std::filesystem::path& path) {
     if (!toggles.is_array()) throw std::runtime_error("toggles must be an array");
     for (const auto& entry : toggles) {
       Toggle t;
+      t.rotary = entry.value("rotary",false);
       t.name = entry.at("name").get<std::string>();
       t.position_m = read3(entry, "position_m", {});
       t.size_m = read3(entry, "size_m", {.15, .02, .2});
@@ -204,11 +212,22 @@ Field load_field(const std::filesystem::path& path) {
     throw std::runtime_error("Field definition '" + path.string() + "': " + e.what());
   }
 }
+std::string field_assets(const Field& field) {
+  if(field.game=="Override")return override_assets();
+  for(const auto& type:field.piece_types)if(type.shape.rfind("override_",0)==0)return override_assets();
+  for(const auto& structure:field.structures)if(structure.shape.rfind("override_",0)==0)return override_assets();
+  return {};
+}
 std::string field_mjcf(const Field& field) {
   std::ostringstream x;
   x.imbue(std::locale::classic());
   x << std::setprecision(17);
+  if(field.game=="Override")x<<override_tape(field.field_side_m);
   for (const auto& s : field.structures) {
+    if(s.shape=="override_goal"||s.shape=="override_loader"){
+      x<<"<body name='"<<s.name<<"' pos='"<<s.position_m[0]<<' '<<s.position_m[1]<<' '<<s.position_m[2]
+       <<"' euler='0 0 "<<s.heading_deg*pi/180<<"'>"<<override_structure(s)<<"</body>";continue;
+    }
     const double yaw = s.heading_deg * pi / 180;
     x << "<body name='" << s.name << "' pos='" << s.position_m[0] << ' ' << s.position_m[1] << ' ' << s.position_m[2]
       << "' quat='" << std::cos(yaw/2) << " 0 0 " << std::sin(yaw/2) << "'>"
@@ -220,6 +239,14 @@ std::string field_mjcf(const Field& field) {
       << "' mass='0' group='1'/></body>";
   }
   for (const auto& t : field.toggles) {
+    if(t.rotary){
+      const double yaw=std::atan2(t.axis[1],t.axis[0]);
+      x<<"<body name='"<<t.name<<"_mount' pos='"<<t.position_m[0]<<' '<<t.position_m[1]<<' '<<t.position_m[2]
+       <<"' euler='0 0 "<<yaw<<"'>";
+      for(int side:{-1,1})x<<"<geom type='box' pos='"<<side*.300<<" 0 -.022' size='.019 .015 .032' rgba='.08 .085 .09 1' mass='0' contype='16' conaffinity='31'/>";
+      x<<"<body name='"<<t.name<<"'><joint name='"<<t.name<<"_hinge' type='hinge' axis='1 0 0' damping='"<<t.damping_nm_s<<"'/>"
+       <<"<inertial pos='0 0 0' mass='"<<t.mass_kg<<"' diaginertia='.0003 .022 .022'/>"<<override_toggle(t)<<"</body></body>";continue;
+    }
     const double start = t.start_angle_deg * pi / 180;
     x << "<body name='" << t.name << "' pos='" << t.position_m[0] << ' ' << t.position_m[1] << ' ' << t.position_m[2] << "'>"
       << "<joint name='" << t.name << "_hinge' type='hinge' axis='" << t.axis[0] << ' ' << t.axis[1] << ' ' << t.axis[2]
@@ -233,6 +260,15 @@ std::string field_mjcf(const Field& field) {
     const auto& piece = field.pieces[i];
     const auto& type = *field.find_type(piece.type);
     const double yaw = piece.heading_deg * pi / 180;
+    if(type.shape=="override_pin"||type.shape=="override_cup"){
+      const double roll=piece.roll_deg*pi/180;
+      const double height=type.height_m/2*std::abs(std::cos(roll))+type.radius_m*std::abs(std::sin(roll));
+      x<<"<body name='piece"<<i<<"' pos='"<<piece.position_m[0]<<' '<<piece.position_m[1]<<' '<<piece.position_m[2]+height
+       <<"' euler='"<<roll<<" 0 "<<yaw<<"'><freejoint name='piece"<<i<<"_free'/>"
+       <<"<inertial pos='0 0 0' mass='"<<type.mass_kg<<"' diaginertia='"<<type.mass_kg*(3*type.radius_m*type.radius_m+type.height_m*type.height_m)/12<<' '
+       <<type.mass_kg*(3*type.radius_m*type.radius_m+type.height_m*type.height_m)/12<<' '<<type.mass_kg*type.radius_m*type.radius_m/2<<"'/>"
+       <<override_piece(type,piece)<<"</body>";continue;
+    }
     // Pieces are free bodies: they roll, slide and tip from contact alone.
     x << "<body name='piece" << i << "' pos='" << piece.position_m[0] << ' ' << piece.position_m[1] << ' '
       << piece.position_m[2] + type.height_m/2 << "' quat='" << std::cos(yaw/2) << " 0 0 " << std::sin(yaw/2)

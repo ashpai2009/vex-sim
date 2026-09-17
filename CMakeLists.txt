@@ -17,7 +17,7 @@ set_target_properties(mujoco_native PROPERTIES
   IMPORTED_LOCATION "${MUJOCO_FRAMEWORK}/Versions/A/libmujoco.3.3.7.dylib"
   INTERFACE_INCLUDE_DIRECTORIES "${VEXSIM_DEPS}/include")
 set(CMAKE_BUILD_RPATH "${VEXSIM_DEPS}")
-add_library(vexsim_config src/config.cpp src/field.cpp)
+add_library(vexsim_config src/config.cpp src/field.cpp src/override_geometry.cpp)
 target_include_directories(vexsim_config PUBLIC include PRIVATE "${VEXSIM_DEPS}/json")
 target_compile_options(vexsim_config PRIVATE -Wall -Wextra -Wpedantic)
 include(CTest)

@@ -19,7 +19,8 @@ struct PieceType {
 struct PieceInstance {
   std::string type, alliance;
   std::array<double,3> position_m{};
-  double heading_deg{};
+  double heading_deg{}, roll_deg{};
+  std::string top_color{"blue"}, bottom_color{"yellow"};
 };
 struct Structure {
   std::string name, shape{"box"};
@@ -30,6 +31,7 @@ struct Structure {
 };
 // A hinged field element a robot can push over, such as a toggle.
 struct Toggle {
+  bool rotary{};
   std::string name;
   std::array<double,3> position_m{}, size_m{}, axis{1,0,0};
   std::array<double,4> rgba{.9,.75,.2,1};
@@ -63,5 +65,6 @@ struct Field {
   void validate() const;
 };
 Field load_field(const std::filesystem::path& path);
+std::string field_assets(const Field& field);
 std::string field_mjcf(const Field& field);
 }
