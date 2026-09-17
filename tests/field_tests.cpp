@@ -157,6 +157,17 @@ int main(int argc, char** argv) {
       require(height>.09 && height<.17,"pin rests nested in Goal socket rather than on a filled top");
       require(std::isfinite(sim.state().x_m),"compound contact stays finite");
     });
+    test("flat Override Pin headings rotate about the world vertical", [&] {
+      const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,"friction":0.72}},
+        "pieces":[{"type":"pin","position_m":[0.8,0.8,0],"roll_deg":90,"heading_deg":90}]})";
+      Simulation sim(load_config(write_profile(field,"")));
+      const int pin=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+      const auto* rotation=sim.data()->xmat+9*pin;
+      require(rotation[2]>.99 && std::abs(rotation[5])<1e-8,"long Pin axis points along world X");
+      for(int i=0;i<sim.model()->ngeom;++i)if(sim.model()->geom_bodyid[i]==pin && sim.model()->geom_contype[i])
+        require(std::abs(sim.model()->geom_friction[3*i]-.72)<1e-8,"compound contacts honor configured piece friction");
+    });
     test("match loads have finite stock, fall through a Loader and reset", [&] {
       const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
         "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06}},
@@ -174,11 +185,35 @@ int main(int argc, char** argv) {
       for(int i=0;i<400;++i)sim.step({});
       const int body=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
       require(sim.data()->xpos[3*body+2]<.25,"load falls rather than teleporting into a robot");
+      const int mount=mj_name2id(sim.model(),mjOBJ_BODY,"loader_mount");
+      const double mount_z=sim.data()->xpos[3*mount+2];
       sim.toggle_loader(0);
       for(int i=0;i<500;++i)sim.step({});
       const int joint=mj_name2id(sim.model(),mjOBJ_JOINT,"loader_slide");
       require(sim.data()->qpos[sim.model()->jnt_qposadr[joint]]>.18,"Loader physically raises");
+      require(std::abs(sim.data()->xpos[3*mount+2]-mount_z)<1e-9,"Loader bracket stays fixed while chute raises");
       sim.reset();require(sim.match_stock(0,false)==1 && sim.held_piece()==-1 && sim.ticks()==0,"reset restores stock, grip and clock");
+    });
+    test("a settled Override Pin sleeps and wakes when the robot strikes it", [&] {
+      auto config=load_config(write_profile(R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06}},
+        "pieces":[{"type":"pin","position_m":[0,0.45,0]}]})",""));
+      Simulation sim(config);const int pin=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+      for(int i=0;i<1000;++i)sim.step({});
+      require(sim.data()->body_awake[pin]==mjS_ASLEEP,"a settled Pin sleeps");
+      bool woke=false;for(int i=0;i<800;++i){sim.step({.65,0,0});woke|=sim.data()->body_awake[pin]==mjS_AWAKE;}
+      require(woke && std::hypot(sim.data()->xpos[3*pin],sim.data()->xpos[3*pin+1]-.45)>.03,"robot collision wakes and moves the Pin");
+    });
+    test("large Override fields can reset repeatedly and keep reserves asleep", [&] {
+      auto config=load_config(write_profile(R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06}},
+        "pieces":[{"type":"pin","alliance":"red","match_load":true,"position_m":[0,0,0]}]})",""));
+      config.field.pieces.resize(42,config.field.pieces.front());
+      Simulation sim(config);
+      for(int i=0;i<50;++i)sim.step({});sim.reset();sim.reset();
+      require(sim.ticks()==0 && sim.state().field.pieces==0,"large-field reset clears clock and active pieces");
+      const int reserve=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+      require(sim.data()->body_awake[reserve]==mjS_ASLEEP,"reserves remain asleep after reset");
     });
     test("flexwheel motor contacts turn a physical Toggle and robot mass is conserved", [&] {
       const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,

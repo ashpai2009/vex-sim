@@ -161,6 +161,8 @@ void Config::validate() const {
     if(claw.capacity<1||claw.capacity>4)throw std::runtime_error("claw.capacity must be 1..4");
     if(claw.length_m>.6||claw.width_m>.6)throw std::runtime_error("claw size must be at most 0.6 m");
     for(double value:claw.position_m)if(!std::isfinite(value)||std::abs(value)>2)throw std::runtime_error("claw.position_m must be finite and within +/-2 m");
+    if(!lift.enabled)throw std::runtime_error("wrist requires an enabled lift body");
+    if(lift.carriage_mass_kg-claw.mass_kg-.002*(lift.channels-1)<.05)throw std::runtime_error("carriage mass must include wrist and lift stages with positive remaining mass");
     if(claw.mass_kg>=mass_kg)throw std::runtime_error("claw mass must be part of the robot mass");
     // A claw that sweeps below the floor jams against it, quietly holding the
     // robot up and corrupting every mechanism force, so it is rejected outright.
@@ -175,7 +177,7 @@ void Config::validate() const {
   }
   if(rollers.size()>6)throw std::runtime_error("at most six flex rollers are supported");
   std::set<std::string> roller_names;
-  double chassis_roller_mass=0;
+  double chassis_roller_mass=0,claw_roller_mass=0;
   for(const auto& roller:rollers){
     if(roller.name.empty()||!roller_names.insert(roller.name).second)throw std::runtime_error("roller names must be unique");
     static const std::set<std::string> allowed{"floor_left","floor_right","gripper_left","gripper_right","toggle_left","toggle_right"};
@@ -186,8 +188,9 @@ void Config::validate() const {
     for(double v:roller.position_m)if(!std::isfinite(v)||std::abs(v)>1)throw std::runtime_error("roller position must be finite and within +/-1 m");
     for(double v:{roller.radius_m,roller.width_m,roller.mass_kg})if(!std::isfinite(v)||v<=0||v>.2)throw std::runtime_error("roller size and mass must be positive and at most 0.2");
     if(roller.cartridge_rpm!=100&&roller.cartridge_rpm!=200&&roller.cartridge_rpm!=600)throw std::runtime_error("roller RPM must be a V5 cartridge speed");
-    if(roller.parent=="chassis")chassis_roller_mass+=roller.mass_kg;
+    if(roller.parent=="chassis")chassis_roller_mass+=roller.mass_kg;else claw_roller_mass+=roller.mass_kg;
   }
+  if(claw.enabled && claw.mass_kg-claw_roller_mass<=.01)throw std::runtime_error("rollers must leave positive wrist mass");
   if(mass_kg-4*wheel_mass_kg-(lift.enabled?lift.carriage_mass_kg:0)-chassis_roller_mass<=.05)
     throw std::runtime_error("wheels, carriage and rollers must leave positive chassis mass");
   if(has_field){

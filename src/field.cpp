@@ -63,6 +63,9 @@ void Field::validate() const {
     for (double v : {type.radius_m, type.height_m, type.mass_kg})
       if (!std::isfinite(v) || v <= 0) throw std::runtime_error("piece dimensions and mass must be positive: " + type.name);
     if (type.radius_m > .5 || type.height_m > 1) throw std::runtime_error("piece is implausibly large: " + type.name);
+    if((type.shape=="override_pin" && (std::abs(type.height_m-.165)>1e-6 || std::abs(type.radius_m-.04015)>1e-6)) ||
+       (type.shape=="override_cup" && (std::abs(type.height_m-.1645)>1e-6 || std::abs(type.radius_m-.0401)>1e-6)))
+      throw std::runtime_error("Override shape dimensions must match the fixed official geometry: "+type.name);
     if (type.mass_kg > 5) throw std::runtime_error("piece is implausibly heavy: " + type.name);
     if (!std::isfinite(type.friction) || type.friction <= 0 || type.friction > 3)
       throw std::runtime_error("piece friction must be in (0, 3]: " + type.name);
@@ -84,6 +87,7 @@ void Field::validate() const {
     if (!names.insert("body:" + s.name).second) throw std::runtime_error("duplicate field element name: " + s.name);
     if (s.shape != "box" && s.shape != "cylinder" && s.shape != "override_goal" && s.shape != "override_loader") throw std::runtime_error("structure shape must be box or cylinder");
     finite(s.position_m, "structure position_m"); positive(s.size_m, "structure size_m"); colour(s.rgba);
+    if(s.shape=="override_goal" && s.size_m[2]<.0825)throw std::runtime_error("Override Goal must be at least 82.5 mm tall");
     if (!std::isfinite(s.heading_deg)) throw std::runtime_error("structure heading must be finite");
   }
   for (const auto& t : toggles) {
@@ -92,6 +96,7 @@ void Field::validate() const {
     finite(t.position_m, "toggle position_m"); positive(t.size_m, "toggle size_m"); colour(t.rgba);
     const double length = std::sqrt(t.axis[0]*t.axis[0] + t.axis[1]*t.axis[1] + t.axis[2]*t.axis[2]);
     if (!std::isfinite(length) || length < 1e-6) throw std::runtime_error("toggle axis must be a non-zero direction: " + t.name);
+    if(t.rotary && std::abs(t.axis[2])/length>1e-6)throw std::runtime_error("rotary Toggle axis must be horizontal");
     if (!std::isfinite(t.min_angle_deg) || !std::isfinite(t.max_angle_deg) || t.min_angle_deg >= t.max_angle_deg)
       throw std::runtime_error("toggle angle range must be increasing: " + t.name);
     if (t.start_angle_deg < t.min_angle_deg || t.start_angle_deg > t.max_angle_deg)
@@ -217,6 +222,7 @@ std::string field_assets(const Field& field) {
   if(field.game=="Override")return override_assets();
   for(const auto& type:field.piece_types)if(type.shape.rfind("override_",0)==0)return override_assets();
   for(const auto& structure:field.structures)if(structure.shape.rfind("override_",0)==0)return override_assets();
+  for(const auto& toggle:field.toggles)if(toggle.rotary)return override_assets();
   return {};
 }
 std::string field_mjcf(const Field& field) {
@@ -228,7 +234,7 @@ std::string field_mjcf(const Field& field) {
     if(s.shape=="override_goal"||s.shape=="override_loader"){
       if(s.shape=="override_loader"){
         x<<"<body name='"<<s.name<<"_mount' pos='"<<s.position_m[0]<<' '<<s.position_m[1]<<' '<<s.position_m[2]<<"' euler='0 0 "<<s.heading_deg*pi/180
-         <<"'><body name='"<<s.name<<"'><joint name='"<<s.name<<"_slide' type='slide' axis='0 0 1' range='0 .2185' damping='5'/>"
+         <<"'>"<<override_loader_mount()<<"<body name='"<<s.name<<"'><joint name='"<<s.name<<"_slide' type='slide' axis='0 0 1' range='0 .2185' damping='5'/>"
          <<"<inertial pos='0 0 .22' mass='.3' diaginertia='.003 .003 .0004'/>"<<override_structure(s)<<"</body></body>";continue;
       }
       x<<"<body name='"<<s.name<<"' pos='"<<s.position_m[0]<<' '<<s.position_m[1]<<' '<<s.position_m[2]
@@ -273,7 +279,8 @@ std::string field_mjcf(const Field& field) {
       const double py=piece.match_load?5+.15*(i/8):piece.position_m[1];
       const double pz=piece.match_load?-5:piece.position_m[2]+height;
       x<<"<body name='piece"<<i<<"' pos='"<<px<<' '<<py<<' '<<pz
-       <<"' sleep='"<<(piece.match_load?"init":"allowed")<<"' euler='"<<roll<<" 0 "<<yaw<<"'><freejoint name='piece"<<i<<"_free'/>"
+       <<"' sleep='"<<(piece.match_load?"init":"allowed")<<"' quat='"<<std::cos(yaw/2)*std::cos(roll/2)<<' '<<std::cos(yaw/2)*std::sin(roll/2)<<' '
+       <<std::sin(yaw/2)*std::sin(roll/2)<<' '<<std::sin(yaw/2)*std::cos(roll/2)<<"'><freejoint name='piece"<<i<<"_free'/>"
        <<"<inertial pos='0 0 0' mass='"<<type.mass_kg<<"' diaginertia='"<<type.mass_kg*(3*type.radius_m*type.radius_m+type.height_m*type.height_m)/12<<' '
        <<type.mass_kg*(3*type.radius_m*type.radius_m+type.height_m*type.height_m)/12<<' '<<type.mass_kg*type.radius_m*type.radius_m/2<<"'/>"
        <<override_piece(type,piece)<<"</body>";continue;

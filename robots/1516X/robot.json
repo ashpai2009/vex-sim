@@ -63,7 +63,7 @@
     {
       "name": "floor_intake",
       "port": 8,
-      "reversed": true,
+      "reversed": false,
       "cartridge_rpm": 600,
       "assignment": "intake"
     }
@@ -1249,5 +1249,6 @@
       "mass_kg": 0.025,
       "cartridge_rpm": 600
     }
-  ]
+  ],
+  "_roller_polarity": "Linked code defines port +8 and applies negative voltage for intake; gripper +10 receives positive voltage. Simulator roller commands are semantic intake/eject in mechanically defined joint axes."
 }

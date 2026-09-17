@@ -151,7 +151,7 @@ void Simulation::reset() {
   held_piece_=-1;field_state_={};std::fill(zone_counts_.begin(),zone_counts_.end(),0);
   for(size_t i=0;i<piece_active_.size();++i)piece_active_[i]=!config_.field.pieces[i].match_load;
   std::fill(loader_target_.begin(),loader_target_.end(),0);
-  if(thread_pool_)mju_bindThreadPool(data_.get(),thread_pool_.get());
+  if(thread_pool_ && !data_->threadpool)mju_bindThreadPool(data_.get(),thread_pool_.get());
   mj_forward(model_.get(), data_.get());
 }
 void Simulation::apply_contacts() {

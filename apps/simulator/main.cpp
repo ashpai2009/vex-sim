@@ -54,7 +54,7 @@ struct App {
   vexsim::DriverInput driver;
   explicit App(vexsim::Simulation& simulation)
     : sim(simulation), chase(simulation.config().camera), driver(simulation.config()) {
-    paused=sim.config().cad_preview;
+    paused=sim.config().cad_preview;keyboard_only=sim.config().controls.device=="keyboard";
     mjv_defaultCamera(&camera); mjv_defaultOption(&options); chase.recenter(sim.state());camera=chase.view();options.geomgroup[3]=0;
   }
   void orbit() { camera.type=mjCAMERA_FREE; camera.lookat[0]=camera.lookat[1]=0;camera.lookat[2]=0;
@@ -82,8 +82,7 @@ struct App {
   int pad{-1};                       // Active gamepad slot, or -1 for keyboard.
   GLFWgamepadstate previous_pad{};
   bool find_pad(){
-    const auto& wanted=sim.config().controls.device;
-    if(keyboard_only||wanted=="keyboard"){pad=-1;return false;}
+    if(keyboard_only){pad=-1;return false;}
     for(int id=GLFW_JOYSTICK_1;id<=GLFW_JOYSTICK_LAST;++id)
       if(glfwJoystickIsGamepad(id)){pad=id;return true;}
     pad=-1;return false;
@@ -100,7 +99,7 @@ struct App {
   }
   vexsim::Command input(GLFWwindow* window,double dt){
     if(pad>=0&&!glfwJoystickIsGamepad(pad))pad=-1;
-    if(pad<0&&!keyboard_only&&sim.config().controls.device!="keyboard")find_pad();
+    if(pad<0&&!keyboard_only)find_pad();
     std::array<double,3> axes=keyboard_axes(window);
     std::array<double,3> mechanisms=keyboard_mechanisms(window);
     if(pad>=0){
@@ -173,10 +172,11 @@ struct Resources {
 }
 int main(int argc,char** argv){
   try {
-    if(argc<2 || argc>3)throw std::runtime_error("Usage: vex-sim PROFILE [--smoke|--skills]");
-    const bool smoke=argc==3 && std::string(argv[2])=="--smoke";
+    if(argc<2 || argc>3)throw std::runtime_error("Usage: vex-sim PROFILE [--smoke|--smoke-field|--skills]");
+    const bool smoke_field=argc==3 && std::string(argv[2])=="--smoke-field";
+    const bool smoke=smoke_field || (argc==3 && std::string(argv[2])=="--smoke");
     const bool skills_mode=argc==3 && std::string(argv[2])=="--skills";
-    if(argc==3&&!smoke&&!skills_mode)throw std::runtime_error("Unknown option; expected --smoke or --skills");
+    if(argc==3&&!smoke&&!skills_mode)throw std::runtime_error("Unknown option; expected --smoke, --smoke-field or --skills");
     vexsim::Simulation sim(vexsim::load_config(argv[1]));App a(sim);Resources r;
     glfwSetErrorCallback([](int code,const char* message){std::cerr<<"GLFW "<<code<<": "<<message<<'\n';});
     if(!glfwInit())throw std::runtime_error("GLFW initialization failed; run from a macOS desktop session");
@@ -202,17 +202,14 @@ int main(int argc,char** argv){
     if(sim.config().cad_preview)std::cout<<"Static CAD preview; physics disabled. Left drag orbit, scroll zoom, F recenter, C field orbit, O overhead, Esc quit\n";
     else std::cout<<"Drive keys from profile; P/Space pause, N step, R reset, B coast/brake, O overhead, C orbit, F third-person/recenter, V support shapes, Esc quit\n";
     // Named unmeasured parameters stay on screen; an unnamed profile is still provisional.
-    std::string provisional="PROVISIONAL PROFILE";
-    if(!sim.config().provisional.empty()){
-      provisional="PROVISIONAL: ";
-      for(size_t i=0;i<sim.config().provisional.size();++i)provisional+=(i?", ":"")+sim.config().provisional[i];
-      if(provisional.size()>180)provisional=provisional.substr(0,177)+"...";
-    }
+    std::string provisional="UNCALIBRATED PHYSICS";
+    if(smoke_field){a.orbit();a.camera.elevation=-75;a.camera.distance=sim.config().field_side_m*1.3;}
     a.skills=skills_mode;
     a.skills_remaining_s=sim.config().has_field?sim.config().field.skills_duration_s:60;
     if(skills_mode){
       if(!sim.config().has_field)throw std::runtime_error("--skills needs a profile with a field_file");
       if(sim.config().cad_preview)throw std::runtime_error("--skills needs a driveable profile, not a CAD preview");
+      if(sim.config().field.game=="Override")std::cout<<"Practice timer only: official Override Skills preset/scoring is not implemented.\n";
       std::cout<<"Driver skills: "<<a.skills_remaining_s<<" s for the "<<sim.config().field.skills_alliance
         <<" alliance. The clock starts on your first input; R resets the run.\n";
     }
@@ -264,7 +261,7 @@ int main(int argc,char** argv){
           char mechanisms[512];
           const auto& m=s.mechanisms;
           std::snprintf(mechanisms,sizeof(mechanisms),
-            "MECHANISMS\nLift    %5.3f m  %5.2f V\nClaw   %6.1f deg\nPin rollers %6s  %s\nT/Y: rear Toggle wheels\n\nSCORE\nRed  %5.0f\nBlue %5.0f\nPieces scored %d of %d",
+            "MECHANISMS\nLift    %5.3f m  %5.2f V\nClaw   %6.1f deg\nPin rollers %6s  %s\nT/Y: rear Toggle wheels\n\nPRACTICE ZONES\nRed  %5.0f\nBlue %5.0f\nObjects in zones %d / %d",
             m.lift_height_m,m.lift_voltage_v,m.claw_angle_deg,
             m.intake_command>0?"IN":m.intake_command<0?"OUT":"off",m.held?"HOLDING":"empty",
             s.field.points_red,s.field.points_blue,s.field.scored,s.field.pieces);
@@ -274,10 +271,10 @@ int main(int argc,char** argv){
         if(sim.config().cad_preview)std::snprintf(footer,sizeof(footer),"Left drag: orbit robot | Scroll: zoom | F: third person / recenter | C: field orbit | Esc: quit\nCamera %s | FPS %.0f | Static CAD assembly",a.third_person?"THIRD PERSON":"FREE",a.fps);
         mjr_overlay(mjFONT_NORMAL,mjGRID_BOTTOMLEFT,viewport,footer,nullptr,&r.context);
         char input_status[512];
-        std::snprintf(input_status,sizeof(input_status),"INPUT: %s | F2: keyboard/controller\nWindow %s | command F %.2f S %.2f T %.2f%s",
+        std::snprintf(input_status,sizeof(input_status),"INPUT: %s | F2 changes mode\nWindow %s | command F %.2f S %.2f T %.2f%s",
           a.pad>=0?"gamepad + keyboard override":"keyboard",glfwGetWindowAttrib(r.window,GLFW_FOCUSED)?"focused":"unfocused (click here)",
           command.forward,command.strafe,command.turn,a.paused?" | press P to resume":"");
-        mjr_overlay(mjFONT_NORMAL,mjGRID_TOPRIGHT,viewport,input_status,nullptr,&r.context);
+        mjr_overlay(mjFONT_NORMAL,mjGRID_TOP,viewport,input_status,nullptr,&r.context);
         if(sim.config().has_field&&sim.config().field.game=="Override"){
           char loading[256];std::snprintf(loading,sizeof(loading),"PRACTICE MATCH LOADS | M: %s | comma: %s\n1/2 red Loaders | 3/4 blue | 5-8 raise/lower\nStock red %d pins / %d cups | blue %d pins / %d cups",
             a.load_cups?"CUP":"PIN",a.flipped_load?"flipped":"upright",sim.match_stock(0,false),sim.match_stock(0,true),sim.match_stock(2,false),sim.match_stock(2,true));
@@ -298,6 +295,7 @@ int main(int argc,char** argv){
           smoke_checked=true;glfwSetWindowShouldClose(r.window,1);
         }
         if(smoke&&!sim.config().cad_preview&&s.time_s>=2){
+          if(std::hypot(s.x_m-sim.config().start_x_m,s.y_m-sim.config().start_y_m)<.05)throw std::runtime_error("drive smoke failure: robot did not move");
           save_frame(r.context,width,height,"/private/tmp/vex-sim-smoke.ppm");
           const double time=s.time_s;a.key(GLFW_KEY_P);a.key(GLFW_KEY_N);
           if(!a.paused||!a.single_step)throw std::runtime_error("pause/step smoke failure");

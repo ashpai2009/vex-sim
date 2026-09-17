@@ -49,7 +49,7 @@ std::string override_assets(){
       half?0:-.08225,half?.08225:0,16,i,half?.028:.0386,half?.0386:.028);}
     (void)sign;
   }
-  for(int i=0;i<8;++i)s<<mesh("ov_goal_"+std::to_string(i),.07712,.04806,0,.0825,8,i,.03005,.03005);
+  for(int i=0;i<8;++i)s<<mesh("ov_goal_"+std::to_string(i),.07712,.04806,0,.0825,8,i,.03005/std::cos(pi/8),.03005/std::cos(pi/8));
   for(int i=0;i<3;++i){
     // Thin sides of a 660.2 mm long triangular rotary bar, axis along X.
     const double a=2*pi*i/3+pi/2,b=2*pi*(i+1)/3+pi/2;
@@ -84,13 +84,17 @@ std::string override_piece(const PieceType& type,const PieceInstance& piece){
       // Their inner aperture stays open; render sectors retain the smooth rim.
       for(int i=0;i<8;++i){const double a=2*pi*i/8,tilt=(half?1:-1)*std::atan(.0106/.08225);
         s<<"<geom type='box' pos='"<<.0348*std::cos(a)<<' '<<.0348*std::sin(a)<<' '<<(half?1:-1)*.041125
-         <<"' size='.001 .0138 .04147' euler='0 "<<tilt<<' '<<a<<"' rgba='"<<rgba
+         <<"' size='.001 .0138 .04147' quat='"<<std::cos(a/2)*std::cos(tilt/2)<<' '<<-std::sin(a/2)*std::sin(tilt/2)<<' '
+         <<std::cos(a/2)*std::sin(tilt/2)<<' '<<std::sin(a/2)*std::cos(tilt/2)<<"' rgba='"<<rgba
          <<"' contype='16' conaffinity='31' mass='0' group='3'/>";
       }
     }
     s<<"<geom type='cylinder' size='.028 .001' rgba='.18 .19 .2 1' contype='16' conaffinity='31' mass='0' group='1'/>";
   }
-  return s.str();
+  auto result=s.str();
+  auto friction=stream();friction<<"friction='"<<type.friction<<" .01 .001' ";
+  size_t at=0;while((at=result.find("mass='0'",at))!=std::string::npos){result.insert(at,friction.str());at+=friction.str().size()+8;}
+  return result;
 }
 std::string override_structure(const Structure& structure){
   auto s=stream();
@@ -117,10 +121,18 @@ std::string override_structure(const Structure& structure){
   }else{
     // Open acrylic chute: walls leave an 86 mm throat and a bottom exit.
     for(int side:{-1,1})s<<box(side*.0455,0,.22375,.0025,.0475,.14125,".70 .82 .88 .25");
-    s<<box(0,-.0455,.22375,.043,.0025,.14125,".70 .82 .88 .25");
+    for(int side:{-1,1})s<<box(0,side*.0455,.22375,.043,.0025,.14125,".70 .82 .88 .25");
     for(double height:{.0875,.360})for(int side:{-1,1})s<<box(side*.0455,0,height,.003,.0475,.005,rgba);
-    for(int side:{-1,1})s<<box(side*.053,0,.1505,.004,.053,.1505,".07 .08 .09 1");
   }
+  return s.str();
+}
+std::string override_loader_mount(){
+  auto s=stream();
+  // The 301 mm perimeter bracket stays fixed while the acrylic chute slides.
+  s<<box(0,-.053,.1505,.05105,.004,.1505,".07 .08 .09 1");
+  for(int side:{-1,1})s<<box(side*.050,0,.1505,.00105,.0475,.1505,".07 .08 .09 1");
+  for(double height:{.032,.285})for(int side:{-1,1})
+    s<<"<geom type='sphere' pos='"<<side*.043<<" -.058 "<<height<<"' size='.003' rgba='.62 .65 .68 1' contype='0' conaffinity='0' mass='0' group='2'/>";
   return s.str();
 }
 std::string override_toggle(const Toggle& toggle){
@@ -136,7 +148,7 @@ std::string override_tape(double side){
   const double tile=side/6,diamond=tile;
   for(int i=0;i<4;++i){const double a=pi/4+pi*i/2;
     line(diamond/2*std::cos(pi*i/2+pi/4)*std::sqrt(2.),diamond/2*std::sin(pi*i/2+pi/4)*std::sqrt(2.),a+pi/2,diamond*std::sqrt(2.),".93 .94 .92 1");
-    const double start=tile/2,end=side/2-tile/2;
+    const double start=tile/std::sqrt(2.),end=(side/2-tile/2)*std::sqrt(2.);
     for(int parallel:{-1,1})line((start+end)/2*std::cos(a)+parallel*.022*std::cos(a+pi/2),(start+end)/2*std::sin(a)+parallel*.022*std::sin(a+pi/2),a,(end-start),".93 .94 .92 1");
   }
   for(int x:{-1,1})for(int y:{-1,1}){

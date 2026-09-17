@@ -9,3 +9,5 @@
 __pycache__/
 *.pyc
 /plan.md
+
+/MUJOCO_LOG.TXT
