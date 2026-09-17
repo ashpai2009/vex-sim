@@ -15,7 +15,41 @@ cmake --build build -j 4
 (cd build && ctest --output-on-failure)
 ```
 
-Bootstrap downloads checksum-verified MuJoCo 3.3.7 universal2, GLFW 3.4 source and nlohmann/json 3.11.3 into `.deps/`. It does not install global packages. Native MuJoCo gravity and configuration validation tests are available in this initial build. See [DEPENDENCIES.md](DEPENDENCIES.md).
+Bootstrap downloads checksum-verified MuJoCo 3.3.7 universal2, GLFW 3.4 source and nlohmann/json 3.11.3 into `.deps/`. It does not install global packages. See [DEPENDENCIES.md](DEPENDENCIES.md). To omit the window, configure with `-DVEXSIM_BUILD_GUI=OFF`.
+
+## Launch and controls
+
+Run from the repository directory:
+
+```sh
+./build/vex-sim robots/example/robot.json
+```
+
+| Keys | Action |
+| --- | --- |
+| W / S | Forward / reverse |
+| D / A | Strafe right / left |
+| Q / E | Counterclockwise / clockwise turn |
+| P or Space | Pause / resume |
+| N | One physics step while paused |
+| R | Reset robot, wheels and simulation clock |
+| B | Toggle electrical brake / coast |
+| O / C | Overhead / default orbit camera |
+| F | Toggle follow camera |
+| Left drag / right drag | Orbit / pan |
+| Scroll or middle drag | Zoom |
+| V | Show approximate wheel collision supports |
+| Esc | Quit |
+
+Drive bindings and sensitivity come from the robot JSON; other keys are app controls. Focus the simulator window for keyboard input. Telemetry displays ground truth, wheel RPM/voltage/load, physics/control rates, FPS and pending simulation backlog. Positive heading is counterclockwise; +Y is forward at zero heading.
+
+The desktop smoke run launches, moves, verifies pause/step/reset and exits automatically:
+
+```sh
+./build/vex-sim robots/example/robot.json --smoke
+```
+
+It writes the app's framebuffer to `/private/tmp/vex-sim-smoke.ppm`. It does not capture your desktop.
 
 ## Headless physics / telemetry
 

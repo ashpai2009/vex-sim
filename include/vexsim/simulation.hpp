@@ -29,6 +29,8 @@ class Simulation {
   const Config& config() const { return config_; }
   const mjModel* model() const { return model_.get(); }
   const mjData* data() const { return data_.get(); }
+  // MuJoCo visualization updates derived data; renderer never changes qpos/qvel.
+  mjData* render_data() { return data_.get(); }
   std::uint64_t ticks() const { return ticks_; }
  private:
   Config config_;
