@@ -10,7 +10,20 @@ Build a native, measurable VEX V5 simulator in small working slices. The supplie
 - [x] M3: GLFW window, field/perimeter, keyboard input, camera, telemetry, pause/step/reset. Native window smoke test and framebuffer inspection passed.
 - [x] M4: physics/configuration regression tests, timestep comparison, runtime verification, exact build instructions. See docs/VALIDATION.md for evidence and limits.
 
-Commit and push each completed milestone. Commit fixes separately when they resolve a distinct problem. Never commit build products, dependency binaries, private CAD, or generated local assets.
+Commit and push after each completed subtask, including documentation, camera behavior, tests, asset loading, robot detail, field detail, and verification fixes. Keep each commit buildable and describe what was verified. Never commit build products, dependency binaries, private CAD, or generated local assets.
+
+## Current visual-realism work
+
+- [x] Record per-subtask commit policy and revised visual goals.
+- [ ] Default low third-person chase camera that follows robot position and heading, with mouse orbit/zoom and recenter.
+- [ ] Validate chase-camera behavior, including yaw wrap and render-rate independence.
+- [ ] Separate detailed render geometry from the unchanged physics collision proxies.
+- [ ] Add a detailed generic metal-frame robot and visibly rotating omni-wheel rollers.
+- [ ] Improve field presentation: foam surface, seams, metal/acrylic perimeter, lighting and practice-room context.
+- [ ] Load actual local robot visual meshes with validated scale/alignment while preserving explicit physics bodies.
+- [ ] Verify rendered third-person motion and document the remaining asset/calibration requirements.
+
+Ultra-realistic appearance requires real robot CAD, official Override field assets, and appropriate surface/lighting data. The current MuJoCo renderer provides conventional lit/shadowed OpenGL rendering, not a photorealistic PBR pipeline. Improvements in this pass must be called improvements, not a completed ultra-realistic digital twin. Actual physics realism requires measured profiles independently of visual detail.
 
 ## V0 acceptance
 
