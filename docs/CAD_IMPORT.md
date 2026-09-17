@@ -1,6 +1,22 @@
 # CAD visuals and future mechanisms
 
-The native simulator now loads local OBJ and binary STL visual meshes for the chassis, four wheels and field. No CAD converter is required at startup. STEP conversion remains offline and is not implemented. Use an existing CAD application's mesh export, or an optional future FreeCAD/OpenCascade utility. Store source CAD, converted visual meshes, and derived collision meshes under gitignored `assets/local/`, `assets/generated/`, or a profile's `local-assets/` directory until redistribution rights are confirmed.
+The native simulator loads local OBJ and binary STL visual meshes for the chassis, four wheels and field. No CAD converter is required at startup. Optional offline STEP conversion uses `tools/convert-step.py` with OpenCascade. Store source CAD, converted visual meshes, and derived collision meshes under gitignored `assets/local/`, `assets/generated/`, or a profile's `local-assets/` directory until redistribution rights are confirmed.
+
+## Offline STEP conversion
+
+Use Python 3.12 in an isolated environment; this does not change the native application's dependencies:
+
+```sh
+python3.12 -m venv .deps/cad-venv
+.deps/cad-venv/bin/python -m pip install -r tools/cad-requirements.txt
+.deps/cad-venv/bin/python tests/cad_conversion_tests.py
+.deps/cad-venv/bin/python tools/convert-step.py \
+  assets/local/robot/1516XBot.step assets/local/robot/converted
+```
+
+The output directory must be new. Default absolute chord tolerance is 0.25 mm and angular tolerance is 15 degrees; `--linear-mm` and `--angular-deg` set these explicitly. Output coordinates are meters, independent of STEP source units. Assembly instances retain their accumulated placements. Faces retain their normals and winding. Output includes material-batched OBJ files and `assembly.json` with part names/hierarchy, component bounds, transforms, source SHA-256, converter version, settings, triangle/byte counts and `visual_meshes` entries. Source colors are retained up to the material limit (default 24, maximum 32); rarer styles beyond that limit map to the nearest retained RGBA and the mapping is recorded.
+
+Initial output is a **single rigid visual assembly** attached to `chassis`. It does not infer drive-wheel membership, wheel axes, mechanism joints, collision shapes, mass or inertia. Use its inventory to make a verified body manifest before assigning moving components. Alignment and ground-plane placement must be checked in a rendered preview. Large meshes may require coarser tessellation or splitting into verified body/material groups to fit the 64 MiB per-file / 128 MiB total native limit.
 
 Add `visual_meshes` to a robot profile. Files must be beneath that profile's directory; absolute paths, `..`, and escaping symlinks are rejected. For a profile at `robots/user/robot.json`, put its meshes in `robots/user/local-assets/`. Alternatively put the profile and all exports together in `assets/local/`.
 
