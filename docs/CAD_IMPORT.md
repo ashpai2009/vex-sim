@@ -48,3 +48,14 @@ Wheel drive direction and collision support must come from explicit drivetrain c
 ## Static inspection before physics mapping
 
 Set `"cad_preview": true` in a local profile to inspect an imported rigid robot assembly. The GUI starts static and disables drive, pause/step and provisional proxy display; its overlays explicitly say physics is disabled. The simulation API rejects stepping these profiles, so headless driving cannot silently use guessed physics either. Default procedural wheel visuals are suppressed because the imported assembly already contains its wheels. Camera orbit/zoom/recenter remains available. `--smoke` verifies rendering and disabled stepping, and writes the app's framebuffer after two wall-clock seconds. Set this flag to false only after creating and verifying the corresponding physical robot/body mapping.
+
+Create a local preview profile beside the exports:
+
+```sh
+.deps/cad-venv/bin/python tools/make-cad-preview.py \
+  assets/local/robot/converted/assembly.json robots/example/robot.json \
+  assets/local/robot/converted/preview.json
+./build/vex-sim assets/local/robot/converted/preview.json
+```
+
+`--rotation-deg X Y Z` sets an explicit intrinsic XYZ alignment in degrees, matching MJCF. The tool centers rotated bounds horizontally, puts their bottom at floor height, and sizes the camera to the assembly. It keeps the base physics values only as a disabled placeholder; `cad_preview` prevents running them. Bounding-box alignment establishes a preview, not wheel contact geometry or a center of mass. Verify which axis is up and which direction is the robot's front before mapping physical bodies.

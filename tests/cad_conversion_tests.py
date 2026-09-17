@@ -22,6 +22,9 @@ from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 spec = importlib.util.spec_from_file_location('converter', Path(__file__).resolve().parents[1] / 'tools/convert-step.py')
 converter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(converter)
+preview_spec = importlib.util.spec_from_file_location('preview', Path(__file__).resolve().parents[1] / 'tools/make-cad-preview.py')
+preview = importlib.util.module_from_spec(preview_spec)
+preview_spec.loader.exec_module(preview)
 
 
 def empty_assembly(tool, name):
@@ -88,6 +91,19 @@ def run():
                     direction = (u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0])
                     assert sum(direction[i]*normals[indices[0]][i] for i in range(3)) > 0, 'normal agrees with winding'
         assert abs(total_volume - .000012) < 1e-10, total_volume
+        profile = preview.make_preview(root / 'converted/assembly.json',
+                                       Path(__file__).resolve().parents[1] / 'robots/example/robot.json',
+                                       root / 'converted/preview.json', (90, 0, 0))
+        assert profile['cad_preview']
+        assert all(abs(a-b) < 1e-8 for a,b in zip(profile['cad_alignment']['rotated_size_m'], [.02, .03, .05]))
+        import itertools
+        matrix = preview.rotation_matrix((90, 0, 0))
+        offset = profile['cad_alignment']['position_m']
+        points = [[sum(matrix[i][j]*p[j] for j in range(3))+offset[i] for i in range(3)]
+                  for p in itertools.product(*zip(*result['bounds_m']))]
+        assert abs(min(p[2] for p in points)+profile['start_z_m']) < 1e-8
+        for i in (0, 1):
+            assert abs(min(p[i] for p in points)+max(p[i] for p in points)) < 1e-8
         try:
             converter.convert(source, root / 'converted')
             raise AssertionError('existing output must be rejected')
