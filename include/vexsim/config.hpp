@@ -72,6 +72,11 @@ struct ClawConfig {
   double intake_reach_m{.09}, hold_force_n{60};
   int capacity{1};
 };
+struct RollerConfig {
+  std::string name, parent{"chassis"}, command{"intake"};
+  std::array<double,3> position_m{};
+  double radius_m{.0254}, width_m{.0127}, mass_kg{.025}, cartridge_rpm{600};
+};
 struct CollisionBox {
   std::array<double,3> size_m{}, position_m{};
 };
@@ -98,6 +103,7 @@ struct Config {
   std::vector<CollisionBox> collision_boxes;
   LiftConfig lift;
   ClawConfig claw;
+  std::vector<RollerConfig> rollers;
   std::vector<MotorConfig> motors;
   // Drive motors per wheel and their wiring sign; defaults are one forward motor each.
   std::array<int,4> wheel_motors{1,1,1,1};

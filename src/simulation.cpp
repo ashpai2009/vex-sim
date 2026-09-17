@@ -91,6 +91,7 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
     for(size_t i=0;i<config_.visual_meshes.size();++i)message+="\n"+mesh_vfs_name(config_.visual_meshes[i],i)+" -> "+config_.visual_meshes[i].file.string();
     throw std::runtime_error(message);
   }
+  if(config_.has_field && config_.field.pieces.size()>40)thread_pool_.reset(mju_threadPoolCreate(4));
   apply_surface_textures(model_.get());
   data_.reset(mj_makeData(model_.get()));
   if (!data_) throw std::runtime_error("Could not allocate MuJoCo data");
@@ -133,6 +134,8 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
     zone_counts_.assign(config_.field.zones.size(), 0);
   }
   jacobian_.resize(static_cast<size_t>(3 * model_->nv));
+  for(const auto& roller:config_.rollers){const int joint=mj_name2id(model_.get(),mjOBJ_JOINT,(roller.name+"_hinge").c_str());
+    if(joint<0)throw std::runtime_error("roller joint missing");roller_dof_.push_back(model_->jnt_dofadr[joint]);}
   if(config_.has_field)for(const auto& s:config_.field.structures)if(s.shape=="override_loader"){
     const int joint=mj_name2id(model_.get(),mjOBJ_JOINT,(s.name+"_slide").c_str());
     loader_body_.push_back(mj_name2id(model_.get(),mjOBJ_BODY,s.name.c_str()));
@@ -144,9 +147,11 @@ void Simulation::reset() {
   mj_resetData(model_.get(), data_.get());
   ticks_ = 0; wheels_ = {}; loads_ = {}; voltages_ = {}; brake_ = config_.brake; mechanisms_ = {}; lift_target_m_ = 0;
   if (claw_qpos_ >= 0) data_->qpos[claw_qpos_] = radians(config_.claw.start_angle_deg);
+  claw_target_rad_=radians(config_.claw.start_angle_deg);
   held_piece_=-1;field_state_={};std::fill(zone_counts_.begin(),zone_counts_.end(),0);
   for(size_t i=0;i<piece_active_.size();++i)piece_active_[i]=!config_.field.pieces[i].match_load;
   std::fill(loader_target_.begin(),loader_target_.end(),0);
+  if(thread_pool_)mju_bindThreadPool(data_.get(),thread_pool_.get());
   mj_forward(model_.get(), data_.get());
 }
 void Simulation::apply_contacts() {
@@ -228,6 +233,13 @@ void Simulation::step(Command command) {
     data_->qfrc_applied[piece_dof_[i]+2]+=model_->body_mass[piece_body_[i]]*config_.gravity_m_s2;
   for(size_t i=0;i<loader_dof_.size();++i){const int d=loader_dof_[i],q=loader_qpos_[i];
     data_->qfrc_applied[d]+=std::clamp(.3*config_.gravity_m_s2+180*(loader_target_[i]-data_->qpos[q])-14*data_->qvel[d],-30.,30.);}
+  for(size_t i=0;i<roller_dof_.size();++i){const auto& roller=config_.rollers[i];
+    const double input=roller.command=="toggle"?command.toggle_roller:command.intake;
+    if(!std::isfinite(input))throw std::runtime_error("roller commands must be finite");
+    const int dof=roller_dof_[i];
+    data_->qfrc_applied[dof]+=geared_motor_torque(std::clamp(input,-1.,1.)*config_.supply_voltage_v,data_->qvel[dof],
+      cartridge_stall(roller.cartridge_rpm),roller.cartridge_rpm,1,.85,config_.supply_voltage_v)*.5;
+  }
   apply_mechanisms(command);
   apply_grip(command);
   apply_contacts();
@@ -280,7 +292,8 @@ void Simulation::apply_mechanisms(const Command& command) {
   // The claw's own weight pulls it toward the floor; holding it out costs torque.
   const double angle = data_->qpos[claw_qpos_];
   const double gravity_torque = claw.mass_kg * config_.gravity_m_s2 * claw.length_m / 2 * std::cos(angle);
-  if (std::abs(command.claw) < 1e-9) claw_torque += gravity_torque;
+  if (std::abs(command.claw) < 1e-9) claw_torque += gravity_torque+std::clamp(4*(claw_target_rad_-angle)-.3*claw_speed,-claw_stall*reduction,claw_stall*reduction);
+  else claw_target_rad_=std::clamp(angle,radians(claw.min_angle_deg),radians(claw.max_angle_deg));
   data_->qfrc_applied[claw_dof_] += claw_torque;
   mechanisms_.claw_voltage_v = claw_voltage;
 }
@@ -295,6 +308,8 @@ void Simulation::apply_grip(const Command& command) {
     double best = claw.intake_reach_m;
     for (size_t i = 0; i < piece_body_.size(); ++i) {
       if(!piece_active_[i])continue;
+      const auto& type=config_.field.pieces[i].type;
+      if(type!="pin" && config_.field.find_type(type)->shape!="override_pin")continue;
       const auto* position = data_->xpos + 3 * piece_body_[i];
       const double distance = std::sqrt(std::pow(position[0]-grip[0], 2) + std::pow(position[1]-grip[1], 2)
                                         + std::pow(position[2]-grip[2], 2));

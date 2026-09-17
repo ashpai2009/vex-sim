@@ -18,6 +18,8 @@ import re
 
 VERSION = 'vexsim map-assembly.py v1'
 AXES = {'+X': (1, 0, 0), '-X': (-1, 0, 0), '+Y': (0, 1, 0), '-Y': (0, -1, 0)}
+# Bodies a component may be assigned to beyond the chassis and the four wheels.
+MECHANISM_BODIES = ('lift', 'claw', 'lift_stage1', 'lift_stage2', 'lift_stage3', 'lift_stage4', 'lift_stage5', 'floor_left', 'floor_right', 'gripper_left', 'gripper_right', 'toggle_left', 'toggle_right')
 # Wheel index convention shared with the native model and docs/CAD_IMPORT.md.
 ROLES = ('front_left', 'front_right', 'rear_left', 'rear_right')
 
@@ -182,8 +184,33 @@ def gear_evidence(components, wheel_centre, axle, neighbours, pitch_dp):
     return best
 
 
+def parse_assignments(entries):
+    """`--body NAME:1,2,3` into {body: {ids}}, rejecting unknown bodies and overlaps."""
+    assignments, claimed = {}, {}
+    for entry in entries or ():
+        name, _, ids = entry.partition(':')
+        if name not in MECHANISM_BODIES:
+            raise ValueError('assignable bodies are ' + ', '.join(MECHANISM_BODIES) + f'; got {name!r}')
+        members = set()
+        for token in ids.split(','):
+            token = token.strip()
+            if not token:
+                continue
+            if not token.lstrip('-').isdigit():
+                raise ValueError(f'component ids must be integers; got {token!r}')
+            identifier = int(token)
+            if identifier in claimed:
+                raise ValueError(f'component {identifier} is claimed by both {claimed[identifier]} and {name}')
+            claimed[identifier] = name
+            members.add(identifier)
+        if not members:
+            raise ValueError(f'body {name} was given no components')
+        assignments.setdefault(name, set()).update(members)
+    return assignments
+
+
 def map_assembly(assembly, output, wheel_part, forward, travel_mm=None,
-                 pitch_dp=24, axle_radial_tolerance_m=0.004, axle_span_m=0.05):
+                 pitch_dp=24, axle_radial_tolerance_m=0.004, axle_span_m=0.05, mechanism_bodies=None):
     assembly = Path(assembly).resolve(strict=True)
     output = Path(output).absolute()
     if output.exists():
@@ -274,6 +301,7 @@ def map_assembly(assembly, output, wheel_part, forward, travel_mm=None,
         radius_source = 'outer diameter of the CAD mesh bounds (not a measured rolling radius)'
 
     chassis_translation = [-v for v in apply(rotation, origin)]
+    bodies_extra = []
     bodies = [{'name': 'chassis', 'role': 'frame', 'components': [], 'component_count': 0,
                'cad_to_body': {'rotation_deg': [0., 0., yaw_deg],
                                'translation_m': [round(v, 9) for v in chassis_translation]}}]
@@ -304,8 +332,33 @@ def map_assembly(assembly, output, wheel_part, forward, travel_mm=None,
           [w['drive_angle_deg'] for w in drive], 1e-6,
           'each drive direction must be perpendicular to its own axle')
 
+    # Mechanism bodies are explicit: CAD cannot say which channel is the moving
+    # stage, so the reviewer names the components and the checks confirm the rest.
+    assignments = parse_assignments(mechanism_bodies)
+    known = {c['id'] for c in components}
+    for name, members in assignments.items():
+        missing = sorted(members-known)
+        if missing:
+            raise ValueError(f'body {name} names components absent from the manifest: {missing}')
     assigned = {i for w in drive for i in w['components']}
-    chassis = [c['id'] for c in components if c['id'] not in assigned]
+    overlap = sorted(assigned & {i for members in assignments.values() for i in members})
+    if overlap:
+        raise ValueError(f'components {overlap} are drive wheels and cannot also be mechanism parts')
+    mechanism_ids = {i for members in assignments.values() for i in members}
+    for name in sorted(assignments):
+        members = sorted(assignments[name])
+        parts = [c for c in components if c['id'] in assignments[name]]
+        translation = chassis_translation if name != 'claw' else chassis_translation
+        bodies_extra.append({
+            'name': name, 'role': 'mechanism', 'components': members, 'component_count': len(members),
+            'source_names': sorted({c['name'] for c in parts}),
+            'cad_to_body': {'rotation_deg': [0., 0., yaw_deg],
+                            'translation_m': [round(v, 9) for v in translation]},
+            'bounds_m': body_bounds(parts, rotation, translation),
+            'note': 'explicitly assigned for review; the mesh keeps chassis-frame coordinates, so the '
+                    'profile must place this body where the CAD geometry already sits'})
+    chassis = [c['id'] for c in components if c['id'] not in assigned and c['id'] not in mechanism_ids]
+    bodies.extend(bodies_extra)
     bodies[0]['components'] = chassis
     bodies[0]['component_count'] = len(chassis)
     bodies[0]['bounds_m'] = body_bounds([c for c in components if c['id'] in set(chassis)],
@@ -384,6 +437,28 @@ def map_assembly(assembly, output, wheel_part, forward, travel_mm=None,
     return result
 
 
+def inventory(assembly, text=None, taller_than_mm=None):
+    """Browse components so mechanism parts can be identified before assignment."""
+    manifest = json.loads(Path(assembly).read_text())
+    rows = []
+    for part in manifest['components']:
+        box = part['bounds_m']
+        size = [(box[1][i]-box[0][i])*1000 for i in range(3)]
+        name = part['name'].encode('ascii', 'replace').decode().replace('?', '')
+        if text is not None and text.lower() not in name.lower():
+            continue
+        if taller_than_mm is not None and size[2] <= taller_than_mm:
+            continue
+        rows.append((size[2], part['id'], name.strip(), size, [centre(box)[i]*1000 for i in range(3)]))
+    rows.sort(reverse=True)
+    print(f'{len(rows)} component(s)')
+    for height, identifier, name, size, middle in rows[:80]:
+        print(f'  id {identifier:4d}  {name[:44]:46s} size {[round(v) for v in size]} mm  centre {[round(v) for v in middle]} mm')
+    if len(rows) > 80:
+        print(f'  ... {len(rows)-80} more')
+    return rows
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('assembly', type=Path)
@@ -392,6 +467,15 @@ if __name__ == '__main__':
     parser.add_argument('--forward', required=True, choices=sorted(AXES), help='robot forward axis in CAD coordinates')
     parser.add_argument('--wheel-travel-mm', type=float, default=None, help='manufacturer travel per wheel revolution')
     parser.add_argument('--gear-pitch-dp', type=float, default=24, help='diametral pitch used for gear mesh evidence')
+    parser.add_argument('--body', action='append', default=[], metavar='NAME:IDS',
+                        help='assign components to a mechanism body, e.g. --body lift:438,160; may repeat')
+    parser.add_argument('--list', metavar='TEXT', default=None,
+                        help='list components whose name contains TEXT, with sizes and positions, then exit')
+    parser.add_argument('--list-taller-than-mm', type=float, default=None,
+                        help='list components spanning more than this height, then exit')
     args = parser.parse_args()
-    map_assembly(args.assembly, args.output_manifest, args.wheel_part, args.forward,
-                 args.wheel_travel_mm, args.gear_pitch_dp)
+    if args.list is not None or args.list_taller_than_mm is not None:
+        inventory(args.assembly, args.list, args.list_taller_than_mm)
+    else:
+        map_assembly(args.assembly, args.output_manifest, args.wheel_part, args.forward,
+                     args.wheel_travel_mm, args.gear_pitch_dp, mechanism_bodies=args.body)

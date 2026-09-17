@@ -19,6 +19,9 @@ std::string mesh_vfs_name(const VisualMesh& mesh,size_t index){
 static bool has_mesh(const Config& c,const std::string& body){
   return std::any_of(c.visual_meshes.begin(),c.visual_meshes.end(),[&](const auto& mesh){return mesh.body==body;});
 }
+static std::string format(double value){
+  std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17)<<value;return out.str();
+}
 static std::string mesh_assets(const Config& c){
   std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17);
   for(size_t i=0;i<c.visual_meshes.size();++i){const auto& mesh=c.visual_meshes[i];
@@ -35,6 +38,26 @@ static std::string mesh_geoms(const Config& c,const std::string& body){
   }
   return out.str();
 }
+static std::string flex_rollers(const Config& c,const std::string& parent){
+  std::ostringstream x;x.imbue(std::locale::classic());x<<std::setprecision(17);
+  for(const auto& r:c.rollers)if(r.parent==parent){
+    x<<"<body name='"<<r.name<<"' pos='"<<r.position_m[0]<<' '<<r.position_m[1]<<' '<<r.position_m[2]<<"'>"
+     <<"<joint name='"<<r.name<<"_hinge' type='hinge' axis='1 0 0' damping='.0001' armature='.00002'/>"
+     <<"<inertial pos='0 0 0' mass='"<<r.mass_kg<<"' diaginertia='"<<r.mass_kg*r.radius_m*r.radius_m/2<<' '
+     <<r.mass_kg*(3*r.radius_m*r.radius_m+r.width_m*r.width_m)/12<<' '<<r.mass_kg*(3*r.radius_m*r.radius_m+r.width_m*r.width_m)/12<<"'/>"
+     <<"<geom name='"<<r.name<<"_contact' type='cylinder' size='"<<r.radius_m<<' '<<r.width_m/2
+     <<"' quat='.70710678118 0 .70710678118 0' rgba='.82 .85 .80 1' friction='1.4 .005 .0001' contype='4' conaffinity='17' mass='0' group='3'/>";
+    if(has_mesh(c,r.name))x<<mesh_geoms(c,r.name);
+    else{
+      x<<"<geom type='cylinder' size='"<<r.radius_m<<' '<<r.width_m/2<<"' quat='.70710678118 0 .70710678118 0' rgba='.86 .88 .79 1' contype='0' conaffinity='0' mass='0' group='2'/>";
+      for(int i=0;i<12;++i){const double a=2*pi*i/12;
+        x<<"<geom type='capsule' fromto='"<<-r.width_m/2<<' '<<r.radius_m*.92*std::cos(a)<<' '<<r.radius_m*.92*std::sin(a)<<' '
+         <<r.width_m/2<<' '<<r.radius_m*.92*std::cos(a)<<' '<<r.radius_m*.92*std::sin(a)<<"' size='.002' rgba='.67 .71 .64 1' contype='0' conaffinity='0' mass='0' group='2'/>";}
+    }
+    x<<"</body>";
+  }
+  return x.str();
+}
 std::string make_model(const Config& c) {
   const auto robot=has_mesh(c,"chassis")?VisualParts{}:robot_visuals(c);
   std::ostringstream x;
@@ -44,7 +67,7 @@ std::string make_model(const Config& c) {
     << "<visual><global fovy='50'/><quality shadowsize='2048' numslices='40' numstacks='12' numquads='8'/>"
     << "<headlight ambient='.25 .25 .28' diffuse='.22 .22 .24' specular='.25 .25 .25'/></visual>"
     << "<option timestep='" << c.timestep_s << "' gravity='0 0 " << -c.gravity_m_s2
-    << "' integrator='implicitfast' cone='elliptic' iterations='100' tolerance='1e-10'/>"
+    << "' integrator='implicitfast' cone='elliptic' iterations='"<<(c.has_field&&c.field.game=="Override"?40:100)<<"' tolerance='"<<(c.has_field&&c.field.game=="Override"?"1e-6":"1e-10")<<"'/>"
     << "<default><geom solref='" << c.contact_time_s << " 1' friction='" << c.collision_friction
     << " 0.005 0.0001'/></default><asset>"
     << "<texture name='floor_tex' type='2d' builtin='flat' rgb1='.4 .4 .4' width='512' height='512'/>"
@@ -65,7 +88,8 @@ std::string make_model(const Config& c) {
       << c.wall_height_m / 2 << "' group='3' rgba='.65 .68 .72 .2' contype='4' conaffinity='6'/>";
   }
   const double yaw = radians(c.start_heading_deg);
-  const double mass = c.mass_kg - 4 * c.wheel_mass_kg;
+  double chassis_rollers=0;for(const auto& r:c.rollers)if(r.parent=="chassis")chassis_rollers+=r.mass_kg;
+  const double mass = c.mass_kg - 4 * c.wheel_mass_kg - (c.lift.enabled?c.lift.carriage_mass_kg:0) - chassis_rollers;
   x << "<body name='chassis' pos='" << c.start_x_m << ' ' << c.start_y_m << ' ' << c.start_z_m
     << "' quat='" << std::cos(yaw / 2) << " 0 0 " << std::sin(yaw / 2) << "'><freejoint name='chassis_free'/>"
     << "<inertial pos='" << c.com_offset_m[0] << ' ' << c.com_offset_m[1] << ' ' << c.com_offset_m[2]
@@ -98,6 +122,7 @@ std::string make_model(const Config& c) {
       << "<geom name='support" << i << "' group='3' type='sphere' size='" << c.wheel_radius_m
       << "' rgba='.3 .9 .3 .3' condim='1' contype='2' conaffinity='5'/></body>";
   }
+  x<<flex_rollers(c,"chassis");
   // Cascade lift and claw hang off the chassis. Visual rails are render-only;
   // only the carriage and claw mouth carry mass and collide.
   if(c.lift.enabled){
@@ -117,7 +142,9 @@ std::string make_model(const Config& c) {
         << "' limited='true'/>"
         << "<inertial pos='0 0 0' mass='" << stage_mass << "' diaginertia='"
         << stage_mass*height*height/12 << ' ' << stage_mass*height*height/12 << ' ' << stage_mass*.001 << "'/>";
+      x << mesh_geoms(c,"lift_stage"+std::to_string(i));
       for(int side=-1;side<=1;side+=2)
+        if(!has_mesh(c,"lift_stage"+std::to_string(i)))
         x << "<geom name='lift_stage" << i << "_rail" << (side>0?1:0) << "' type='box' pos='"
           << side*(l.size_m[0]/2+.006+.008*i) << " 0 " << height/2 << "' size='.007 .018 " << height/2
           << "' rgba='" << (.74-.04*i) << ' ' << (.76-.04*i) << ' ' << (.79-.04*i)
@@ -132,32 +159,46 @@ std::string make_model(const Config& c) {
       << mass*(l.size_m[1]*l.size_m[1]+l.size_m[2]*l.size_m[2])/12 << ' '
       << mass*(l.size_m[0]*l.size_m[0]+l.size_m[2]*l.size_m[2])/12 << ' '
       << mass*(l.size_m[0]*l.size_m[0]+l.size_m[1]*l.size_m[1])/12 << "'/>"
-      << "<geom name='lift_carriage' type='box' size='" << l.size_m[0]/2 << ' ' << l.size_m[1]/2 << ' ' << l.size_m[2]/2
-      << "' rgba='.62 .64 .68 1' material='aluminum' contype='4' conaffinity='5' mass='0' group='1'/>";
+      << (has_mesh(c,"lift")?mesh_geoms(c,"lift")
+          :"<geom name='lift_carriage' type='box' size='"+format(l.size_m[0]/2)+" "+format(l.size_m[1]/2)+" "
+           +format(l.size_m[2]/2)+"' rgba='.62 .64 .68 1' material='aluminum' contype='4' conaffinity='5' mass='0' group='1'/>");
+    if(has_mesh(c,"lift"))x<<"<geom name='lift_collision' type='box' size='"<<l.size_m[0]/2<<' '<<l.size_m[1]/2<<' '<<l.size_m[2]/2<<"' contype='4' conaffinity='17' mass='0' group='3'/>";
     if(c.claw.enabled){
       const auto& w=c.claw;
       const double claw_thickness=.03;
+      double roller_mass=0;for(const auto& r:c.rollers)if(r.parent=="claw")roller_mass+=r.mass_kg;
+      const double claw_mass=w.mass_kg-roller_mass;
       x << "<body name='claw' pos='" << w.position_m[0] << ' ' << w.position_m[1] << ' ' << w.position_m[2] << "'>"
         << "<joint name='claw_hinge' type='hinge' axis='1 0 0' range='" << radians(w.min_angle_deg) << ' '
         << radians(w.max_angle_deg) << "' damping='" << w.damping_nm_s << "' limited='true'/>"
         // Inertia of a plate of real thickness, so the triangle inequality holds strictly.
-        << "<inertial pos='0 " << w.length_m/2 << " 0' mass='" << w.mass_kg << "' diaginertia='"
-        << w.mass_kg*(w.length_m*w.length_m+claw_thickness*claw_thickness)/12 << ' '
-        << w.mass_kg*(w.width_m*w.width_m+claw_thickness*claw_thickness)/12 << ' '
-        << w.mass_kg*(w.length_m*w.length_m+w.width_m*w.width_m)/12 << "'/>"
+        << "<inertial pos='0 " << w.length_m/2 << " 0' mass='" << claw_mass << "' diaginertia='"
+        << claw_mass*(w.length_m*w.length_m+claw_thickness*claw_thickness)/12 << ' '
+        << claw_mass*(w.width_m*w.width_m+claw_thickness*claw_thickness)/12 << ' '
+        << claw_mass*(w.length_m*w.length_m+w.width_m*w.width_m)/12 << "'/>"
         // Mouth opens along +Y at 0 degrees, and points at the floor at -90.
-        << "<geom name='claw_mouth' type='box' pos='0 " << w.length_m/2 << " 0' size='" << w.width_m/2 << ' '
-        << w.length_m/2 << " .012' rgba='.85 .35 .12 1' contype='4' conaffinity='5' mass='0' group='1'/>"
-        << "<geom name='claw_finger0' type='box' pos='" << w.width_m/2 << ' ' << w.length_m*.8 << " .03' size='.006 "
-        << w.length_m*.2 << " .03' rgba='.85 .35 .12 1' contype='0' conaffinity='0' mass='0' group='1'/>"
-        << "<geom name='claw_finger1' type='box' pos='" << -w.width_m/2 << ' ' << w.length_m*.8 << " .03' size='.006 "
-        << w.length_m*.2 << " .03' rgba='.85 .35 .12 1' contype='0' conaffinity='0' mass='0' group='1'/>"
+        << (has_mesh(c,"claw")?mesh_geoms(c,"claw")
+            :"<geom name='claw_mouth' type='box' pos='0 "+format(w.length_m/2)+" 0' size='"+format(w.width_m/2)+" "
+             +format(w.length_m/2)+" .012' rgba='.85 .35 .12 1' contype='4' conaffinity='5' mass='0' group='1'/>")
+        << (has_mesh(c,"claw")?std::string{}:
+            "<geom name='claw_finger0' type='box' pos='"+format(w.width_m/2)+" "+format(w.length_m*.8)+" .03' size='.006 "
+            +format(w.length_m*.2)+" .03' rgba='.85 .35 .12 1' contype='0' conaffinity='0' mass='0' group='1'/>"
+            "<geom name='claw_finger1' type='box' pos='"+format(-w.width_m/2)+" "+format(w.length_m*.8)+" .03' size='.006 "
+            +format(w.length_m*.2)+" .03' rgba='.85 .35 .12 1' contype='0' conaffinity='0' mass='0' group='1'/>")
+        << (has_mesh(c,"claw")?"<geom name='claw_collision' type='box' pos='0 "+format(w.length_m/2)+" 0' size='"+format(w.width_m/2)+" "+format(w.length_m/2)+" .012' contype='4' conaffinity='17' mass='0' group='3'/>":std::string{})
+        << flex_rollers(c,"claw")
         << "<site name='claw_grip' pos='0 " << w.length_m*.85 << " 0' size='.01' rgba='.2 .9 .3 .35' group='3'/>"
         << "</body>";
     }
     x << "</body>";
   }
   x << "</body></worldbody><contact>";
+  for(const auto& r:c.rollers){
+    for(const auto& body:{std::string("chassis"),std::string("lift"),std::string("claw"),std::string("wheel0"),std::string("wheel1"),std::string("wheel2"),std::string("wheel3")}){
+      if((body=="lift"&&!c.lift.enabled)||(body=="claw"&&!c.claw.enabled))continue;
+      x<<"<exclude body1='"<<r.name<<"' body2='"<<body<<"'/>";
+    }
+  }
   // Mechanism bodies are not the chassis' direct children, so MuJoCo's parent
   // filter does not cover them; without this the claw fights the chassis proxy.
   if(c.lift.enabled){

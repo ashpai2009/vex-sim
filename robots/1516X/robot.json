@@ -164,9 +164,9 @@
       "max_angle_deg": 60,
       "start_angle_deg": -40,
       "position_m": [
-        0.0,
-        0.3,
-        0.02
+        0,
+        0.07743322342572265,
+        0.09086701116238471
       ],
       "_position_note": "The claw pivot must sit outside the chassis collision box or the mechanism jams against its own frame. Measure the real standoff and update this.",
       "intake_reach_m": 0.13,
@@ -286,13 +286,14 @@
     "wrist_absolute_orientation",
     "pin.mass_kg",
     "cup.mass_kg",
-    "rollers.geometry"
+    "rollers.geometry",
+    "toggle_roller_motor"
   ],
   "_visuals": "CAD meshes packed per body by pack-cad-meshes.py --bodies, so the wheels rotate. They live in local-assets/, which is gitignored: regenerate with tools/pack-cad-meshes.py and tools/make-robot-profile.py if the CAD changes.",
   "visual_meshes": [
     {
       "body": "chassis",
-      "file": "local-assets/chassis-00-00.stl",
+      "file": "local-assets/rollers-v1/chassis-00-00.stl",
       "rgba": [
         0.854993,
         0.026241,
@@ -312,7 +313,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-00-01.stl",
+      "file": "local-assets/rollers-v1/chassis-00-01.stl",
       "rgba": [
         0.854993,
         0.026241,
@@ -332,7 +333,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-00-02.stl",
+      "file": "local-assets/rollers-v1/chassis-00-02.stl",
       "rgba": [
         0.854993,
         0.026241,
@@ -352,7 +353,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-01-00.stl",
+      "file": "local-assets/rollers-v1/chassis-01-00.stl",
       "rgba": [
         0.0185,
         0.021219,
@@ -372,7 +373,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-01-01.stl",
+      "file": "local-assets/rollers-v1/chassis-01-01.stl",
       "rgba": [
         0.0185,
         0.021219,
@@ -392,7 +393,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-01-02.stl",
+      "file": "local-assets/rollers-v1/chassis-01-02.stl",
       "rgba": [
         0.0185,
         0.021219,
@@ -412,7 +413,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-02-00.stl",
+      "file": "local-assets/rollers-v1/chassis-02-00.stl",
       "rgba": [
         0.450786,
         0.450786,
@@ -432,7 +433,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-03-00.stl",
+      "file": "local-assets/rollers-v1/chassis-03-00.stl",
       "rgba": [
         0.791298,
         0.791298,
@@ -452,7 +453,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-03-01.stl",
+      "file": "local-assets/rollers-v1/chassis-03-01.stl",
       "rgba": [
         0.791298,
         0.791298,
@@ -472,7 +473,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-03-02.stl",
+      "file": "local-assets/rollers-v1/chassis-03-02.stl",
       "rgba": [
         0.791298,
         0.791298,
@@ -492,7 +493,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-04-00.stl",
+      "file": "local-assets/rollers-v1/chassis-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -512,7 +513,7 @@
     },
     {
       "body": "wheel0",
-      "file": "local-assets/wheel0-04-00.stl",
+      "file": "local-assets/rollers-v1/wheel0-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -532,7 +533,7 @@
     },
     {
       "body": "wheel1",
-      "file": "local-assets/wheel1-04-00.stl",
+      "file": "local-assets/rollers-v1/wheel1-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -552,7 +553,7 @@
     },
     {
       "body": "wheel2",
-      "file": "local-assets/wheel2-04-00.stl",
+      "file": "local-assets/rollers-v1/wheel2-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -572,7 +573,7 @@
     },
     {
       "body": "wheel3",
-      "file": "local-assets/wheel3-04-00.stl",
+      "file": "local-assets/rollers-v1/wheel3-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -591,8 +592,128 @@
       ]
     },
     {
+      "body": "floor_left",
+      "file": "local-assets/rollers-v1/floor_left-04-00.stl",
+      "rgba": [
+        0.603827,
+        0.603827,
+        0.603827,
+        1.0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "position_m": [
+        0.03746905965,
+        -0.11090709125,
+        -0.04650710105
+      ]
+    },
+    {
+      "body": "floor_right",
+      "file": "local-assets/rollers-v1/floor_right-04-00.stl",
+      "rgba": [
+        0.603827,
+        0.603827,
+        0.603827,
+        1.0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "position_m": [
+        -0.03365095165,
+        -0.1108685489,
+        -0.04650203975
+      ]
+    },
+    {
+      "body": "gripper_left",
+      "file": "local-assets/rollers-v1/gripper_left-04-00.stl",
+      "rgba": [
+        0.603827,
+        0.603827,
+        0.603827,
+        1.0
+      ],
+      "rotation_deg": [
+        40,
+        0,
+        0
+      ],
+      "position_m": [
+        0.03716423085,
+        0.010263063606759937,
+        -0.18442959954244686
+      ]
+    },
+    {
+      "body": "gripper_right",
+      "file": "local-assets/rollers-v1/gripper_right-04-00.stl",
+      "rgba": [
+        0.603827,
+        0.603827,
+        0.603827,
+        1.0
+      ],
+      "rotation_deg": [
+        40,
+        0,
+        0
+      ],
+      "position_m": [
+        -0.03268578055,
+        0.010263063606759937,
+        -0.18442959954244686
+      ]
+    },
+    {
+      "body": "toggle_left",
+      "file": "local-assets/rollers-v1/toggle_left-04-00.stl",
+      "rgba": [
+        0.603827,
+        0.603827,
+        0.603827,
+        1.0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "position_m": [
+        0.0831867673,
+        0.18918044499999997,
+        -0.3201140845
+      ]
+    },
+    {
+      "body": "toggle_right",
+      "file": "local-assets/rollers-v1/toggle_right-04-00.stl",
+      "rgba": [
+        0.603827,
+        0.603827,
+        0.603827,
+        1.0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "position_m": [
+        -0.0809832327,
+        0.1891804455,
+        -0.320114035
+      ]
+    },
+    {
       "body": "chassis",
-      "file": "local-assets/chassis-05-00.stl",
+      "file": "local-assets/rollers-v1/chassis-05-00.stl",
       "rgba": [
         0.051269,
         0.051269,
@@ -612,7 +733,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-06-00.stl",
+      "file": "local-assets/rollers-v1/chassis-06-00.stl",
       "rgba": [
         0.552011,
         0.760525,
@@ -632,7 +753,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-08-00.stl",
+      "file": "local-assets/rollers-v1/chassis-08-00.stl",
       "rgba": [
         0.132868,
         0.132868,
@@ -652,7 +773,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-09-00.stl",
+      "file": "local-assets/rollers-v1/chassis-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -672,7 +793,7 @@
     },
     {
       "body": "wheel0",
-      "file": "local-assets/wheel0-09-00.stl",
+      "file": "local-assets/rollers-v1/wheel0-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -692,7 +813,7 @@
     },
     {
       "body": "wheel1",
-      "file": "local-assets/wheel1-09-00.stl",
+      "file": "local-assets/rollers-v1/wheel1-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -712,7 +833,7 @@
     },
     {
       "body": "wheel2",
-      "file": "local-assets/wheel2-09-00.stl",
+      "file": "local-assets/rollers-v1/wheel2-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -732,7 +853,7 @@
     },
     {
       "body": "wheel3",
-      "file": "local-assets/wheel3-09-00.stl",
+      "file": "local-assets/rollers-v1/wheel3-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -752,7 +873,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-10-00.stl",
+      "file": "local-assets/rollers-v1/chassis-10-00.stl",
       "rgba": [
         0.822786,
         0.822786,
@@ -772,7 +893,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-11-00.stl",
+      "file": "local-assets/rollers-v1/chassis-11-00.stl",
       "rgba": [
         0.376262,
         0.376262,
@@ -792,7 +913,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-12-00.stl",
+      "file": "local-assets/rollers-v1/chassis-12-00.stl",
       "rgba": [
         0.938686,
         0.242281,
@@ -812,7 +933,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-13-00.stl",
+      "file": "local-assets/rollers-v1/chassis-13-00.stl",
       "rgba": [
         0.955973,
         0.597202,
@@ -832,7 +953,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-14-00.stl",
+      "file": "local-assets/rollers-v1/chassis-14-00.stl",
       "rgba": [
         0.318547,
         0.318547,
@@ -852,7 +973,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-15-00.stl",
+      "file": "local-assets/rollers-v1/chassis-15-00.stl",
       "rgba": [
         0.376262,
         0.23074,
@@ -872,7 +993,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-16-00.stl",
+      "file": "local-assets/rollers-v1/chassis-16-00.stl",
       "rgba": [
         1.0,
         1.0,
@@ -892,7 +1013,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-17-00.stl",
+      "file": "local-assets/rollers-v1/chassis-17-00.stl",
       "rgba": [
         0.191202,
         0.102242,
@@ -912,7 +1033,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-18-00.stl",
+      "file": "local-assets/rollers-v1/chassis-18-00.stl",
       "rgba": [
         0.000607,
         0.208637,
@@ -932,7 +1053,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-19-00.stl",
+      "file": "local-assets/rollers-v1/chassis-19-00.stl",
       "rgba": [
         0.337164,
         0.62396,
@@ -952,7 +1073,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-20-00.stl",
+      "file": "local-assets/rollers-v1/chassis-20-00.stl",
       "rgba": [
         0.947307,
         0.036889,
@@ -972,7 +1093,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-21-00.stl",
+      "file": "local-assets/rollers-v1/chassis-21-00.stl",
       "rgba": [
         0.000607,
         0.000911,
@@ -992,7 +1113,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-22-00.stl",
+      "file": "local-assets/rollers-v1/chassis-22-00.stl",
       "rgba": [
         0.783538,
         0.462077,
@@ -1012,7 +1133,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/chassis-23-00.stl",
+      "file": "local-assets/rollers-v1/chassis-23-00.stl",
       "rgba": [
         1.0,
         0.0,
@@ -1036,5 +1157,97 @@
     "commit": "f02236e0a0f5424741f2f65c32065ef17ebd871a",
     "file": "src/main.cpp",
     "note": "Code-defined settings, not confirmation of measured hardware or absolute wrist boot orientation."
-  }
+  },
+  "rollers": [
+    {
+      "name": "floor_left",
+      "cad_component": 447,
+      "parent": "chassis",
+      "command": "intake",
+      "position_m": [
+        -0.035733219649999995,
+        0.10957854925,
+        0.032361359049999996
+      ],
+      "radius_m": 0.0254,
+      "width_m": 0.012700013899999998,
+      "mass_kg": 0.025,
+      "cartridge_rpm": 600
+    },
+    {
+      "name": "floor_right",
+      "cad_component": 375,
+      "parent": "chassis",
+      "command": "intake",
+      "position_m": [
+        0.03538679165,
+        0.1095400069,
+        0.03235629775
+      ],
+      "radius_m": 0.0254,
+      "width_m": 0.012700013899999998,
+      "mass_kg": 0.025,
+      "cartridge_rpm": 600
+    },
+    {
+      "name": "gripper_left",
+      "cad_component": 428,
+      "parent": "claw",
+      "command": "gripper",
+      "position_m": [
+        -0.03542839085,
+        0.12,
+        0
+      ],
+      "radius_m": 0.0254,
+      "width_m": 0.0127000811,
+      "mass_kg": 0.025,
+      "cartridge_rpm": 200
+    },
+    {
+      "name": "gripper_right",
+      "cad_component": 364,
+      "parent": "claw",
+      "command": "gripper",
+      "position_m": [
+        0.034421620550000004,
+        0.12,
+        0
+      ],
+      "radius_m": 0.0254,
+      "width_m": 0.0127000811,
+      "mass_kg": 0.025,
+      "cartridge_rpm": 200
+    },
+    {
+      "name": "toggle_left",
+      "cad_component": 421,
+      "parent": "chassis",
+      "command": "toggle",
+      "position_m": [
+        -0.0814509273,
+        -0.19050898699999996,
+        0.3059683425
+      ],
+      "radius_m": 0.0508,
+      "width_m": 0.0254000308,
+      "mass_kg": 0.025,
+      "cartridge_rpm": 600
+    },
+    {
+      "name": "toggle_right",
+      "cad_component": 354,
+      "parent": "chassis",
+      "command": "toggle",
+      "position_m": [
+        0.08271907270000001,
+        -0.19050898749999998,
+        0.305968293
+      ],
+      "radius_m": 0.0508,
+      "width_m": 0.0254000308,
+      "mass_kg": 0.025,
+      "cartridge_rpm": 600
+    }
+  ]
 }

@@ -176,6 +176,29 @@ int main(int argc, char** argv) {
       require(sim.data()->qpos[sim.model()->jnt_qposadr[joint]]>.18,"Loader physically raises");
       sim.reset();require(sim.match_stock(0,false)==1 && sim.held_piece()==-1 && sim.ticks()==0,"reset restores stock, grip and clock");
     });
+    test("flexwheel motor contacts turn a physical Toggle and robot mass is conserved", [&] {
+      const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+        "toggles":[{"name":"bar","rotary":true,"position_m":[0,-0.245,0.356],"size_m":[0.6602,0.06,0.06],"axis":[1,0,0]}]})";
+      auto config=load_config(write_profile(field,""));
+      config.rollers.push_back({"toggle_left","chassis","toggle",{-.08,-.19,.3052},.0508,.0254,.025,600});
+      Simulation sim(config);
+      const int root=mj_name2id(sim.model(),mjOBJ_BODY,"chassis");double mass=0;
+      for(int i=1;i<sim.model()->nbody;++i)if(sim.model()->body_rootid[i]==root)mass+=sim.model()->body_mass[i];
+      require(std::abs(mass-config.mass_kg)<1e-9,"rollers belong to total robot mass");
+      const int joint=mj_name2id(sim.model(),mjOBJ_JOINT,"bar_hinge");
+      const int dof=mj_name2id(sim.model(),mjOBJ_JOINT,"toggle_left_hinge");
+      for(int i=0;i<300;++i){Command cmd{};cmd.toggle_roller=1;cmd.forward=-.35;sim.step(cmd);}
+      require(std::abs(sim.data()->qpos[sim.model()->jnt_qposadr[dof]])>.1,"flexwheel spins under motor torque");
+      std::cout<<"  Toggle angle "<<sim.data()->qpos[sim.model()->jnt_qposadr[joint]]<<" rad\n";
+      require(std::abs(sim.data()->qpos[sim.model()->jnt_qposadr[joint]])>.03,"contact friction turns the Toggle");
+    });
+    test("pin intake ignores Cups", [&] {
+      auto field=field_json(.25,0);const auto start=field.find("\"type\":\"pin\"");
+      field.replace(start,std::string("\"type\":\"pin\"").size(),"\"type\":\"cup\"");
+      Simulation sim(load_config(write_profile(field,mechanisms)));
+      for(int i=0;i<200;++i){Command cmd{};cmd.intake=1;sim.step(cmd);}
+      require(sim.held_piece()==-1,"nearby Cup cannot be captured by pin-only intake");
+    });
     if (failures) { std::cerr << failures << " field test(s) failed\n"; return 1; }
     std::cout << "PASS: game piece bodies, tipping, intake capture and release, zone scoring, field validation\n";
   } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

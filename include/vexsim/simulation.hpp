@@ -16,6 +16,7 @@ struct Command {
   double lift{};    // +1 raises the carriage.
   double claw{};    // +1 rotates the claw away from the floor.
   double intake{};  // +1 intakes, -1 ejects.
+  double toggle_roller{};
 };
 struct WheelState { double voltage_v{}, position_rad{}, speed_rad_s{}, torque_nm{}, load_n{}, force_n{}, slip_m_s{}; };
 struct MechanismState {
@@ -61,12 +62,14 @@ class Simulation {
   int held_piece() const { return held_piece_; }
  private:
   Config config_;
+  std::unique_ptr<mjThreadPool, decltype(&mju_threadPoolDestroy)> thread_pool_{nullptr,mju_threadPoolDestroy};
   std::unique_ptr<mjModel, decltype(&mj_deleteModel)> model_{nullptr, mj_deleteModel};
   std::unique_ptr<mjData, decltype(&mj_deleteData)> data_{nullptr, mj_deleteData};
   int chassis_{}, floor_{}, chassis_qpos_{}, chassis_dof_{};
   int lift_dof_{-1}, lift_qpos_{-1}, claw_dof_{-1}, claw_qpos_{-1}, claw_body_{-1}, grip_site_{-1};
   MechanismState mechanisms_{};
-  double lift_target_m_{};
+  double lift_target_m_{}, claw_target_rad_{};
+  std::vector<int> roller_dof_;
   std::vector<int> piece_body_, piece_qpos_, piece_dof_;
   std::vector<int> zone_counts_;
   int held_piece_{-1};

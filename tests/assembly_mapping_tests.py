@@ -101,6 +101,31 @@ def run():
         assert rotated['bodies'][1]['components'] == [1], 'front-left changes with the forward axis'
         assert abs(rotated['drivetrain']['track_m']-.256) < 1e-6, 'track follows the chassis frame'
 
+        # Mechanism components are assigned explicitly and leave the chassis.
+        geared_parts = [block(12, '1 x 2 x 1 x 28 Aluminum C-Channel', (.11, .05, .25), (.014, .025, .356)),
+                        block(13, '1 x 2 x 1 x 28 Aluminum C-Channel', (-.11, .05, .25), (.014, .025, .356))]
+        mech_source = build(root, x_drive_components()+chassis+geared_parts, 'mech.json')
+        mapped = m.map_assembly(mech_source, root/'mech-bodies.json', 'Omni', '+Y', 260.0,
+                                mechanism_bodies=['lift:12,13'])
+        lift = next(b for b in mapped['bodies'] if b['name'] == 'lift')
+        assert lift['components'] == [12, 13], 'named components land on the mechanism body'
+        assert lift['role'] == 'mechanism' and lift['bounds_m'][1][2] > lift['bounds_m'][0][2]
+        chassis_body = mapped['bodies'][0]
+        assert 12 not in chassis_body['components'] and 10 in chassis_body['components'], \
+            'assigned parts leave the chassis and the rest stay'
+        expect_failure(lambda: m.map_assembly(mech_source, root/'bad-body.json', 'Omni', '+Y', 260.0,
+                                              mechanism_bodies=['turret:12']),
+                       'assignable bodies are', 'unknown mechanism body accepted')
+        expect_failure(lambda: m.map_assembly(mech_source, root/'dup-body.json', 'Omni', '+Y', 260.0,
+                                              mechanism_bodies=['lift:12', 'claw:12']),
+                       'claimed by both', 'component claimed by two bodies accepted')
+        expect_failure(lambda: m.map_assembly(mech_source, root/'ghost-body.json', 'Omni', '+Y', 260.0,
+                                              mechanism_bodies=['lift:999']),
+                       'absent from the manifest', 'unknown component accepted')
+        expect_failure(lambda: m.map_assembly(mech_source, root/'wheel-body.json', 'Omni', '+Y', 260.0,
+                                              mechanism_bodies=['lift:0']),
+                       'cannot also be mechanism parts', 'drive wheel reassigned to a mechanism')
+
         # A layout whose wheels share one axle keeps its bounding boxes but loses a
         # degree of freedom, and must be refused rather than mapped to an X-drive.
         degenerate = build(root, x_drive_components(parallel_axles=True)+chassis, 'parallel.json')
@@ -164,7 +189,7 @@ def run():
         assert abs(contact['ground_contact']['hardware_below_wheels_m']-(floor+.012)) < 1e-6
         assert abs(contact['ground_contact']['wheel_bottom_in_cad_m']-floor) < 1e-6
     print('PASS: axle recovery from oblique placements, quadrant roles and drive angles, forward-axis '
-          'rotation, degenerate/cambered/stepped/mismatched refusals, gear-mesh evidence, ground-contact report')
+          'rotation, degenerate/cambered/stepped/mismatched refusals, mechanism body assignment and its refusals, gear-mesh evidence, ground-contact report')
 
 
 if __name__ == '__main__':

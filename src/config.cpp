@@ -173,6 +173,23 @@ void Config::validate() const {
         throw std::runtime_error("the claw sweeps below the floor at its lowest angle; raise mechanisms.claw.position_m or shorten it");
     }
   }
+  if(rollers.size()>6)throw std::runtime_error("at most six flex rollers are supported");
+  std::set<std::string> roller_names;
+  double chassis_roller_mass=0;
+  for(const auto& roller:rollers){
+    if(roller.name.empty()||!roller_names.insert(roller.name).second)throw std::runtime_error("roller names must be unique");
+    static const std::set<std::string> allowed{"floor_left","floor_right","gripper_left","gripper_right","toggle_left","toggle_right"};
+    if(!allowed.count(roller.name))throw std::runtime_error("unsupported flex roller body name");
+    if(roller.parent!="chassis"&&roller.parent!="claw")throw std::runtime_error("roller parent must be chassis or claw");
+    if(roller.parent=="claw"&&!claw.enabled)throw std::runtime_error("wrist rollers require a claw");
+    if(roller.command!="intake"&&roller.command!="gripper"&&roller.command!="toggle")throw std::runtime_error("roller command must be intake, gripper or toggle");
+    for(double v:roller.position_m)if(!std::isfinite(v)||std::abs(v)>1)throw std::runtime_error("roller position must be finite and within +/-1 m");
+    for(double v:{roller.radius_m,roller.width_m,roller.mass_kg})if(!std::isfinite(v)||v<=0||v>.2)throw std::runtime_error("roller size and mass must be positive and at most 0.2");
+    if(roller.cartridge_rpm!=100&&roller.cartridge_rpm!=200&&roller.cartridge_rpm!=600)throw std::runtime_error("roller RPM must be a V5 cartridge speed");
+    if(roller.parent=="chassis")chassis_roller_mass+=roller.mass_kg;
+  }
+  if(mass_kg-4*wheel_mass_kg-(lift.enabled?lift.carriage_mass_kg:0)-chassis_roller_mass<=.05)
+    throw std::runtime_error("wheels, carriage and rollers must leave positive chassis mass");
   if(has_field){
     field.validate();
     if(std::abs(field.field_side_m-field_side_m)>1e-6)
@@ -231,8 +248,17 @@ void Config::validate() const {
   if(visual_meshes.size()>64)throw std::runtime_error("visual_meshes supports at most 64 meshes");
   std::uintmax_t total_bytes=0;
   for(const auto& mesh:visual_meshes){
-    if(mesh.body!="chassis" && mesh.body!="field" && mesh.body!="wheel0" && mesh.body!="wheel1" && mesh.body!="wheel2" && mesh.body!="wheel3")
-      throw std::runtime_error("visual mesh body must be chassis, field, or wheel0..wheel3");
+    const bool roller=roller_names.count(mesh.body)!=0;
+    const bool stage=mesh.body.rfind("lift_stage",0)==0 && mesh.body.size()==11 && mesh.body[10]>='1' && mesh.body[10]<='7';
+    if(mesh.body!="chassis" && mesh.body!="field" && mesh.body!="lift" && mesh.body!="claw" && !stage && !roller &&
+       mesh.body!="wheel0" && mesh.body!="wheel1" && mesh.body!="wheel2" && mesh.body!="wheel3")
+      throw std::runtime_error("visual mesh body must be chassis, field, lift, claw, lift_stage1..7, or wheel0..wheel3");
+    if((mesh.body=="lift"||stage) && !lift.enabled)
+      throw std::runtime_error("visual mesh names a lift body, but the profile has no lift mechanism");
+    if(mesh.body=="claw" && !claw.enabled)
+      throw std::runtime_error("visual mesh names the claw, but the profile has no claw mechanism");
+    if(stage && static_cast<int>(mesh.body[10]-'0') >= lift.channels)
+      throw std::runtime_error("visual mesh names a lift stage beyond mechanisms.lift.channels");
     for(double value:mesh.scale)if(!std::isfinite(value)||value<=0||value>100)throw std::runtime_error("visual mesh scale must be finite and in (0,100]");
     for(double value:mesh.position_m)if(!std::isfinite(value)||std::abs(value)>100)throw std::runtime_error("visual mesh position_m must be finite and within +/-100 m");
     for(double value:mesh.rotation_deg)if(!std::isfinite(value))throw std::runtime_error("visual mesh rotation_deg must be finite");
@@ -326,6 +352,12 @@ Config load_config(const std::filesystem::path& path) {
         claw.capacity=v.value("capacity",claw.capacity);
         if(v.contains("position_m"))claw.position_m=v.at("position_m").get<std::array<double,3>>();
       }
+    }
+    if(j.contains("rollers"))for(const auto& entry:j.at("rollers")){
+      RollerConfig roller;roller.name=entry.at("name").get<std::string>();roller.parent=entry.at("parent").get<std::string>();
+      roller.command=entry.at("command").get<std::string>();roller.position_m=entry.at("position_m").get<std::array<double,3>>();
+      roller.radius_m=entry.value("radius_m",roller.radius_m);roller.width_m=entry.value("width_m",roller.width_m);
+      roller.mass_kg=entry.value("mass_kg",roller.mass_kg);roller.cartridge_rpm=entry.value("cartridge_rpm",roller.cartridge_rpm);c.rollers.push_back(roller);
     }
     if(j.contains("motors")){
       const auto& entries=j.at("motors");

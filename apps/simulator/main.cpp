@@ -132,6 +132,7 @@ struct App {
       } else pad=-1;
     }
     auto command=driver.shape(axes[0],axes[1],axes[2],sim.state(),dt);
+    command.toggle_roller=(glfwGetKey(window,GLFW_KEY_T)==GLFW_PRESS?1.:0.)-(glfwGetKey(window,GLFW_KEY_Y)==GLFW_PRESS?1.:0.);
     command.lift=mechanisms[0];command.claw=mechanisms[1];command.intake=mechanisms[2];
     return command;
   }
@@ -263,7 +264,7 @@ int main(int argc,char** argv){
           char mechanisms[512];
           const auto& m=s.mechanisms;
           std::snprintf(mechanisms,sizeof(mechanisms),
-            "MECHANISMS\nLift    %5.3f m  %5.2f V\nClaw   %6.1f deg\nIntake %6s  %s\n\nSCORE\nRed  %5.0f\nBlue %5.0f\nPieces scored %d of %d",
+            "MECHANISMS\nLift    %5.3f m  %5.2f V\nClaw   %6.1f deg\nPin rollers %6s  %s\nT/Y: rear Toggle wheels\n\nSCORE\nRed  %5.0f\nBlue %5.0f\nPieces scored %d of %d",
             m.lift_height_m,m.lift_voltage_v,m.claw_angle_deg,
             m.intake_command>0?"IN":m.intake_command<0?"OUT":"off",m.held?"HOLDING":"empty",
             s.field.points_red,s.field.points_blue,s.field.scored,s.field.pieces);
