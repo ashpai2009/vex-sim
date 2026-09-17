@@ -11,15 +11,20 @@ std::string make_model(const Config& c) {
   std::ostringstream x;
   x.imbue(std::locale::classic()); x << std::setprecision(17);
   x << "<mujoco model='vexsim'><compiler angle='radian'/>"
+    << "<statistic extent='4' center='0 0 0'/>"
+    << "<visual><global fovy='50'/><quality shadowsize='2048' numslices='40' numstacks='12' numquads='8'/>"
+    << "<headlight ambient='.25 .25 .28' diffuse='.22 .22 .24' specular='.25 .25 .25'/></visual>"
     << "<option timestep='" << c.timestep_s << "' gravity='0 0 " << -c.gravity_m_s2
     << "' integrator='implicitfast' cone='elliptic' iterations='100' tolerance='1e-10'/>"
     << "<default><geom solref='" << c.contact_time_s << " 1' friction='" << c.collision_friction
     << " 0.005 0.0001'/></default><asset>"
-    << "<texture name='floor_tex' type='2d' builtin='checker' rgb1='.23 .24 .25' rgb2='.28 .29 .30' width='256' height='256'/>"
-    << "<material name='floor_mat' texture='floor_tex' texrepeat='6 6' texuniform='true'/>" << visual_materials() << "</asset><worldbody>"
-    << "<light pos='0 0 4' dir='0 0 -1' diffuse='.8 .8 .8'/>"
+    << "<texture name='floor_tex' type='2d' builtin='flat' rgb1='.4 .4 .4' width='512' height='512'/>"
+    << "<material name='floor_mat' texture='floor_tex' texrepeat='1 1' texuniform='true' specular='.08' shininess='.1'/>" << visual_materials() << "</asset><worldbody>"
+    << "<light pos='-2 -2 3.7' dir='.25 .25 -1' directional='true' diffuse='.65 .63 .6' specular='.55 .55 .55' castshadow='true'/>"
+    << "<light pos='2 1.5 3.5' dir='-.3 -.2 -1' directional='true' diffuse='.3 .34 .4' specular='.2 .2 .25' castshadow='false'/>"
+    << field_visuals(c)
     << "<geom name='floor' type='box' pos='0 0 -.05' size='" << c.field_side_m / 2 << ' ' << c.field_side_m / 2
-    << " .05' material='floor_mat' contype='1' conaffinity='6'/>";
+    << " .05' group='3' rgba='.3 .9 .3 .2' contype='1' conaffinity='6'/>";
   const double side = c.field_side_m / 2, thick = c.wall_thickness_m / 2;
   for (int i = 0; i < 4; ++i) {
     const bool along_x = i < 2;
@@ -27,7 +32,7 @@ std::string make_model(const Config& c) {
     x << "<geom name='wall" << i << "' type='box' pos='" << (along_x ? position : 0) << ' '
       << (along_x ? 0 : position) << ' ' << c.wall_height_m / 2 << "' size='"
       << (along_x ? thick : side + c.wall_thickness_m) << ' ' << (along_x ? side : thick) << ' '
-      << c.wall_height_m / 2 << "' rgba='.65 .68 .72 1' contype='4' conaffinity='6'/>";
+      << c.wall_height_m / 2 << "' group='3' rgba='.65 .68 .72 .2' contype='4' conaffinity='6'/>";
   }
   const double yaw = radians(c.start_heading_deg);
   const double mass = c.mass_kg - 4 * c.wheel_mass_kg;

@@ -1,5 +1,6 @@
 #include "vexsim/simulation.hpp"
 #include "vexsim/model.hpp"
+#include "vexsim/visuals.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -51,6 +52,7 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
   model_.reset(mj_loadXML("robot.xml", &vfs, error, sizeof(error)));
   mj_deleteVFS(&vfs);
   if (!model_) throw std::runtime_error(std::string("Could not compile robot MJCF: ") + error);
+  apply_surface_textures(model_.get());
   data_.reset(mj_makeData(model_.get()));
   if (!data_) throw std::runtime_error("Could not allocate MuJoCo data");
   chassis_ = mj_name2id(model_.get(), mjOBJ_BODY, "chassis");

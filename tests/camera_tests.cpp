@@ -8,7 +8,7 @@ int main(int argc,char** argv){
   try{
     if(argc!=2)throw std::runtime_error("expected robot profile path");
     Simulation sim(load_config(argv[1]));
-    struct Scene {mjvScene value{};Scene(const mjModel* m){mjv_defaultScene(&value);mjv_makeScene(m,&value,1000);}~Scene(){mjv_freeScene(&value);}} scene(sim.model());
+    struct Scene {mjvScene value{};Scene(const mjModel* m){mjv_defaultScene(&value);mjv_makeScene(m,&value,5000);}~Scene(){mjv_freeScene(&value);}} scene(sim.model());
     mjvOption options;mjv_defaultOption(&options);
     CameraConfig settings;
     ChaseCamera chase(settings);State robot;robot.z_m=.11;chase.recenter(robot);

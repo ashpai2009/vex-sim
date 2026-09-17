@@ -83,6 +83,7 @@ int main(int argc,char** argv){
     glfwSetErrorCallback([](int code,const char* message){std::cerr<<"GLFW "<<code<<": "<<message<<'\n';});
     if(!glfwInit())throw std::runtime_error("GLFW initialization failed; run from a macOS desktop session");
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,2);glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,1);
+    glfwWindowHint(GLFW_SAMPLES,4);
     r.window=glfwCreateWindow(1200,800,"VEX V5 Simulator — provisional X-drive",nullptr,nullptr);
     if(!r.window)throw std::runtime_error("Could not create OpenGL window");
     glfwMakeContextCurrent(r.window);glfwSwapInterval(1);glfwSetWindowUserPointer(r.window,&a);

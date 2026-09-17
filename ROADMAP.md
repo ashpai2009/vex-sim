@@ -19,7 +19,7 @@ Commit and push after each completed subtask, including documentation, camera be
 - [x] Validate chase-camera behavior, including yaw wrap and render-rate independence.
 - [x] Isolate model assembly from physics stepping; detailed render geometry will have no collision/mass effects.
 - [x] Add a detailed generic metal-frame robot and visibly rotating omni-wheel rollers; render-only geoms retain the original physical bodies/inertias.
-- [ ] Improve field presentation: foam surface, seams, metal/acrylic perimeter, lighting and practice-room context.
+- [x] Improve field presentation: deterministic foam-grain surface, 36 tile seams, metal/acrylic perimeter, lighting and practice-room context; no guessed Override game structures.
 - [ ] Load actual local robot visual meshes with validated scale/alignment while preserving explicit physics bodies.
 - [ ] Verify rendered third-person motion and document the remaining asset/calibration requirements.
 
