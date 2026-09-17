@@ -124,7 +124,7 @@ def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24, sk
         raise ValueError('OpenCascade could not transfer STEP assembly')
     leaves, colors = assembly_leaves(doc)
     print(f'Tessellating {len(leaves)} component instances...', flush=True)
-    components, faces = [], []
+    components, faces, failures = [], [], []
     material_counts = defaultdict(int)
     bounds_min, bounds_max = [math.inf] * 3, [-math.inf] * 3
     # Repeated component definitions share tessellation, but each occurrence
@@ -158,7 +158,9 @@ def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24, sk
                         component['unmeshed_face_areas_mm2'].append(area)
                         explorer.Next()
                         continue
-                    raise ValueError(f'face has no triangulation (area {area:.9g} mm^2): ' + '/'.join(branch))
+                    failures.append({'component': '/'.join(branch), 'area_mm2': area})
+                    explorer.Next()
+                    continue
             if not tri.HasNormals():
                 tri.ComputeNormals()
             color = tuple(round(v, 6) for v in source_color(colors, shapes=(face,), default=inherited))
@@ -192,6 +194,8 @@ def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24, sk
         components.append(component)
         if (number + 1) % 100 == 0:
             print(f'  {number + 1}/{len(leaves)} instances', flush=True)
+    if failures:
+        raise ValueError('unmeshable faces above explicit tolerance: ' + json.dumps(failures))
     # Keep the most-used styles; explicitly record any nearest-color merge to
     # respect the simulator's 32-entry maximum without flattening all colors.
     palette = sorted(material_counts, key=lambda c: (-material_counts[c], c))[:max_materials]
