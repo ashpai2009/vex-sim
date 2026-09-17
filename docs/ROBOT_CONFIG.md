@@ -1,6 +1,6 @@
 # Robot profile, schema version 1
 
-Copy `robots/example/robot.json` to a new robot directory and edit values; no engine recompilation is required. Every field in the example is required; unknown additional fields are ignored in V0. Unsupported schema/drivetrain types, missing fields, malformed JSON and invalid physical values fail with the profile filename and reason. Version must be integer 1. V0 supports exactly four X-drive wheels.
+Copy `robots/example/robot.json` to a new robot directory and edit values; no engine recompilation is required. Core physics/input fields are required; `camera` and `visual_meshes` are optional. Unknown additional fields are ignored. Unsupported schema/drivetrain types, missing fields, malformed JSON and invalid physical values fail with the profile filename and reason. Version must be integer 1. V0 supports exactly four X-drive wheels.
 
 The example is intentionally provisional. Apart from unit definitions and the nominal cartridge speed, its robot/motor/material values are assumptions. Mass is the whole robot including four wheels. Chassis mass is total minus wheel mass. A uniform box sets initial chassis inertia/COM; arbitrary mass properties will follow with actual robot data.
 
@@ -31,5 +31,9 @@ The example is intentionally provisional. Apart from unit definitions and the no
 | `brake` | Default electrical brake at zero command; false disconnects motor damping |
 
 The four wheel Jacobian must span X/Y/yaw. Rolling direction and hinge sign are derived together. Positive command uses positive rolling speed. Reduction divides free wheel speed and multiplies torque. Wheel-level motor ports, reversing, multiple motors per wheel, gamepads and independent motor data are later profile extensions, not silently implemented features.
+
+Optional `camera` settings are `distance_m` (default 1.15), `elevation_deg` (-20), `target_height_m` (0.07 above chassis origin), `lookahead_m` (0.12 forward), and `smoothing_s` (0.08). Each key may be omitted independently. Distance is 0.4..8 m; elevation -65..-5 deg; smoothing (0,2] s; offsets [0,2] m.
+
+Optional `visual_meshes` is an array of up to 32 local OBJ/binary STL assemblies. Each declares `body` and profile-relative `file`; `scale`, `position_m`, `rotation_deg`, and `rgba` have defaults. See [CAD_IMPORT.md](CAD_IMPORT.md) for exact semantics, limits and examples. Scale/alignment affects appearance only.
 
 Treat reflected inertia and slip scales as physical/calibration parameters. An arbitrary tiny inertia paired with stiff traction can make explicit contact forces unstable even when the profile is syntactically valid. Run the tests and timestep comparison for changed profiles. Parser validation does not prove numerical stability or measured realism.

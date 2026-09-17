@@ -67,7 +67,15 @@ Headless runs settle for 0.25 s; coast/brake modes disconnect commands at t=1 s.
 
 ## Physics accuracy and next milestone
 
-The current model includes six-degree rigid-body motion, articulated wheel inertia, voltage/torque/speed response, gearing, contact-derived traction limits, slip, roller resistance and coast/brake behavior. All material/motor values in the example are provisional. It does not yet reproduce V5 firmware, arbitrary COM/inertia, CAD/mechanisms, sensors, gamepads, PROS or official Override structures/game pieces. This is a working V0 driving slice, not a measured digital twin.
+The current model includes six-degree rigid-body motion, articulated wheel inertia, voltage/torque/speed response, gearing, contact-derived traction limits, slip, roller resistance and coast/brake behavior. All physical material/motor values in the example are provisional. It does not yet reproduce V5 firmware, arbitrary COM/inertia, STEP conversion/mechanisms, sensors, gamepads, PROS or official Override structures/game pieces. Local OBJ/binary STL visual meshes are supported. This is a working driving slice, not a measured digital twin.
+
+## Visual detail and CAD
+
+The example now uses a detailed open-frame robot with electronics/cables, rotating roller-style omni wheels, a textured foam field, metal/acrylic perimeter and a lit practice room. Collision proxies remain simple and independent from those visuals. V reveals the physical proxies.
+
+To use actual exported robot/field geometry, add `visual_meshes` to the profile. Keep files beneath its directory, such as `robots/user/local-assets/`; OBJ and binary STL are supported with explicit scale/alignment/colors. Read [CAD import instructions](docs/CAD_IMPORT.md). This does not infer mechanism joints or physical properties from CAD.
+
+The generic model is more detailed, but **ultra-realistic appearance is still an open goal**. It needs actual robot/field geometry, better material data and an appropriate rendering path; accurate motion separately needs real-robot calibration. See [visual realism target](docs/VISUAL_REALISM.md). Commit/push after every completed subtask is now the project working policy.
 
 See [configuration reference](docs/ROBOT_CONFIG.md), [physics assumptions](docs/PHYSICS.md), [validation results](docs/VALIDATION.md) and [calibration plan](docs/CALIBRATION.md). Next: enter real robot dimensions/mass/gearing and compare acceleration, stopping, turning and strafing against measured runs.
 

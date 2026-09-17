@@ -4,7 +4,10 @@ Validated locally on Intel x86_64 macOS with Apple Clang 15.0.0, CMake 3.15.5, n
 
 ## Evidence
 
-- Three CTest executables pass: native MuJoCo gravity, configuration validation/error reporting, physics regressions.
+- Five CTest executables cover native MuJoCo gravity, configuration validation/error reporting, physics regressions, chase-camera geometry/smoothing, and visual asset import/containment.
+- Camera checks inspect public MuJoCo scene camera coordinates to verify a low view behind the robot, rotated heading follow, shortest-path yaw wrapping, fixed-target smoothing equivalence at 60/144 Hz, mouse orbit/recenter and zoom bounds.
+- Visual-asset checks load OBJ and binary STL fixtures, verify body binding and zero collision masks, compare imported/non-imported physics trajectories, reject path traversal/absolute paths/escaping symlinks/bad scale/color/body/type, and identify malformed source meshes.
+- Updated desktop smoke render was inspected after detailed chassis/wheels, foam/perimeter/room, and material-mesh batching. A final sample showed 60 FPS at a 2400×1600 framebuffer on this host. This is a short sample, not a sustained performance guarantee.
 - Physics regressions cover motor back EMF/reduction, wheel command signs/saturation, gravity/resting weight support, forward/strafe/turn symmetry, body/world transform, no airborne horizontal COM acceleration, traction saturation/slip, mass response, coast versus brake, perimeter collision, deterministic reset and timestep convergence.
 - Desktop `--smoke` opened a native window, rendered actual force-driven motion, checked pause/step/reset and saved its own framebuffer. Framebuffer inspection confirmed the floor/perimeter, four visible wheels, pose and wheel telemetry. Actual human keyboard/gamepad practice has not been validated; gamepad support is not implemented.
 - A 60-second simulated idle run remained at rest with horizontal speed below 1e-15 m/s and no MuJoCo warnings.
