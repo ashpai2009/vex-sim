@@ -5,13 +5,32 @@
 #include <iomanip>
 #include <locale>
 #include <sstream>
+#include <map>
+#include <vector>
 
 namespace vexsim {
 namespace {
+struct BoxMesh {
+  std::vector<std::array<double,3>> vertices,normals;
+  std::vector<std::array<int,3>> faces;
+  void add(double x,double y,double z,double sx,double sy,double sz){
+    const double v[8][3]{{-sx,-sy,-sz},{sx,-sy,-sz},{sx,sy,-sz},{-sx,sy,-sz},
+      {-sx,-sy,sz},{sx,-sy,sz},{sx,sy,sz},{-sx,sy,sz}};
+    const int quads[6][4]{{0,3,2,1},{4,5,6,7},{0,1,5,4},{1,2,6,5},{2,3,7,6},{3,0,4,7}};
+    const std::array<double,3> n[6]{{0,0,-1},{0,0,1},{0,-1,0},{1,0,0},{0,1,0},{-1,0,0}};
+    for(int face=0;face<6;++face){const int base=static_cast<int>(vertices.size());
+      for(int i:quads[face]){vertices.push_back({x+v[i][0],y+v[i][1],z+v[i][2]});normals.push_back(n[face]);}
+      faces.push_back({base,base+1,base+2});faces.push_back({base,base+2,base+3});
+    }
+  }
+};
 struct Builder {
   std::ostringstream out;
-  Builder(){out.imbue(std::locale::classic());out<<std::setprecision(12);}
+  bool batch_boxes{};
+  std::map<std::string,BoxMesh> boxes;
+  explicit Builder(bool batch=false):batch_boxes(batch){out.imbue(std::locale::classic());out<<std::setprecision(12);}
   void box(double x,double y,double z,double sx,double sy,double sz,const char* material){
+    if(batch_boxes){boxes[material].add(x,y,z,sx,sy,sz);return;}
     out<<"<geom type='box' pos='"<<x<<' '<<y<<' '<<z<<"' size='"<<sx<<' '<<sy<<' '<<sz
       <<"' material='"<<material<<"' contype='0' conaffinity='0' mass='0' group='1'/>";
   }
@@ -44,6 +63,18 @@ struct Builder {
     box(x+(horizontal?0:half_width),y+(horizontal?half_width:0),z+flange/2,
       horizontal?length/2:thickness,horizontal?thickness:length/2,flange/2,"aluminum");
   }
+  VisualParts finish(const std::string& prefix){
+    std::ostringstream assets;assets.imbue(std::locale::classic());assets<<std::setprecision(12);
+    for(const auto& [material,mesh]:boxes){const auto name=prefix+"_"+material;
+      assets<<"<mesh name='"<<name<<"' inertia='shell' vertex='";
+      for(const auto& v:mesh.vertices)assets<<v[0]<<' '<<v[1]<<' '<<v[2]<<' ';
+      assets<<"' normal='";for(const auto& v:mesh.normals)assets<<v[0]<<' '<<v[1]<<' '<<v[2]<<' ';
+      assets<<"' face='";for(const auto& v:mesh.faces)assets<<v[0]<<' '<<v[1]<<' '<<v[2]<<' ';
+      assets<<"'/>";
+      out<<"<geom type='mesh' mesh='"<<name<<"' material='"<<material<<"' contype='0' conaffinity='0' mass='0' group='1'/>";
+    }
+    return {assets.str(),out.str()};
+  }
 };
 constexpr double pi=3.14159265358979323846;
 }
@@ -62,8 +93,8 @@ std::string visual_materials(){
     "<material name='concrete' rgba='.27 .29 .31 1' specular='.08'/>"
     "<material name='light_panel' rgba='.95 .97 1 1' emission='.75'/>";
 }
-std::string robot_visuals(const Config& c){
-  Builder b;
+VisualParts robot_visuals(const Config& c){
+  Builder b(true);
   const double x=c.width_m*.44,y=c.length_m*.44,z=-c.height_m*.38;
   for(double side:{-1.0,1.0}){b.channel(side*x,0,z,c.length_m*.91,false);b.channel(0,side*y,z,c.width_m*.91,true);}
   b.channel(0,-c.length_m*.19,z,c.width_m*.85,true);b.channel(0,c.length_m*.19,z,c.width_m*.85,true);
@@ -94,7 +125,7 @@ std::string robot_visuals(const Config& c){
     b.cylinder(sx*x,sy*y,z+.010,.003,.0015,0,0,1,"fastener");
     b.cylinder(sx*x,sy*y,z+.012,.001,.0005,0,0,1,"aluminum");
   }
-  return b.out.str();
+  return b.finish("example_robot");
 }
 std::string wheel_visuals(const Config& c,const WheelConfig& w){
   Builder b;const double angle=w.drive_angle_deg*pi/180,dx=std::cos(angle),dy=std::sin(angle),ax=-dy,ay=dx;

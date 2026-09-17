@@ -3,8 +3,9 @@
 #include <string>
 #include <mujoco/mujoco.h>
 namespace vexsim {
+struct VisualParts {std::string assets, geoms;};
 std::string visual_materials();
-std::string robot_visuals(const Config& config);
+VisualParts robot_visuals(const Config& config);
 std::string wheel_visuals(const Config& config, const WheelConfig& wheel);
 std::string field_visuals(const Config& config);
 std::string practice_room_visuals();
