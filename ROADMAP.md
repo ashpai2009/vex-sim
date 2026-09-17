@@ -15,7 +15,7 @@ Commit and push after each completed subtask, including documentation, camera be
 ## Current visual-realism work
 
 - [x] Record per-subtask commit policy and revised visual goals.
-- [ ] Default low third-person chase camera that follows robot position and heading, with mouse orbit/zoom and recenter.
+- [x] Default low third-person chase camera that follows robot position and heading, with mouse orbit/zoom and recenter.
 - [ ] Validate chase-camera behavior, including yaw wrap and render-rate independence.
 - [ ] Separate detailed render geometry from the unchanged physics collision proxies.
 - [ ] Add a detailed generic metal-frame robot and visibly rotating omni-wheel rollers.

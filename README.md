@@ -35,13 +35,15 @@ Run from the repository directory:
 | R | Reset robot, wheels and simulation clock |
 | B | Toggle electrical brake / coast |
 | O / C | Overhead / default orbit camera |
-| F | Toggle follow camera |
+| F | Third-person chase camera / recenter behind the robot |
 | Left drag / right drag | Orbit / pan |
 | Scroll or middle drag | Zoom |
 | V | Show approximate wheel collision supports |
 | Esc | Quit |
 
 Drive bindings and sensitivity come from the robot JSON; other keys are app controls. Focus the simulator window for keyboard input. Telemetry displays ground truth, wheel RPM/voltage/load, physics/control rates, FPS and pending simulation backlog. Positive heading is counterclockwise; +Y is forward at zero heading.
+
+The default view follows behind the robot at a low third-person angle and follows its heading. Left-drag orbits around the robot, scrolling zooms, and F recenters behind it. C and O retain optional free/overhead debugging views. Camera smoothing uses elapsed render time and never changes physics. The optional `camera` object in the profile saves distance, elevation, target height, lookahead and smoothing time.
 
 The desktop smoke run launches, moves, verifies pause/step/reset and exits automatically:
 

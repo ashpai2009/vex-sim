@@ -7,7 +7,12 @@ namespace vexsim {
 struct WheelConfig {
   double x_m{}, y_m{}, drive_angle_deg{};
 };
+struct CameraConfig {
+  double distance_m{1.15}, elevation_deg{-20}, target_height_m{0.07};
+  double lookahead_m{0.12}, smoothing_s{0.08};
+};
 struct Config {
+  CameraConfig camera;
   std::string name;
   double mass_kg{}, width_m{}, length_m{}, height_m{}, wheel_radius_m{}, wheel_width_m{};
   double wheel_mass_kg{}, wheel_axial_inertia_kg_m2{}, wheel_radial_inertia_kg_m2{};

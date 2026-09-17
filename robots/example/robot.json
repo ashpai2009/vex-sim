@@ -1,5 +1,6 @@
 {
   "schema_version": 1,
+  "camera": {"distance_m": 1.15, "elevation_deg": -20, "target_height_m": 0.07, "lookahead_m": 0.12, "smoothing_s": 0.08},
   "name": "Provisional 4-motor X-drive (not calibrated)",
   "drivetrain_type": "x_drive",
   "mass_kg": 8.0,

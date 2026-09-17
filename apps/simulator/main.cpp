@@ -1,4 +1,5 @@
 #include "vexsim/simulation.hpp"
+#include "vexsim/chase_camera.hpp"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -15,13 +16,14 @@ struct App {
   vexsim::Simulation& sim;
   mjvCamera camera{};
   mjvOption options{};
-  bool paused{}, single_step{}, reset_requested{}, follow{}, collision_shapes{};
+  vexsim::ChaseCamera chase;
+  bool paused{}, single_step{}, reset_requested{}, third_person{true}, collision_shapes{};
   double mouse_x{}, mouse_y{}, accumulator{}, lag_s{}, fps{};
-  explicit App(vexsim::Simulation& simulation) : sim(simulation) {
-    mjv_defaultCamera(&camera); mjv_defaultOption(&options); orbit(); options.geomgroup[3]=0;
+  explicit App(vexsim::Simulation& simulation) : sim(simulation), chase(simulation.config().camera) {
+    mjv_defaultCamera(&camera); mjv_defaultOption(&options); chase.recenter(sim.state());camera=chase.view();options.geomgroup[3]=0;
   }
   void orbit() { camera.type=mjCAMERA_FREE; camera.lookat[0]=camera.lookat[1]=0;camera.lookat[2]=0;
-    camera.distance=sim.config().field_side_m*1.75;camera.azimuth=90;camera.elevation=-55;follow=false; }
+    camera.distance=sim.config().field_side_m*1.75;camera.azimuth=90;camera.elevation=-55;third_person=false; }
   void key(int key) {
     if(key==GLFW_KEY_P || key==GLFW_KEY_SPACE){paused=!paused;accumulator=0;}
     if(key==GLFW_KEY_N && paused)single_step=true;
@@ -29,7 +31,7 @@ struct App {
     if(key==GLFW_KEY_B)sim.set_brake(!sim.brake());
     if(key==GLFW_KEY_C)orbit();
     if(key==GLFW_KEY_O){orbit();camera.elevation=-90;camera.distance=sim.config().field_side_m*1.5;}
-    if(key==GLFW_KEY_F)follow=!follow;
+    if(key==GLFW_KEY_F){third_person=true;chase.recenter(sim.state());camera=chase.view();}
     if(key==GLFW_KEY_V){collision_shapes=!collision_shapes;options.geomgroup[3]=collision_shapes;}
   }
   vexsim::Command input(GLFWwindow* window) const {
@@ -53,11 +55,11 @@ void cursor_callback(GLFWwindow* w,double x,double y){
   if(!left&&!right&&!middle)return;
   const int action=right?mjMOUSE_MOVE_V:middle?mjMOUSE_ZOOM:mjMOUSE_ROTATE_V;
   // Camera rotation/panning in explicit world units.
-  if(action==mjMOUSE_ROTATE_V){a.camera.azimuth-=dx*.3;a.camera.elevation=std::clamp(a.camera.elevation-dy*.3,-89.9,-5.0);}
-  else if(action==mjMOUSE_ZOOM)a.camera.distance=std::clamp(a.camera.distance*std::exp(dy*.01),.5,20.0);
-  else {a.follow=false;a.camera.lookat[0]-=dx/height*a.camera.distance;a.camera.lookat[1]+=dy/height*a.camera.distance;}
+  if(action==mjMOUSE_ROTATE_V){if(a.third_person)a.chase.orbit(dx,dy);else {a.camera.azimuth-=dx*.3;a.camera.elevation=std::clamp(a.camera.elevation-dy*.3,-89.9,-5.0);}}
+  else if(action==mjMOUSE_ZOOM){if(a.third_person)a.chase.zoom(dy*.01);else a.camera.distance=std::clamp(a.camera.distance*std::exp(dy*.01),.5,20.0);}
+  else {a.third_person=false;a.camera.lookat[0]-=dx/height*a.camera.distance;a.camera.lookat[1]+=dy/height*a.camera.distance;}
 }
-void scroll_callback(GLFWwindow* w,double,double y){auto& a=app(w);a.camera.distance=std::clamp(a.camera.distance*std::exp(-y*.1),.5,20.0);}
+void scroll_callback(GLFWwindow* w,double,double y){auto& a=app(w);if(a.third_person)a.chase.zoom(-y*.1);else a.camera.distance=std::clamp(a.camera.distance*std::exp(-y*.1),.5,20.0);}
 // A framebuffer artifact for the app's own smoke run; no desktop capture.
 void save_frame(const mjrContext& context,int width,int height,const char* path){
   std::vector<unsigned char> rgb(static_cast<size_t>(width)*height*3);
@@ -87,11 +89,11 @@ int main(int argc,char** argv){
     glfwSetKeyCallback(r.window,key_callback);glfwSetCursorPosCallback(r.window,cursor_callback);glfwSetScrollCallback(r.window,scroll_callback);
     mjv_makeScene(sim.model(),&r.scene,1000);mjr_makeContext(sim.model(),&r.context,mjFONTSCALE_150);
     std::cout<<"INFO: MuJoCo "<<mj_versionString()<<" | "<<sim.config().name<<'\n'
-      <<"Drive keys from profile; P/Space pause, N step, R reset, B coast/brake, O overhead, C orbit, F follow, V support shapes, Esc quit\n";
+      <<"Drive keys from profile; P/Space pause, N step, R reset, B coast/brake, O overhead, C orbit, F third-person/recenter, V support shapes, Esc quit\n";
     double previous=glfwGetTime(),fps_start=previous;int frames=0;bool smoke_checked=false;
     while(!glfwWindowShouldClose(r.window)){
       const double now=glfwGetTime(),elapsed=now-previous;previous=now;glfwPollEvents();
-      if(a.reset_requested){sim.reset();a.reset_requested=false;a.accumulator=0;a.lag_s=0;}
+      if(a.reset_requested){sim.reset();a.reset_requested=false;a.accumulator=0;a.lag_s=0;a.chase.recenter(sim.state());}
       vexsim::Command command=a.input(r.window);
       if(smoke)command=sim.state().time_s>.25?vexsim::Command{.4,.15,.05}:vexsim::Command{};
       if(!a.paused)a.accumulator+=elapsed;
@@ -100,7 +102,7 @@ int main(int argc,char** argv){
       while(!a.paused&&a.accumulator>=sim.config().timestep_s&&catchup<100){sim.step(command);a.accumulator-=sim.config().timestep_s;++catchup;}
       a.lag_s=a.accumulator;
       const auto s=sim.state();
-      if(a.follow){a.camera.lookat[0]=s.x_m;a.camera.lookat[1]=s.y_m;a.camera.lookat[2]=s.z_m;}
+      if(a.third_person){a.chase.update(s,elapsed);a.camera=a.chase.view();}
       int width,height;glfwGetFramebufferSize(r.window,&width,&height);
       if(width>0&&height>0){
         mjv_updateScene(sim.model(),sim.render_data(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
@@ -113,7 +115,7 @@ int main(int argc,char** argv){
           s.wheels[1].speed_rad_s*60/(2*vexsim::pi),s.wheels[1].voltage_v,s.wheels[1].load_n,s.wheels[2].speed_rad_s*60/(2*vexsim::pi),s.wheels[2].voltage_v,s.wheels[2].load_n,
           s.wheels[3].speed_rad_s*60/(2*vexsim::pi),s.wheels[3].voltage_v,s.wheels[3].load_n);
         mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,viewport,motors,nullptr,&r.context);
-        std::snprintf(footer,sizeof(footer),"Drive: %c/%c forward  %c/%c strafe  %c/%c turn\nP pause | N step | R reset | B brake | O overhead | C orbit | F follow | V supports\nPhysics %.0f Hz | control %.0f Hz | FPS %.0f | backlog %.3f s",sim.config().drive_keys[0],sim.config().drive_keys[1],sim.config().drive_keys[2],sim.config().drive_keys[3],sim.config().drive_keys[4],sim.config().drive_keys[5],1/sim.config().timestep_s,1/sim.config().control_period_s,a.fps,a.lag_s);
+        std::snprintf(footer,sizeof(footer),"Drive: %c/%c forward  %c/%c strafe  %c/%c turn\nP pause | N step | R reset | B brake | O overhead | C orbit | F third person | V supports\nCamera %s | Physics %.0f Hz | control %.0f Hz | FPS %.0f | backlog %.3f s",sim.config().drive_keys[0],sim.config().drive_keys[1],sim.config().drive_keys[2],sim.config().drive_keys[3],sim.config().drive_keys[4],sim.config().drive_keys[5],a.third_person?"THIRD PERSON":"FREE",1/sim.config().timestep_s,1/sim.config().control_period_s,a.fps,a.lag_s);
         mjr_overlay(mjFONT_NORMAL,mjGRID_BOTTOMLEFT,viewport,footer,nullptr,&r.context);
         if(smoke&&s.time_s>=2){
           save_frame(r.context,width,height,"/private/tmp/vex-sim-smoke.ppm");

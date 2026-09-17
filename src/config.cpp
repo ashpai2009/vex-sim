@@ -16,6 +16,7 @@ void Config::validate() const {
   };
 #define POS(key) positive(key, #key)
   POS(mass_kg); POS(width_m); POS(length_m); POS(height_m); POS(wheel_radius_m); POS(wheel_width_m);
+  POS(camera.distance_m); POS(camera.smoothing_s);
   POS(wheel_mass_kg); POS(wheel_axial_inertia_kg_m2); POS(wheel_radial_inertia_kg_m2);
   POS(reflected_inertia_kg_m2);
   POS(timestep_s); POS(control_period_s); POS(contact_time_s); POS(gravity_m_s2);
@@ -26,7 +27,12 @@ void Config::validate() const {
 #undef POS
 #define NONNEG(key) nonnegative(key, #key)
   NONNEG(bearing_drag_nm_per_rad_s); NONNEG(roller_friction); NONNEG(rolling_resistance); NONNEG(collision_friction);
+  NONNEG(camera.target_height_m); NONNEG(camera.lookahead_m);
 #undef NONNEG
+  if(camera.distance_m < .4 || camera.distance_m > 8 || !std::isfinite(camera.elevation_deg) ||
+    camera.elevation_deg < -65 || camera.elevation_deg > -5 || camera.smoothing_s > 2 ||
+    camera.target_height_m > 2 || camera.lookahead_m > 2)
+    throw std::runtime_error("camera values out of range: distance .4..8 m, elevation -65..-5 deg, smoothing <=2 s, offsets <=2 m");
   if (efficiency > 1 || input_scale <= 0 || input_scale > 1 || !std::isfinite(input_scale))
     throw std::runtime_error("efficiency and input_scale must be in (0, 1]");
   if (timestep_s > 0.01 || timestep_s < 0.0001 || control_period_s > 0.1)
@@ -79,6 +85,15 @@ Config load_config(const std::filesystem::path& path) {
       throw std::runtime_error("V0 supports x_drive only");
     Config c;
     c.name = j.at("name").get<std::string>();
+    if(j.contains("camera")) {
+      const auto& v=j.at("camera");
+      if(!v.is_object())throw std::runtime_error("camera must be an object");
+      c.camera.distance_m=v.value("distance_m",c.camera.distance_m);
+      c.camera.elevation_deg=v.value("elevation_deg",c.camera.elevation_deg);
+      c.camera.target_height_m=v.value("target_height_m",c.camera.target_height_m);
+      c.camera.lookahead_m=v.value("lookahead_m",c.camera.lookahead_m);
+      c.camera.smoothing_s=v.value("smoothing_s",c.camera.smoothing_s);
+    }
     if (c.name.empty() || c.name.size() > 80) throw std::runtime_error("name must contain 1..80 characters");
 #define GET(key) c.key = j.at(#key).get<double>()
     GET(mass_kg); GET(width_m); GET(length_m); GET(height_m); GET(wheel_radius_m); GET(wheel_width_m);
