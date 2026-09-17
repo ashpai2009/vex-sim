@@ -2,6 +2,7 @@
 #include <array>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace vexsim {
 struct WheelConfig {
@@ -11,8 +12,16 @@ struct CameraConfig {
   double distance_m{1.15}, elevation_deg{-20}, target_height_m{0.07};
   double lookahead_m{0.12}, smoothing_s{0.08};
 };
+struct VisualMesh {
+  std::string body;
+  std::filesystem::path file;
+  std::array<double,3> scale{1,1,1}, position_m{}, rotation_deg{};
+  std::array<double,4> rgba{.65,.67,.70,1};
+};
 struct Config {
   CameraConfig camera;
+  std::filesystem::path asset_root;
+  std::vector<VisualMesh> visual_meshes;
   std::string name;
   double mass_kg{}, width_m{}, length_m{}, height_m{}, wheel_radius_m{}, wheel_width_m{};
   double wheel_mass_kg{}, wheel_axial_inertia_kg_m2{}, wheel_radial_inertia_kg_m2{};

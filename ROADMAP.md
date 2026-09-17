@@ -20,7 +20,7 @@ Commit and push after each completed subtask, including documentation, camera be
 - [x] Isolate model assembly from physics stepping; detailed render geometry will have no collision/mass effects.
 - [x] Add a detailed generic metal-frame robot and visibly rotating omni-wheel rollers; render-only geoms retain the original physical bodies/inertias.
 - [x] Improve field presentation: deterministic foam-grain surface, 36 tile seams, metal/acrylic perimeter, lighting and practice-room context; no guessed Override game structures.
-- [ ] Load actual local robot visual meshes with validated scale/alignment while preserving explicit physics bodies.
+- [x] Load local chassis/wheel/field OBJ/STL visual meshes with validated paths, scale/alignment and explicit unchanged physics bodies.
 - [ ] Verify rendered third-person motion and document the remaining asset/calibration requirements.
 
 Ultra-realistic appearance requires real robot CAD, official Override field assets, and appropriate surface/lighting data. The current MuJoCo renderer provides conventional lit/shadowed OpenGL rendering, not a photorealistic PBR pipeline. Improvements in this pass must be called improvements, not a completed ultra-realistic digital twin. Actual physics realism requires measured profiles independently of visual detail.

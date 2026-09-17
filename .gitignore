@@ -3,5 +3,6 @@
 /.deps/
 /assets/local/
 /assets/generated/
+**/local-assets/
 *.csv
 .DS_Store

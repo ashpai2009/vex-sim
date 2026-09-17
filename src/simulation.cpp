@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <fstream>
 #include <locale>
 #include <sstream>
 #include <stdexcept>
@@ -49,7 +50,18 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
     mj_deleteVFS(&vfs); throw std::runtime_error("Could not allocate generated model");
   }
   char error[2048]{};
-  model_.reset(mj_loadXML("robot.xml", &vfs, error, sizeof(error)));
+  try{
+    for(size_t i=0;i<config_.visual_meshes.size();++i){
+      const auto& mesh=config_.visual_meshes[i];
+      std::ifstream input(mesh.file,std::ios::binary|std::ios::ate);
+      const auto count=input.tellg();
+      if(!input || count<=0 || count>64*1024*1024)throw std::runtime_error("Cannot read visual mesh: "+mesh.file.string());
+      std::vector<char> bytes(static_cast<size_t>(count));input.seekg(0);input.read(bytes.data(),count);
+      if(!input || mj_addBufferVFS(&vfs,mesh_vfs_name(mesh,i).c_str(),bytes.data(),static_cast<int>(bytes.size())))
+        throw std::runtime_error("Cannot load visual mesh into MuJoCo VFS: "+mesh.file.string());
+    }
+    model_.reset(mj_loadXML("robot.xml", &vfs, error, sizeof(error)));
+  }catch(...){mj_deleteVFS(&vfs);throw;}
   mj_deleteVFS(&vfs);
   if (!model_) throw std::runtime_error(std::string("Could not compile robot MJCF: ") + error);
   apply_surface_textures(model_.get());

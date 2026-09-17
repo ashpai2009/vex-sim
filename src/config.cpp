@@ -1,5 +1,6 @@
 #include "vexsim/config.hpp"
 #include <json.hpp>
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <set>
@@ -73,6 +74,27 @@ void Config::validate() const {
     throw std::runtime_error("driver keys must be unique uppercase A-Z characters");
   for(int key:drive_keys)if(std::string("PNRBCOFV").find(static_cast<char>(key))!=std::string::npos)
     throw std::runtime_error("drive_keys conflicts with a reserved app control: P,N,R,B,C,O,F,V");
+  if(visual_meshes.size()>32)throw std::runtime_error("visual_meshes supports at most 32 meshes");
+  std::uintmax_t total_bytes=0;
+  for(const auto& mesh:visual_meshes){
+    if(mesh.body!="chassis" && mesh.body!="field" && mesh.body!="wheel0" && mesh.body!="wheel1" && mesh.body!="wheel2" && mesh.body!="wheel3")
+      throw std::runtime_error("visual mesh body must be chassis, field, or wheel0..wheel3");
+    for(double value:mesh.scale)if(!std::isfinite(value)||value<=0||value>100)throw std::runtime_error("visual mesh scale must be finite and in (0,100]");
+    for(double value:mesh.position_m)if(!std::isfinite(value)||std::abs(value)>100)throw std::runtime_error("visual mesh position_m must be finite and within +/-100 m");
+    for(double value:mesh.rotation_deg)if(!std::isfinite(value))throw std::runtime_error("visual mesh rotation_deg must be finite");
+    for(double value:mesh.rgba)if(!std::isfinite(value)||value<0||value>1)throw std::runtime_error("visual mesh rgba must be within [0,1]");
+    if(asset_root.empty())throw std::runtime_error("visual mesh asset_root must be the profile directory");
+    const auto root=std::filesystem::canonical(asset_root);
+    const auto candidate=std::filesystem::canonical(mesh.file);
+    const auto match=std::mismatch(root.begin(),root.end(),candidate.begin(),candidate.end());
+    if(match.first!=root.end())throw std::runtime_error("visual mesh path escapes profile directory: "+mesh.file.string());
+    auto extension=candidate.extension().string();
+    std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char v){return static_cast<char>(std::tolower(v));});
+    if(extension!=".obj" && extension!=".stl")throw std::runtime_error("visual mesh must be OBJ or STL; export STEP offline first");
+    if(!std::filesystem::is_regular_file(candidate))throw std::runtime_error("visual mesh must be a regular file");
+    const auto bytes=std::filesystem::file_size(candidate);total_bytes+=bytes;
+    if(bytes==0 || bytes>64*1024*1024 || total_bytes>128*1024*1024)throw std::runtime_error("visual meshes limited to 64 MiB each and 128 MiB total");
+  }
 }
 Config load_config(const std::filesystem::path& path) {
   try {
@@ -84,6 +106,7 @@ Config load_config(const std::filesystem::path& path) {
     if (j.at("drivetrain_type").get<std::string>() != "x_drive")
       throw std::runtime_error("V0 supports x_drive only");
     Config c;
+    c.asset_root=std::filesystem::canonical(path).parent_path();
     c.name = j.at("name").get<std::string>();
     if(j.contains("camera")) {
       const auto& v=j.at("camera");
@@ -108,6 +131,23 @@ Config load_config(const std::filesystem::path& path) {
     GET(start_x_m); GET(start_y_m); GET(start_z_m); GET(start_heading_deg); GET(input_scale);
 #undef GET
     c.brake = j.at("brake").get<bool>();
+    if(j.contains("visual_meshes")){
+      const auto& meshes=j.at("visual_meshes");
+      if(!meshes.is_array() || meshes.size()>32)throw std::runtime_error("visual_meshes must be an array of at most 32 meshes");
+      for(const auto& entry:meshes){
+        VisualMesh mesh;mesh.body=entry.at("body").get<std::string>();
+        const auto text=entry.at("file").get<std::string>();
+        const std::filesystem::path relative(text);
+        if(text.empty() || text.find('\0')!=std::string::npos || relative.is_absolute())throw std::runtime_error("visual mesh file must be a relative path beneath the profile directory");
+        for(const auto& part:relative)if(part=="..")throw std::runtime_error("visual mesh path cannot use '..'");
+        mesh.file=c.asset_root/relative;
+        if(entry.contains("scale"))mesh.scale=entry.at("scale").get<std::array<double,3>>();
+        if(entry.contains("position_m"))mesh.position_m=entry.at("position_m").get<std::array<double,3>>();
+        if(entry.contains("rotation_deg"))mesh.rotation_deg=entry.at("rotation_deg").get<std::array<double,3>>();
+        if(entry.contains("rgba"))mesh.rgba=entry.at("rgba").get<std::array<double,4>>();
+        c.visual_meshes.push_back(std::move(mesh));
+      }
+    }
     if (j.at("wheels").size() != 4) throw std::runtime_error("wheels must have exactly four entries");
     for (size_t i = 0; i < 4; ++i) {
       const auto& w = j.at("wheels").at(i);

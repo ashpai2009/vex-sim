@@ -142,6 +142,10 @@ std::string field_visuals(const Config& c){
         b.cylinder(axis==0?at:along,axis==0?along:at,height,.003,.019,axis==0?1:0,axis==0?0:1,0,"fastener");
     }
   }
+  return b.out.str();
+}
+std::string practice_room_visuals(){
+  Builder b;
   // A neutral practice room establishes depth at the low chase-camera angle.
   for(double sign:{-1.0,1.0}){
     b.box(sign*8,0,2,.05,8,2,"room_wall");b.box(0,sign*8,2,8,.05,2,"room_wall");
