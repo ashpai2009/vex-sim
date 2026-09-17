@@ -125,6 +125,7 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
       const int body = mj_name2id(model_.get(), mjOBJ_BODY, name.c_str());
       const int joint = mj_name2id(model_.get(), mjOBJ_JOINT, (name + "_free").c_str());
       if (body < 0 || joint < 0) throw std::runtime_error("game piece missing from the generated model: " + name);
+      piece_active_.push_back(!config_.field.pieces[i].match_load);
       piece_body_.push_back(body);
       piece_qpos_.push_back(model_->jnt_qposadr[joint]);
       piece_dof_.push_back(model_->jnt_dofadr[joint]);
@@ -132,12 +133,20 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
     zone_counts_.assign(config_.field.zones.size(), 0);
   }
   jacobian_.resize(static_cast<size_t>(3 * model_->nv));
+  if(config_.has_field)for(const auto& s:config_.field.structures)if(s.shape=="override_loader"){
+    const int joint=mj_name2id(model_.get(),mjOBJ_JOINT,(s.name+"_slide").c_str());
+    loader_body_.push_back(mj_name2id(model_.get(),mjOBJ_BODY,s.name.c_str()));
+    loader_dof_.push_back(model_->jnt_dofadr[joint]);loader_qpos_.push_back(model_->jnt_qposadr[joint]);loader_target_.push_back(0);
+  }
   reset();
 }
 void Simulation::reset() {
   mj_resetData(model_.get(), data_.get());
   ticks_ = 0; wheels_ = {}; loads_ = {}; voltages_ = {}; brake_ = config_.brake; mechanisms_ = {}; lift_target_m_ = 0;
   if (claw_qpos_ >= 0) data_->qpos[claw_qpos_] = radians(config_.claw.start_angle_deg);
+  held_piece_=-1;field_state_={};std::fill(zone_counts_.begin(),zone_counts_.end(),0);
+  for(size_t i=0;i<piece_active_.size();++i)piece_active_[i]=!config_.field.pieces[i].match_load;
+  std::fill(loader_target_.begin(),loader_target_.end(),0);
   mj_forward(model_.get(), data_.get());
 }
 void Simulation::apply_contacts() {
@@ -215,6 +224,10 @@ void Simulation::step(Command command) {
     wheels_[i].torque_nm = motor_torque(config_, voltages_[i], data_->qvel[dof_[i]], brake_, config_.wheel_motors[i]);
     data_->qfrc_applied[dof_[i]] = wheels_[i].torque_nm;
   }
+  for(size_t i=0;i<piece_active_.size();++i)if(!piece_active_[i])
+    data_->qfrc_applied[piece_dof_[i]+2]+=model_->body_mass[piece_body_[i]]*config_.gravity_m_s2;
+  for(size_t i=0;i<loader_dof_.size();++i){const int d=loader_dof_[i],q=loader_qpos_[i];
+    data_->qfrc_applied[d]+=std::clamp(.3*config_.gravity_m_s2+180*(loader_target_[i]-data_->qpos[q])-14*data_->qvel[d],-30.,30.);}
   apply_mechanisms(command);
   apply_grip(command);
   apply_contacts();
@@ -281,6 +294,7 @@ void Simulation::apply_grip(const Command& command) {
     // A running intake picks up the nearest piece inside the claw's reach.
     double best = claw.intake_reach_m;
     for (size_t i = 0; i < piece_body_.size(); ++i) {
+      if(!piece_active_[i])continue;
       const auto* position = data_->xpos + 3 * piece_body_[i];
       const double distance = std::sqrt(std::pow(position[0]-grip[0], 2) + std::pow(position[1]-grip[1], 2)
                                         + std::pow(position[2]-grip[2], 2));
@@ -314,13 +328,46 @@ void Simulation::apply_grip(const Command& command) {
   const mjtNum reaction[3]{-force[0], -force[1], -force[2]};
   mj_applyFT(model_.get(), data_.get(), reaction, nullptr, grip, claw_body_, data_->qfrc_applied);
 }
+int Simulation::match_stock(int loader,bool cup) const {
+  if(loader<0 || loader>=static_cast<int>(loader_body_.size()))return 0;
+  const std::string alliance=loader<2?"red":"blue";
+  int count=0;
+  for(size_t i=0;i<piece_active_.size();++i)if(!piece_active_[i]){
+    const auto& p=config_.field.pieces[i];
+    if(p.alliance==alliance && p.type==(cup?"cup":"pin"))++count;
+  }
+  return count;
+}
+void Simulation::toggle_loader(int loader){
+  if(loader>=0 && loader<static_cast<int>(loader_target_.size()))loader_target_[loader]=loader_target_[loader]>.1?0:.2185;
+}
+bool Simulation::introduce_match_load(int loader,bool cup,bool flipped){
+  if(config_.cad_preview || loader<0 || loader>=static_cast<int>(loader_body_.size()))return false;
+  const std::string alliance=loader<2?"red":"blue";
+  const auto* mouth=data_->xpos+3*loader_body_[loader];
+  for(size_t i=0;i<piece_active_.size();++i)if(!piece_active_[i]){
+    const auto& p=config_.field.pieces[i];
+    if(p.alliance!=alliance || p.type!=(cup?"cup":"pin"))continue;
+    const auto* type=config_.field.find_type(p.type);
+    const double z=mouth[2]+.365+type->height_m/2+.01;
+    for(size_t other=0;other<piece_active_.size();++other)if(piece_active_[other]){
+      const auto* location=data_->xpos+3*piece_body_[other];
+      if(std::hypot(location[0]-mouth[0],location[1]-mouth[1])<.09 && std::abs(location[2]-z)<.17)return false;
+    }
+    auto* pose=data_->qpos+piece_qpos_[i];pose[0]=mouth[0];pose[1]=mouth[1];pose[2]=z;
+    pose[3]=flipped?0:1;pose[4]=flipped?1:0;pose[5]=pose[6]=0;
+    mju_zero(data_->qvel+piece_dof_[i],6);piece_active_[i]=true;
+    mj_forward(model_.get(),data_.get());return true;
+  }
+  return false;
+}
 void Simulation::update_score() {
   if (!config_.has_field) return;
   std::fill(zone_counts_.begin(), zone_counts_.end(), 0);
   field_state_ = {};
-  field_state_.pieces = static_cast<int>(piece_body_.size());
+  field_state_.pieces = static_cast<int>(std::count(piece_active_.begin(),piece_active_.end(),true));
   for (size_t i = 0; i < piece_body_.size(); ++i) {
-    if (static_cast<int>(i) == held_piece_) continue;
+    if (!piece_active_[i] || static_cast<int>(i) == held_piece_) continue;
     const auto* position = data_->xpos + 3 * piece_body_[i];
     const auto& piece = config_.field.pieces[i];
     for (size_t z = 0; z < config_.field.zones.size(); ++z) {

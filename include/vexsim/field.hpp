@@ -18,6 +18,7 @@ struct PieceType {
 };
 struct PieceInstance {
   std::string type, alliance;
+  bool match_load{};
   std::array<double,3> position_m{};
   double heading_deg{}, roll_deg{};
   std::string top_color{"blue"}, bottom_color{"yellow"};

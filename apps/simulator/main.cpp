@@ -45,7 +45,7 @@ struct App {
   mjvCamera camera{};
   mjvOption options{};
   vexsim::ChaseCamera chase;
-  bool keyboard_only{};
+  bool keyboard_only{}, load_cups{}, flipped_load{};
   bool paused{}, single_step{}, reset_requested{}, third_person{true}, collision_shapes{};
   // Driver skills: the clock starts on the first driver input and stops the robot at zero.
   bool skills{}, skills_running{}, skills_done{};
@@ -60,6 +60,13 @@ struct App {
   void orbit() { camera.type=mjCAMERA_FREE; camera.lookat[0]=camera.lookat[1]=0;camera.lookat[2]=0;
     camera.distance=sim.config().field_side_m*1.75;camera.azimuth=90;camera.elevation=-55;third_person=false; }
   void key(int key) {
+    if(key>=GLFW_KEY_1&&key<=GLFW_KEY_4){
+      const int loader=key-GLFW_KEY_1;
+      sim.introduce_match_load(loader,load_cups,flipped_load);return;
+    }
+    if(key>=GLFW_KEY_5&&key<=GLFW_KEY_8){sim.toggle_loader(key-GLFW_KEY_5);return;}
+    if(key==GLFW_KEY_M){load_cups=!load_cups;return;}
+    if(key==GLFW_KEY_COMMA){flipped_load=!flipped_load;return;}
     if(key==GLFW_KEY_F2){keyboard_only=!keyboard_only;pad=-1;previous_pad={};return;}
     if(sim.config().cad_preview && (key==GLFW_KEY_P || key==GLFW_KEY_SPACE || key==GLFW_KEY_N || key==GLFW_KEY_B || key==GLFW_KEY_V))return;
     if(key==GLFW_KEY_P || key==GLFW_KEY_SPACE){paused=!paused;accumulator=0;}
@@ -265,11 +272,16 @@ int main(int argc,char** argv){
         std::snprintf(footer,sizeof(footer),"Drive: %c/%c forward  %c/%c strafe  %c/%c turn\nP pause | N step | R reset | B brake | O overhead | C orbit | F third person | V supports\nCamera %s | Physics %.0f Hz | control %.0f Hz | FPS %.0f | backlog %.3f s",sim.config().drive_keys[0],sim.config().drive_keys[1],sim.config().drive_keys[2],sim.config().drive_keys[3],sim.config().drive_keys[4],sim.config().drive_keys[5],a.third_person?"THIRD PERSON":"FREE",1/sim.config().timestep_s,1/sim.config().control_period_s,a.fps,a.lag_s);
         if(sim.config().cad_preview)std::snprintf(footer,sizeof(footer),"Left drag: orbit robot | Scroll: zoom | F: third person / recenter | C: field orbit | Esc: quit\nCamera %s | FPS %.0f | Static CAD assembly",a.third_person?"THIRD PERSON":"FREE",a.fps);
         mjr_overlay(mjFONT_NORMAL,mjGRID_BOTTOMLEFT,viewport,footer,nullptr,&r.context);
-        char input_status[256];
+        char input_status[512];
         std::snprintf(input_status,sizeof(input_status),"INPUT: %s | F2: keyboard/controller\nWindow %s | command F %.2f S %.2f T %.2f%s",
           a.pad>=0?"gamepad + keyboard override":"keyboard",glfwGetWindowAttrib(r.window,GLFW_FOCUSED)?"focused":"unfocused (click here)",
           command.forward,command.strafe,command.turn,a.paused?" | press P to resume":"");
         mjr_overlay(mjFONT_NORMAL,mjGRID_TOPRIGHT,viewport,input_status,nullptr,&r.context);
+        if(sim.config().has_field&&sim.config().field.game=="Override"){
+          char loading[256];std::snprintf(loading,sizeof(loading),"PRACTICE MATCH LOADS | M: %s | comma: %s\n1/2 red Loaders | 3/4 blue | 5-8 raise/lower\nStock red %d pins / %d cups | blue %d pins / %d cups",
+            a.load_cups?"CUP":"PIN",a.flipped_load?"flipped":"upright",sim.match_stock(0,false),sim.match_stock(0,true),sim.match_stock(2,false),sim.match_stock(2,true));
+          mjr_overlay(mjFONT_NORMAL,mjGRID_BOTTOM,viewport,loading,nullptr,&r.context);
+        }
         if(a.skills){
           char clock[256];
           const double total=sim.config().field.skills_alliance=="blue"?s.field.points_blue:s.field.points_red;

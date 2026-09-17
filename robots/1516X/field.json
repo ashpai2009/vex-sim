@@ -841,6 +841,470 @@
       "alliance": "blue",
       "roll_deg": 90,
       "heading_deg": 180
+    },
+    {
+      "type": "pin",
+      "alliance": "red",
+      "match_load": true,
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "red",
+      "match_load": true,
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "red",
+      "match_load": true,
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "red",
+      "match_load": true,
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "red",
+      "match_load": true,
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "red",
+      "match_load": true,
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "red",
+      "match_load": true,
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "red",
+      "match_load": true,
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "red",
+      "match_load": true,
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "red",
+      "match_load": true,
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "red",
+      "match_load": true,
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "red",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "red",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "red",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "red",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "red",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "red",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "red",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "red",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "red",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "red",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "blue",
+      "match_load": true,
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "blue",
+      "match_load": true,
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "blue",
+      "match_load": true,
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "blue",
+      "match_load": true,
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "blue",
+      "match_load": true,
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "blue",
+      "match_load": true,
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "blue",
+      "match_load": true,
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "blue",
+      "match_load": true,
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "blue",
+      "match_load": true,
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "blue",
+      "match_load": true,
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "pin",
+      "alliance": "blue",
+      "match_load": true,
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "blue",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "blue",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "blue",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "blue",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "blue",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "blue",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "blue",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "blue",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "blue",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "cup",
+      "alliance": "blue",
+      "match_load": true,
+      "position_m": [
+        0,
+        0,
+        0
+      ]
     }
   ],
   "structures": [

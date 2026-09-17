@@ -151,6 +151,7 @@ Field load_field(const std::filesystem::path& path) {
     for (const auto& entry : pieces) {
       PieceInstance piece;
       piece.type = entry.at("type").get<std::string>();
+      piece.match_load = entry.value("match_load",false);
       piece.alliance = entry.value("alliance", std::string{});
       piece.position_m = read3(entry, "position_m", {});
       piece.heading_deg = entry.value("heading_deg", 0.);
@@ -225,6 +226,11 @@ std::string field_mjcf(const Field& field) {
   if(field.game=="Override")x<<override_tape(field.field_side_m);
   for (const auto& s : field.structures) {
     if(s.shape=="override_goal"||s.shape=="override_loader"){
+      if(s.shape=="override_loader"){
+        x<<"<body name='"<<s.name<<"_mount' pos='"<<s.position_m[0]<<' '<<s.position_m[1]<<' '<<s.position_m[2]<<"' euler='0 0 "<<s.heading_deg*pi/180
+         <<"'><body name='"<<s.name<<"'><joint name='"<<s.name<<"_slide' type='slide' axis='0 0 1' range='0 .2185' damping='5'/>"
+         <<"<inertial pos='0 0 .22' mass='.3' diaginertia='.003 .003 .0004'/>"<<override_structure(s)<<"</body></body>";continue;
+      }
       x<<"<body name='"<<s.name<<"' pos='"<<s.position_m[0]<<' '<<s.position_m[1]<<' '<<s.position_m[2]
        <<"' euler='0 0 "<<s.heading_deg*pi/180<<"'>"<<override_structure(s)<<"</body>";continue;
     }
@@ -263,7 +269,10 @@ std::string field_mjcf(const Field& field) {
     if(type.shape=="override_pin"||type.shape=="override_cup"){
       const double roll=piece.roll_deg*pi/180;
       const double height=type.height_m/2*std::abs(std::cos(roll))+type.radius_m*std::abs(std::sin(roll));
-      x<<"<body name='piece"<<i<<"' pos='"<<piece.position_m[0]<<' '<<piece.position_m[1]<<' '<<piece.position_m[2]+height
+      const double px=piece.match_load?5+.15*(i%8):piece.position_m[0];
+      const double py=piece.match_load?5+.15*(i/8):piece.position_m[1];
+      const double pz=piece.match_load?-5:piece.position_m[2]+height;
+      x<<"<body name='piece"<<i<<"' pos='"<<px<<' '<<py<<' '<<pz
        <<"' euler='"<<roll<<" 0 "<<yaw<<"'><freejoint name='piece"<<i<<"_free'/>"
        <<"<inertial pos='0 0 0' mass='"<<type.mass_kg<<"' diaginertia='"<<type.mass_kg*(3*type.radius_m*type.radius_m+type.height_m*type.height_m)/12<<' '
        <<type.mass_kg*(3*type.radius_m*type.radius_m+type.height_m*type.height_m)/12<<' '<<type.mass_kg*type.radius_m*type.radius_m/2<<"'/>"

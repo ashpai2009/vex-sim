@@ -55,6 +55,9 @@ class Simulation {
   std::uint64_t ticks() const { return ticks_; }
   // Pieces currently inside each scoring zone, in field definition order.
   const std::vector<int>& zone_counts() const { return zone_counts_; }
+  bool introduce_match_load(int loader, bool cup, bool flipped=false);
+  void toggle_loader(int loader);
+  int match_stock(int loader, bool cup) const;
   int held_piece() const { return held_piece_; }
  private:
   Config config_;
@@ -67,6 +70,9 @@ class Simulation {
   std::vector<int> piece_body_, piece_qpos_, piece_dof_;
   std::vector<int> zone_counts_;
   int held_piece_{-1};
+  std::vector<bool> piece_active_;
+  std::vector<int> loader_body_, loader_dof_, loader_qpos_;
+  std::vector<double> loader_target_;
   FieldState field_state_{};
   void apply_grip(const Command& command);
   void update_score();

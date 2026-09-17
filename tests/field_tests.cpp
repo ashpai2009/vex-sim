@@ -157,6 +157,25 @@ int main(int argc, char** argv) {
       require(height>.09 && height<.17,"pin rests nested in Goal socket rather than on a filled top");
       require(std::isfinite(sim.state().x_m),"compound contact stays finite");
     });
+    test("match loads have finite stock, fall through a Loader and reset", [&] {
+      const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06}},
+        "pieces":[{"type":"pin","alliance":"red","match_load":true,"position_m":[0,0,0]}],
+        "structures":[{"name":"loader","shape":"override_loader","position_m":[-1,-0.8,0],"size_m":[0.095,0.1021,0.365]}]})";
+      Simulation sim(load_config(write_profile(field,"")));
+      require(sim.match_stock(0,false)==1,"one reserved red Pin");
+      require(!sim.introduce_match_load(-1,false),"invalid Loader refused");
+      require(sim.introduce_match_load(0,false),"Pin introduced from above");
+      require(sim.match_stock(0,false)==0 && !sim.introduce_match_load(0,false),"stock cannot be reused");
+      for(int i=0;i<400;++i)sim.step({});
+      const int body=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+      require(sim.data()->xpos[3*body+2]<.25,"load falls rather than teleporting into a robot");
+      sim.toggle_loader(0);
+      for(int i=0;i<500;++i)sim.step({});
+      const int joint=mj_name2id(sim.model(),mjOBJ_JOINT,"loader_slide");
+      require(sim.data()->qpos[sim.model()->jnt_qposadr[joint]]>.18,"Loader physically raises");
+      sim.reset();require(sim.match_stock(0,false)==1 && sim.held_piece()==-1 && sim.ticks()==0,"reset restores stock, grip and clock");
+    });
     if (failures) { std::cerr << failures << " field test(s) failed\n"; return 1; }
     std::cout << "PASS: game piece bodies, tipping, intake capture and release, zone scoring, field validation\n";
   } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

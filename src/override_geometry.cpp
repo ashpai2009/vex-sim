@@ -31,7 +31,7 @@ std::string mesh(const std::string& name,double bottom,double top,double z0,doub
   s<<"'/>";return s.str();
 }
 std::string geom(const std::string& mesh_name,const std::string& rgba,const std::string& extra=""){
-  return "<geom type='mesh' mesh='"+mesh_name+"' rgba='"+rgba+"' contype='16' conaffinity='31' condim='4' mass='0' group='1' "+extra+"/>";
+  return "<geom type='mesh' mesh='"+mesh_name+"' rgba='"+rgba+"' contype='16' conaffinity='31' condim='3' mass='0' group='1' "+extra+"/>";
 }
 std::string box(double x,double y,double z,double sx,double sy,double sz,const std::string& rgba,bool collides=true){
   auto s=stream();s<<"<geom type='box' pos='"<<x<<' '<<y<<' '<<z<<"' size='"<<sx<<' '<<sy<<' '<<sz
@@ -72,7 +72,22 @@ std::string override_piece(const PieceType& type,const PieceInstance& piece){
           <<"' contype='0' conaffinity='0' mass='0' group='2'/>";}
     }
   }else{
-    for(int half=0;half<2;++half)for(int i=0;i<16;++i)s<<geom("ov_cup"+std::to_string(half)+"_"+std::to_string(i),color(half?"gray":"clear"));
+    for(int half=0;half<2;++half){
+      const auto rgba=color(half?"gray":"clear");
+      for(int i=0;i<16;++i){
+        auto visual=geom("ov_cup"+std::to_string(half)+"_"+std::to_string(i),rgba);
+        const auto begin=visual.find("contype='16' conaffinity='31'");
+        visual.replace(begin,std::string("contype=\'16\' conaffinity=\'31\'").size(),"contype='0' conaffinity='0'");
+        s<<visual;
+      }
+      // Eight thin tapered wall boxes are much cheaper than 32 mesh contacts.
+      // Their inner aperture stays open; render sectors retain the smooth rim.
+      for(int i=0;i<8;++i){const double a=2*pi*i/8,tilt=(half?1:-1)*std::atan(.0106/.08225);
+        s<<"<geom type='box' pos='"<<.0348*std::cos(a)<<' '<<.0348*std::sin(a)<<' '<<(half?1:-1)*.041125
+         <<"' size='.001 .0138 .04147' euler='0 "<<tilt<<' '<<a<<"' rgba='"<<rgba
+         <<"' contype='16' conaffinity='31' mass='0' group='3'/>";
+      }
+    }
     s<<"<geom type='cylinder' size='.028 .001' rgba='.18 .19 .2 1' contype='16' conaffinity='31' mass='0' group='1'/>";
   }
   return s.str();
