@@ -37,7 +37,7 @@ To launch an already built executable:
 | N | One physics step while paused |
 | R | Reset robot, wheels and simulation clock |
 | B | Toggle electrical brake / coast |
-| O / C | Overhead / default orbit camera |
+| O / C | Cycle chase → overhead → orbit → chase / direct orbit |
 | F | Third-person chase camera / recenter behind the robot |
 | Left drag / right drag | Orbit / pan |
 | Scroll or middle drag | Zoom |
@@ -102,3 +102,5 @@ export PATH="/usr/local/Cellar/cmake/3.15.5/bin:$PATH"
 ```
 
 The documented build is tested with Apple Clang 15 on Intel. The universal MuJoCo framework also includes Apple Silicon, but that architecture has not been executed locally. Keep the repository `.deps/` directory in place: V0 uses a local build rpath rather than a packaged/distributable app bundle.
+
+The native renderer defaults to balanced mode while preserving all CAD components. F3 toggles shadows/reflections; `./run-1516X.command --high-quality` enables Retina resolution, 4× multisampling and effects. Smoke runs print physics/render/swap timings.

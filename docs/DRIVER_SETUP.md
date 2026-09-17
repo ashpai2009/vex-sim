@@ -62,3 +62,5 @@ The chassis, wheels, lift, wrist and six rollers are physical bodies. Roller rot
 Pin retention uses a capped spring/damper, not a measured flexwheel deformation model. Robot mass, COM, inertia, grip force, rubber friction, piece masses, absolute wrist calibration, and actual cascade travel still need measurements. Most lift/wrist structural CAD remains bound to the chassis; the six real flexwheel components and four drive wheels animate on their own bodies. Full moving mechanism CAD mapping remains open.
 
 `--skills` provides a practice timer with generic zone counts. It does not implement the official Override Skills layout or official game scoring. See [Override implementation](OVERRIDE_IMPLEMENTATION.md) for field sources, verification, and remaining rules work.
+
+Rendering defaults to balanced mode: full CAD geometry, normal-resolution framebuffer, no multisampling, shadows or reflections. F3 toggles shadows/reflections while running. Launch `./run-1516X.command --high-quality` for Retina resolution, 4× multisampling and effects. Physics timing and geometry are identical in both modes.

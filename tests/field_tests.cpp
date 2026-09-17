@@ -208,6 +208,7 @@ int main(int argc, char** argv) {
       auto config=load_config(write_profile(R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
         "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06}},
         "pieces":[{"type":"pin","alliance":"red","match_load":true,"position_m":[0,0,0]}]})",""));
+      config.physics_threads=4;
       config.field.pieces.resize(42,config.field.pieces.front());
       Simulation sim(config);
       for(int i=0;i<50;++i)sim.step({});sim.reset();sim.reset();

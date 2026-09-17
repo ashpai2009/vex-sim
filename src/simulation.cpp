@@ -91,7 +91,7 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
     for(size_t i=0;i<config_.visual_meshes.size();++i)message+="\n"+mesh_vfs_name(config_.visual_meshes[i],i)+" -> "+config_.visual_meshes[i].file.string();
     throw std::runtime_error(message);
   }
-  if(config_.has_field && config_.field.pieces.size()>40)thread_pool_.reset(mju_threadPoolCreate(4));
+  if(config_.physics_threads>1)thread_pool_.reset(mju_threadPoolCreate(config_.physics_threads));
   apply_surface_textures(model_.get());
   data_.reset(mj_makeData(model_.get()));
   if (!data_) throw std::runtime_error("Could not allocate MuJoCo data");

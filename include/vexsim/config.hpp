@@ -126,6 +126,7 @@ struct Config {
   std::array<int, 6> mechanism_keys{'I','K','J','L','G','H'};
   double input_scale{};
   bool brake{};
+  int physics_threads{1}; // Small contact islands can be slower with a worker pool.
   int control_ticks() const;
   void validate() const;
 };

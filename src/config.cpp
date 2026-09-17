@@ -38,6 +38,7 @@ void Config::validate() const {
     throw std::runtime_error("efficiency and input_scale must be in (0, 1]");
   if (timestep_s > 0.01 || timestep_s < 0.0001 || control_period_s > 0.1)
     throw std::runtime_error("timestep_s must be 0.0001..0.01; control_period_s <= 0.1");
+  if(physics_threads<1||physics_threads>8)throw std::runtime_error("physics_threads must be 1..8");
   const double ticks = control_period_s / timestep_s;
   if (ticks < 1 || std::abs(ticks - std::round(ticks)) > 1e-8)
     throw std::runtime_error("control_period_s must be an integer multiple of timestep_s");
@@ -306,6 +307,8 @@ Config load_config(const std::filesystem::path& path) {
     GET(mass_kg); GET(width_m); GET(length_m); GET(height_m); GET(wheel_radius_m); GET(wheel_width_m);
     GET(wheel_mass_kg); GET(wheel_axial_inertia_kg_m2); GET(wheel_radial_inertia_kg_m2);
     GET(reflected_inertia_kg_m2);
+    if(j.contains("physics_threads")&&!j.at("physics_threads").is_number_integer())throw std::runtime_error("physics_threads must be an integer");
+    c.physics_threads=j.value("physics_threads",1);
     GET(wheel_offset_z_m); GET(timestep_s); GET(control_period_s); GET(contact_time_s); GET(gravity_m_s2);
     GET(field_side_m); GET(wall_height_m); GET(wall_thickness_m); GET(collision_friction);
     GET(nominal_voltage_v); GET(supply_voltage_v); GET(free_speed_rpm); GET(stall_torque_nm);

@@ -32,6 +32,9 @@ int main(int argc, char** argv) {
     rejects([](auto& v) { v.collision_boxes = {{{0.1,0.1,0.1},{0,0,-0.09}}}; });
     rejects([](auto& v) { v.collision_boxes = {{{0.1,0,0.1},{0,0,0.1}}}; });
     rejects([](auto& v) { v.collision_boxes = {{{0.1,0.1,0.1},{0,0,-5}}}; });
+    rejects([](auto& v) { v.physics_threads=0; });
+    rejects([](auto& v) { v.physics_threads=9; });
+    { auto threaded=c;threaded.physics_threads=4;threaded.validate(); }
     rejects([](auto& v) { v.height_m = 0.3; });  // Default proxy reaches below the wheels.
     rejects([](auto& v) { v.provisional.assign(33, "mass_kg"); });
     rejects([](auto& v) { v.provisional = {""}; });
