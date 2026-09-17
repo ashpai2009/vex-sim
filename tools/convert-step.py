@@ -100,7 +100,7 @@ def finite_positive(value):
     return result
 
 
-def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24, skip_unmeshed_below_mm2=0.):
+def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24, skip_unmeshed_below_mm2=0., inventory_only=False):
     source = Path(source).resolve(strict=True)
     output = Path(output)
     if output.exists():
@@ -164,6 +164,11 @@ def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24, sk
             if not tri.HasNormals():
                 tri.ComputeNormals()
             color = tuple(round(v, 6) for v in source_color(colors, shapes=(face,), default=inherited))
+            if inventory_only:
+                component['triangles'] += tri.NbTriangles()
+                material_counts[color] += tri.NbTriangles()
+                explorer.Next()
+                continue
             world = placement.Multiplied(location).Transformation()
             reverse = face.Orientation() == TopAbs_REVERSED
             flip_winding = reverse != world.IsNegative()
@@ -191,6 +196,8 @@ def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24, sk
             explorer.Next()
         if component['triangles'] == 0:
             raise ValueError('component has no faces: ' + '/'.join(branch))
+        if inventory_only:
+            component['bounds_m'] = None
         components.append(component)
         if (number + 1) % 100 == 0:
             print(f'  {number + 1}/{len(leaves)} instances', flush=True)
@@ -202,8 +209,26 @@ def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24, sk
     mapped = {c: min(range(len(palette)), key=lambda i: sum((c[k] - palette[i][k]) ** 2 for k in range(4)))
               for c in material_counts}
     output.mkdir(parents=True)
+    if inventory_only:
+        with source.open('rb') as source_stream:
+            source_hash = hashlib.file_digest(source_stream, 'sha256').hexdigest()
+        manifest = {'schema_version': 1, 'source_file': source.name, 'source_sha256': source_hash,
+                    'converter': 'vexsim convert-step.py v1', 'cadquery_ocp': version('cadquery-ocp-novtk'),
+                    'system_unit': 'millimeter', 'output_unit': 'meter', 'inventory_only': True,
+                    'tessellation': {'linear_mm': linear_mm, 'angular_deg': angular_deg,
+                                     'skip_unmeshed_below_mm2': skip_unmeshed_below_mm2},
+                    'components': components, 'triangles': sum(c['triangles'] for c in components),
+                    'visual_meshes': [{'body': 'chassis', 'file': f'material-{i:02}.obj', 'rgba': rgba,
+                                      'triangles': sum(material_counts[c] for c in material_counts if mapped[c] == i)}
+                                     for i, rgba in enumerate(palette)],
+                    'color_mapping': [{'source_rgba': c, 'material': mapped[c]} for c in sorted(material_counts)],
+                    'physics': 'visual-only inventory; no mass, joints or drivetrain inferred'}
+        (output / 'assembly.json').write_text(json.dumps(manifest, indent=2, allow_nan=False) + '\n')
+        print(f'Inventoried {len(components)} parts, {manifest["triangles"]:,} triangles and {len(palette)} material batches', flush=True)
+        return manifest
     assets, vertex_counts = [], [0] * len(palette)
     byte_total = 0
+    native_loadable = True
     with ExitStack() as stack:
         streams = [stack.enter_context((output / f'material-{i:02}.obj').open('w')) for i in range(len(palette))]
         for stream in streams:
@@ -228,7 +253,7 @@ def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24, sk
         size = path.stat().st_size
         byte_total += size
         if size > 64 * 1024 * 1024 or byte_total > 128 * 1024 * 1024:
-            raise ValueError('generated meshes exceed native limits; increase tessellation tolerances and select a new output directory')
+            native_loadable = False
         assets.append({'body': 'chassis', 'file': path.name, 'rgba': rgba, 'bytes': size})
     with source.open('rb') as source_stream:
         source_hash = hashlib.file_digest(source_stream, 'sha256').hexdigest()
@@ -238,7 +263,7 @@ def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24, sk
                 'system_unit': 'millimeter', 'output_unit': 'meter',
                 'tessellation': {'linear_mm': linear_mm, 'angular_deg': angular_deg,
                                  'skip_unmeshed_below_mm2': skip_unmeshed_below_mm2},
-                'bounds_m': [bounds_min, bounds_max], 'components': components,
+                'bounds_m': [bounds_min, bounds_max], 'components': components, 'native_loadable': native_loadable,
                 'triangles': sum(c['triangles'] for c in components), 'mesh_bytes': byte_total,
                 'visual_meshes': assets,
                 'color_mapping': [{'source_rgba': c, 'material': mapped[c]} for c in sorted(material_counts)],
@@ -250,6 +275,8 @@ def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24, sk
     missing = [area for c in components for area in c['unmeshed_face_areas_mm2']]
     if missing:
         print(f'WARNING: explicitly omitted {len(missing)} unmeshable tiny faces, total {sum(missing):.6g} mm^2; see component inventory', flush=True)
+    if not native_loadable:
+        raise ValueError('raw export exceeds native limits; assembly.json retained for offline optimize-cad.py processing')
     return manifest
 
 
@@ -260,10 +287,11 @@ def main():
     parser.add_argument('--linear-mm', type=finite_positive, default=.25)
     parser.add_argument('--angular-deg', type=finite_positive, default=15.)
     parser.add_argument('--max-materials', type=int, default=24)
+    parser.add_argument('--inventory-only', action='store_true', help='export names/styles/tessellation counts without vertex extraction or OBJ output')
     parser.add_argument('--skip-unmeshed-below-mm2', type=float, default=0.,
                         help='explicitly omit and inventory failed visual sliver faces up to this area (0..1 mm^2, default strict)')
     args = parser.parse_args()
-    convert(args.source, args.output, args.linear_mm, args.angular_deg, args.max_materials, args.skip_unmeshed_below_mm2)
+    convert(args.source, args.output, args.linear_mm, args.angular_deg, args.max_materials, args.skip_unmeshed_below_mm2, args.inventory_only)
 
 
 if __name__ == '__main__':

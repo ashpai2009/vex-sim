@@ -32,6 +32,8 @@ def make_preview(assembly, base, output, degrees=(0, 0, 0)):
     if not all(math.isfinite(v) for v in degrees):
         raise ValueError('rotation must be finite')
     manifest = json.loads(assembly.read_text())
+    if manifest.get('inventory_only') or not manifest.get('native_loadable', True):
+        raise ValueError('manifest requires optimized geometry before creating a native preview')
     profile = json.loads(Path(base).read_text())
     matrix = rotation_matrix(degrees)
     points = [tuple(sum(matrix[i][j]*point[j] for j in range(3)) for i in range(3))

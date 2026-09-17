@@ -71,6 +71,10 @@ def run():
         assert len(result['visual_meshes']) == 2, 'instance colors preserved'
         assert result['triangles'] == 24
         assert len(result['source_sha256']) == 64
+        inventory = converter.convert(source, root / 'inventory', inventory_only=True)
+        assert inventory['triangles'] == result['triangles']
+        assert [m['rgba'] for m in inventory['visual_meshes']] == [m['rgba'] for m in result['visual_meshes']]
+        assert [c['name'] for c in inventory['components']] == [c['name'] for c in result['components']]
         total_volume = 0.
         for mesh in result['visual_meshes']:
             vertices, normals = [], []
