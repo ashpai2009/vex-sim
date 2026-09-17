@@ -33,6 +33,12 @@ def run():
     assert len(f)<len(faces)*.1
     assert np.max(np.abs(v.min(axis=0)-vertices.min(axis=0)))<1e-8
     assert np.max(np.abs(v.max(axis=0)-vertices.max(axis=0)))<1e-8
+    combined_v=np.concatenate([vertices,vertices*.1+.05])
+    combined_f=np.concatenate([faces,faces+len(vertices)])
+    island_v,island_f,island_stats=m.optimize(combined_v,combined_f,.02,24,.0001)
+    assert island_stats['connected_pieces']==2, 'fused CAD part retains both disconnected solids'
+    assert len(island_f)<len(combined_f)*.2
+    assert np.any(island_v[:,0]>.05) and np.any(island_v[:,0]<.02), 'tiny solid must remain'
     with tempfile.TemporaryDirectory(prefix='vex-lod-test-') as tmp:
         root=Path(tmp);raw=root/'raw';raw.mkdir()
         with (raw/'material-00.obj').open('w') as stream:

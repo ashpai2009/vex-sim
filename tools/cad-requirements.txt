@@ -4,3 +4,4 @@ cadquery-ocp-proxy==7.9.3.1.1
 # Optional render-LOD optimization; no native runtime dependency.
 numpy==2.2.6
 fast-simplification==0.1.12
+scipy==1.15.3

@@ -17,6 +17,8 @@ import struct
 
 import numpy as np
 import fast_simplification
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 
 def obj_components(path):
@@ -50,22 +52,48 @@ def optimize(vertices, faces, keep_ratio, min_triangles, bounds_tolerance_m):
     low, high = vertices.min(axis=0), vertices.max(axis=0)
     # Tessellated CAD shares geometric edges across faces with separate normals.
     # Weld only within this component/material; never join neighboring parts.
-    unique, inverse = np.unique(np.round(vertices, 9), axis=0, return_inverse=True)
+    unique, inverse = np.unique(np.round(vertices, 6), axis=0, return_inverse=True)
     welded = inverse[faces].astype(np.int32)
-    target = max(min_triangles, int(len(faces)*keep_ratio))
-    fallback = False
-    if target < len(faces):
-        reduced_v, reduced_f = fast_simplification.simplify(unique, welded, target_count=target, agg=7.)
-        if (len(reduced_f) == 0 or not np.isfinite(reduced_v).all() or
-            np.max(np.abs(reduced_v.min(axis=0)-low)) > bounds_tolerance_m or
-            np.max(np.abs(reduced_v.max(axis=0)-high)) > bounds_tolerance_m):
-            reduced_v, reduced_f, fallback = vertices, faces, True
-    else:
-        reduced_v, reduced_f = vertices, faces
+    edges = welded[:, (0, 1, 1, 2, 2, 0)].reshape(-1, 2)
+    graph = coo_matrix((np.ones(len(edges)), (edges[:, 0], edges[:, 1])), shape=(len(unique), len(unique))).tocsr()
+    regions, labels = connected_components(graph, directed=False)
+    face_labels = labels[welded[:, 0]]
+    reduced_vertices, reduced_faces, fallback_regions = [], [], 0
+    offset = 0
+    for region in np.unique(face_labels):
+        selected = welded[face_labels == region]
+        used, inverse_region = np.unique(selected, return_inverse=True)
+        rv = unique[used]
+        rf = inverse_region.reshape(-1, 3).astype(np.int32)
+        original_low, original_high = rv.min(axis=0), rv.max(axis=0)
+        accepted = False
+        # Allocate detail proportionally but retain a minimum for each island.
+        minimum = max(16, int(min_triangles*len(selected)/len(faces)))
+        for ratio in (keep_ratio, min(1., keep_ratio*2), min(1., keep_ratio*4), min(1., keep_ratio*8), 1.):
+            target = max(minimum, int(len(selected)*ratio))
+            if target >= len(selected):
+                candidate_v, candidate_f = rv, rf
+            else:
+                candidate_v, candidate_f = fast_simplification.simplify(rv, rf, target_count=target, agg=7.)
+            if (len(candidate_f) and np.isfinite(candidate_v).all() and
+                np.max(np.abs(candidate_v.min(axis=0)-original_low)) <= bounds_tolerance_m and
+                np.max(np.abs(candidate_v.max(axis=0)-original_high)) <= bounds_tolerance_m):
+                accepted = True
+                if ratio == 1. and target < len(faces):
+                    fallback_regions += 1
+                break
+        if not accepted:
+            candidate_v, candidate_f = rv, rf
+            fallback_regions += 1
+        reduced_vertices.append(candidate_v)
+        reduced_faces.append(candidate_f+offset)
+        offset += len(candidate_v)
+    reduced_v, reduced_f = np.concatenate(reduced_vertices), np.concatenate(reduced_faces)
+    fallback = fallback_regions > 0
     return reduced_v, reduced_f, {'input_triangles': len(faces), 'output_triangles': len(reduced_f),
                                  'bounds_m': [low.tolist(), high.tolist()],
                                  'render_bounds_m': [reduced_v.min(axis=0).tolist(), reduced_v.max(axis=0).tolist()],
-                                 'bounds_fallback': fallback}
+                                 'bounds_fallback': fallback, 'connected_pieces': len(np.unique(face_labels)), 'fallback_pieces': fallback_regions}
 
 
 def append_stl(stream, vertices, faces):
@@ -133,7 +161,7 @@ def convert(raw_root, assembly, output, keep_ratio=.06, min_triangles=120, bound
     manifest.update({'inventory_only': False, 'native_loadable': True, 'components': list(components.values()), 'bounds_m': [low.tolist(), high.tolist()],
                      'visual_meshes': assets, 'mesh_bytes': total_bytes, 'source_triangles': manifest['triangles'],
                      'triangles': sum(counts), 'optimization': {'fast_simplification': version('fast-simplification'),
-                     'keep_ratio': keep_ratio, 'min_triangles': min_triangles, 'bounds_tolerance_mm': bounds_tolerance_mm,
+                     'scipy': version('scipy'), 'keep_ratio': keep_ratio, 'min_triangles': min_triangles, 'bounds_tolerance_mm': bounds_tolerance_mm, 'weld_grid_m': 1e-6,
                      'raw_obj_sha256': hashes, 'components': statistics,
                      'note': 'bounds checks do not certify surface error; visual review required; render geometry only'}})
     (output / 'assembly.json').write_text(json.dumps(manifest, indent=2, allow_nan=False)+'\n')
