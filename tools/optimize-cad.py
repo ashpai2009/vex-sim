@@ -158,7 +158,7 @@ def convert(raw_root, assembly, output, keep_ratio=.06, min_triangles=120, bound
     total_bytes = sum(mesh['bytes'] for mesh in assets)
     if any(mesh['bytes'] > 64*1024**2 for mesh in assets) or total_bytes > 128*1024**2:
         raise ValueError('optimized output still exceeds native limits; use a lower ratio/new directory')
-    manifest.update({'inventory_only': False, 'native_loadable': True, 'components': list(components.values()), 'bounds_m': [low.tolist(), high.tolist()],
+    manifest.update({'inventory_only': False, 'native_loadable': all(n<=200000 for n in counts) and len(assets)<=32, 'components': list(components.values()), 'bounds_m': [low.tolist(), high.tolist()],
                      'visual_meshes': assets, 'mesh_bytes': total_bytes, 'source_triangles': manifest['triangles'],
                      'triangles': sum(counts), 'optimization': {'fast_simplification': version('fast-simplification'),
                      'scipy': version('scipy'), 'keep_ratio': keep_ratio, 'min_triangles': min_triangles, 'bounds_tolerance_mm': bounds_tolerance_mm, 'weld_grid_m': 1e-6,
