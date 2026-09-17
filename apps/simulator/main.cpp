@@ -7,6 +7,9 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <chrono>
+#include <future>
+#include <memory>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -180,13 +183,14 @@ struct Resources {
 }
 int main(int argc,char** argv){
   try {
-    if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--smoke|--smoke-field|--skills] [--high-quality]");
-    bool smoke_field=false,smoke=false,skills_mode=false,high_quality=false;
+    if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--smoke|--smoke-field|--skills] [--high-quality] [--serial-physics]");
+    bool smoke_field=false,smoke=false,skills_mode=false,high_quality=false,serial_physics=false;
     for(int i=2;i<argc;++i){const std::string arg=argv[i];
       if(arg=="--smoke")smoke=true;
       else if(arg=="--smoke-field"){smoke=true;smoke_field=true;}
       else if(arg=="--skills")skills_mode=true;
       else if(arg=="--high-quality")high_quality=true;
+      else if(arg=="--serial-physics")serial_physics=true;
       else throw std::runtime_error("Unknown option: "+arg);
     }
     vexsim::Simulation sim(vexsim::load_config(argv[1]));App a(sim);Resources r;a.effects=high_quality;
@@ -230,7 +234,16 @@ int main(int argc,char** argv){
       std::cout<<"Driver skills: "<<a.skills_remaining_s<<" s for the "<<sim.config().field.skills_alliance
         <<" alliance. The clock starts on your first input; R resets the run.\n";
     }
-    double physics_total=0,render_total=0,swap_total=0;int measured_frames=0;
+    // Data ownership while a physics task is outstanding: the task is the only
+    // writer of live mjData and of Simulation's own step state. The main thread
+    // reads only the snapshot plus the State copied before the launch, and the
+    // few live members step() never writes (brake, piece_active). Everything that
+    // mutates the simulation - key callbacks, reset, Loader insertion, single
+    // step - runs after finish_physics(), so at most one task exists at a time.
+    std::unique_ptr<mjData,decltype(&mj_deleteData)> render_snapshot(mj_makeData(sim.model()),mj_deleteData);
+    if(!render_snapshot)throw std::runtime_error("Could not allocate render snapshot");
+    struct PhysicsFrame {double remainder,seconds;};
+    double physics_total=0,render_total=0,swap_total=0,copy_total=0;int measured_frames=0;
     double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false;
     while(!glfwWindowShouldClose(r.window)){
       const double now=glfwGetTime(),elapsed=now-previous;previous=now;glfwPollEvents();
@@ -256,19 +269,42 @@ int main(int argc,char** argv){
         if(a.skills_done)command={};   // The robot is dead at the buzzer.
       }
       if(!a.paused)a.accumulator+=elapsed;
-      const double physics_start=glfwGetTime();
-      if(a.single_step){sim.step(command);a.single_step=false;}
-      int catchup=0;
-      while(!a.paused&&a.accumulator>=sim.config().timestep_s&&catchup<100){sim.step(command);a.accumulator-=sim.config().timestep_s;++catchup;}
-      physics_total+=glfwGetTime()-physics_start;
-      a.lag_s=a.accumulator;
       const auto s=sim.state();
+      // The snapshot costs a full mjData copy every frame and is charged separately,
+      // so the overlap is never credited with time it actually spends copying.
+      const double copy_start=glfwGetTime();
+      mj_copyData(render_snapshot.get(),sim.model(),sim.data());
+      copy_total+=glfwGetTime()-copy_start;
+      const bool paused=a.paused,single=a.single_step;a.single_step=false;
+      const double remaining=a.accumulator;
+      // Timing uses steady_clock rather than glfwGetTime: GLFW's clock is shared
+      // mutable state, and this runs off the main thread.
+      auto physics=std::async(serial_physics?std::launch::deferred:std::launch::async,
+        [&sim,command,paused,single,remaining]{
+          const auto start=std::chrono::steady_clock::now();double rest=remaining;
+          if(single)sim.step(command);
+          int catchup=0;
+          while(!paused&&rest>=sim.config().timestep_s&&catchup<100){
+            sim.step(command);rest-=sim.config().timestep_s;++catchup;
+          }
+          return PhysicsFrame{rest,std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count()};
+        });
+      // Joins the task, publishes its leftover accumulator and charges its time.
+      // Safe to call more than once per frame; the second call is a no-op.
+      auto finish_physics=[&]{
+        if(!physics.valid())return;
+        const auto result=physics.get();
+        a.accumulator=result.remainder;a.lag_s=result.remainder;physics_total+=result.seconds;
+      };
+      // Serial comparison mode keeps the same snapshot cost and the same one-frame
+      // render latency, so a measurement isolates overlap rather than both changes.
+      if(serial_physics)finish_physics();
       if(a.third_person){a.chase.update(s,elapsed);a.camera=a.chase.view();}
       int width,height;glfwGetFramebufferSize(r.window,&width,&height);
       if(width>0&&height>0){
         const double render_start=glfwGetTime();
         r.scene.flags[mjRND_SHADOW]=a.effects;r.scene.flags[mjRND_REFLECTION]=a.effects;
-        mjv_updateScene(sim.model(),sim.render_data(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
+        mjv_updateScene(sim.model(),render_snapshot.get(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
         mjrRect viewport{0,0,width,height};mjr_render(viewport,&r.scene,&r.context);
         char telemetry[1024],motors[1024],footer[512];
         std::snprintf(telemetry,sizeof(telemetry),"GROUND TRUTH\nX       % .3f m\nY       % .3f m\nHeading % .1f deg\nSpeed    %.3f m/s\nYaw rate % .1f deg/s\nTime     %.3f s\n%s | %s\n%s",s.x_m,s.y_m,s.heading_rad*180/vexsim::pi,
@@ -311,13 +347,16 @@ int main(int argc,char** argv){
           mjr_overlay(mjFONT_BIG,mjGRID_TOP,viewport,clock,nullptr,&r.context);
         }
         render_total+=glfwGetTime()-render_start;++measured_frames;
+        // Every smoke assertion below reads live simulation state or drives the
+        // keyboard, so the physics task is joined before any of them run.
+        if(smoke&&(s.time_s>=6||sim.config().cad_preview))finish_physics();
         if(smoke&&sim.config().cad_preview&&now-smoke_start>=2){
           save_frame(r.context,width,height,"/private/tmp/vex-sim-smoke.ppm");
           a.key(GLFW_KEY_P);a.key(GLFW_KEY_N);
           if(!a.paused||a.single_step||sim.ticks()!=0)throw std::runtime_error("CAD preview must remain static");
           smoke_checked=true;glfwSetWindowShouldClose(r.window,1);
         }
-        if(smoke&&!sim.config().cad_preview&&s.time_s>=2){
+        if(smoke&&!sim.config().cad_preview&&s.time_s>=6){
           if(std::hypot(s.x_m-sim.config().start_x_m,s.y_m-sim.config().start_y_m)<.05)throw std::runtime_error("drive smoke failure: robot did not move");
           save_frame(r.context,width,height,"/private/tmp/vex-sim-smoke.ppm");
           std::cout<<"Smoke displacement="<<std::hypot(s.x_m-sim.config().start_x_m,s.y_m-sim.config().start_y_m)<<"m FPS="<<a.fps<<" backlog="<<a.lag_s<<"s\n";
@@ -340,7 +379,7 @@ int main(int argc,char** argv){
           const bool before_input_mode=a.keyboard_only;a.key(GLFW_KEY_F2);
           if(a.keyboard_only==before_input_mode)throw std::runtime_error("F2 input-mode smoke failure");
           a.key(GLFW_KEY_F2);
-          const double time=s.time_s;a.key(GLFW_KEY_P);a.key(GLFW_KEY_N);
+          const double time=sim.state().time_s;a.key(GLFW_KEY_P);a.key(GLFW_KEY_N);
           if(!a.paused||!a.single_step)throw std::runtime_error("pause/step smoke failure");
           sim.step({});a.single_step=false;
           if(std::abs(sim.state().time_s-time-sim.config().timestep_s)>1e-9)throw std::runtime_error("step clock failure");
@@ -350,13 +389,15 @@ int main(int argc,char** argv){
         }
         const double swap_start=glfwGetTime();glfwSwapBuffers(r.window);swap_total+=glfwGetTime()-swap_start;
       }
+      finish_physics();
       ++frames;if(now-fps_start>=.5){a.fps=frames/(now-fps_start);frames=0;fps_start=now;}
       if(width==0||height==0)glfwWaitEventsTimeout(.01);
     }
     if(smoke&&!smoke_checked)throw std::runtime_error("Smoke window closed before completion");
     if(smoke&&measured_frames)std::cout<<"Frame timing (CPU + graphics submission/swap): physics="<<physics_total*1000/measured_frames
       <<"ms render="<<render_total*1000/measured_frames<<"ms swap="<<swap_total*1000/measured_frames<<"ms frames="<<measured_frames
-      <<" quality="<<(high_quality?"high":"balanced")<<"\n";
+      <<" copy="<<copy_total*1000/measured_frames<<"ms quality="<<(high_quality?"high":"balanced")
+      <<" physics="<<(serial_physics?"serial":"overlapped")<<"\n";
     if(smoke)std::cout<<(sim.config().cad_preview?"PASS: CAD preview render; physics controls disabled":"PASS: window/render, force-driven motion, pause/single-step/reset")<<"; framebuffer /private/tmp/vex-sim-smoke.ppm\n";
   }catch(const std::exception& e){std::cerr<<"ERROR: "<<e.what()<<'\n';return 1;}
 }

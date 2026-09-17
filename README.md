@@ -103,4 +103,4 @@ export PATH="/usr/local/Cellar/cmake/3.15.5/bin:$PATH"
 
 The documented build is tested with Apple Clang 15 on Intel. The universal MuJoCo framework also includes Apple Silicon, but that architecture has not been executed locally. Keep the repository `.deps/` directory in place: V0 uses a local build rpath rather than a packaged/distributable app bundle.
 
-The native renderer defaults to balanced mode while preserving all CAD components. F3 toggles shadows/reflections; `./run-1516X.command --high-quality` enables Retina resolution, 4× multisampling and effects. Smoke runs print physics/render/swap timings.
+The native renderer defaults to balanced mode while preserving all CAD components. F3 toggles shadows/reflections; `./run-1516X.command --high-quality` enables Retina resolution, 4× multisampling and effects. Stepping overlaps drawing: each frame renders a snapshot while one physics task runs, and joins it before any input, pause, reset or Loader action. `--serial-physics` steps before drawing for comparison. Smoke runs print physics/render/swap/copy timings.
