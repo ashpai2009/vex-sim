@@ -61,3 +61,25 @@ Create a local preview profile beside the exports:
 `--rotation-deg X Y Z` sets an explicit intrinsic XYZ alignment in degrees, matching MJCF. The tool centers rotated bounds horizontally, puts their bottom at floor height, and sizes the camera to the assembly. It keeps the base physics values only as a disabled placeholder; `cad_preview` prevents running them. Bounding-box alignment establishes a preview, not wheel contact geometry or a center of mass. Verify which axis is up and which direction is the robot's front before mapping physical bodies.
 
 The converter retries missing triangulations at tighter tolerances and inventories zero-area faces. By default, a remaining nonzero-area face failure stops export. For visual previews of source CAD with unmeshable slivers, `--skip-unmeshed-below-mm2 0.25` explicitly allows failed faces up to 0.25 mm² to be omitted. The maximum permitted threshold is 1 mm². Each affected component records omitted face areas, the settings record the threshold, and export prints the total omitted count/area. Review that evidence before accepting the preview; this option does not repair the source CAD and must not justify collision/mass calculations from incomplete visual meshes.
+
+## Large CAD and render meshes
+
+Oversized raw exports now retain `assembly.json` before reporting the native size limit. Reduce them with the optional offline optimizer:
+
+```sh
+.deps/cad-venv/bin/python tests/cad_optimization_tests.py
+.deps/cad-venv/bin/python tools/optimize-cad.py \
+  assets/local/robot/converted assets/local/robot/converted/assembly.json \
+  assets/local/robot/render
+.deps/cad-venv/bin/python tools/pack-cad-meshes.py \
+  assets/local/robot/render/assembly.json assets/local/robot/native
+.deps/cad-venv/bin/python tools/make-cad-preview.py \
+  assets/local/robot/native/assembly.json robots/example/robot.json \
+  assets/local/robot/native/preview.json
+```
+
+Optimization operates separately on each component, material and connected mesh piece. It welds coordinates on a 1 μm grid, allocates triangles proportionally with a minimum per piece, and adaptively retries less reduction before retaining a piece unchanged. Default requested keep ratio is 0.06; output may retain more to satisfy bounds checks. Each piece's bounds must remain within 1 mm of the source. Those bounds checks do **not** guarantee surface error, feature retention or contact accuracy; inspect the visual preview. Outputs are binary STL material batches with per-component statistics, raw OBJ hashes, dependency versions and source metadata. All components and disconnected pieces remain represented. These are visual meshes; use separately verified geometry for collision or mass properties.
+
+If an older failed export omitted its metadata, `convert-step.py SOURCE NEW_INVENTORY --inventory-only` recovers names/styles/counts without writing vertices. Use the same tessellation/material/sliver settings as the raw export. Supply its `assembly.json` to the optimizer alongside the raw OBJ directory. Material and component triangle counts must match; mismatches stop the pipeline. Inventory-only or oversized raw manifests cannot be passed directly to the preview-profile generator.
+
+MuJoCo also limits each STL file to 200,000 faces. The lossless `pack-cad-meshes.py` step copies triangle records into balanced batches (default maximum 190,000 faces) and preserves colors; it rejects output needing more than 32 files. `--exclude-component ID` explicitly separates verified non-robot objects before packing. Exclusions are inventoried and retained component bounds determine the preview alignment; the source STEP and earlier full exports remain unchanged. Do not exclude robot hardware based solely on a filename pattern.

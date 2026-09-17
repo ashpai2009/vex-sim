@@ -23,7 +23,8 @@ Commit and push after each completed subtask, including documentation, camera be
 - [x] Batch procedural chassis boxes into material meshes to reduce per-frame draw calls while retaining geometry and flat surface normals.
 - [x] Load local chassis/wheel/field OBJ/STL visual meshes with validated paths, scale/alignment and explicit unchanged physics bodies.
 - [x] Verify rendered third-person motion and document the remaining asset/calibration requirements in docs/VISUAL_REALISM.md.
-- [ ] Obtain actual robot CAD and official Override exports; replace illustrative visual assemblies and define matching collision/mass properties.
+- [x] Obtain user-provided 1516X STEP assembly; add offline named/color-preserving conversion and static visual preview tools with placement/unit regression tests.
+- [ ] Map actual robot drivetrain/mechanisms and obtain official Override exports; replace illustrative visual assemblies and define matching collision/mass properties.
 - [ ] Build and benchmark a richer material/rendering path if required to meet the user's ultra-realistic appearance target.
 
 Ultra-realistic appearance requires real robot CAD, official Override field assets, and appropriate surface/lighting data. The current MuJoCo renderer provides conventional lit/shadowed OpenGL rendering, not a photorealistic PBR pipeline. Improvements in this pass must be called improvements, not a completed ultra-realistic digital twin. Actual physics realism requires measured profiles independently of visual detail.
@@ -39,7 +40,7 @@ Ultra-realistic appearance requires real robot CAD, official Override field asse
 ## Later milestones
 
 - [ ] V1: actual robot profile, gamepads/mappings, tank drivetrain, official local Override static geometry, input replay, measured drive calibration.
-- [ ] V2: optional STEP conversion, visual/collision assets, rigid-body/joint manifest, mechanisms.
+- [ ] V2: optional STEP conversion is implemented; remaining work is body-specific visual/collision assets, rigid-body/joint manifest and mechanisms.
 - [ ] V3: autonomous runner, virtual sensors, perfect/noisy modes, seeded batch runs.
 - [ ] V4: limited desktop PROS facade and competition lifecycle.
 - [ ] V5: unmodified high-level LemLib proof using the facade.
