@@ -63,7 +63,11 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
     model_.reset(mj_loadXML("robot.xml", &vfs, error, sizeof(error)));
   }catch(...){mj_deleteVFS(&vfs);throw;}
   mj_deleteVFS(&vfs);
-  if (!model_) throw std::runtime_error(std::string("Could not compile robot MJCF: ") + error);
+  if (!model_) {
+    std::string message=std::string("Could not compile robot MJCF: ")+error;
+    for(size_t i=0;i<config_.visual_meshes.size();++i)message+="\n"+mesh_vfs_name(config_.visual_meshes[i],i)+" -> "+config_.visual_meshes[i].file.string();
+    throw std::runtime_error(message);
+  }
   apply_surface_textures(model_.get());
   data_.reset(mj_makeData(model_.get()));
   if (!data_) throw std::runtime_error("Could not allocate MuJoCo data");
