@@ -194,14 +194,14 @@ int main(int argc,char** argv){
       std::cout<<"Field '"<<sim.config().field.game<<"': "<<sim.config().field.pieces.size()<<" game pieces, "
         <<sim.config().field.zones.size()<<" scoring zones\n";
       if(!unconfirmed.empty()){
-        std::cout<<"WARNING: "<<unconfirmed.size()<<" field element(s) are NOT confirmed against official drawings:\n  ";
+        std::cout<<"WARNING: "<<unconfirmed.size()<<" field element(s) remain provisional in geometry, physics or rules:\n  ";
         for(size_t i=0;i<unconfirmed.size();++i)std::cout<<(i?", ":"")<<unconfirmed[i];
-        std::cout<<"\n  Scoring and layout results from this field are not official. See the field file's notes.\n";
+        std::cout<<"\n  Practice zone counts are not official scoring. See drawing sources and physics assumptions in docs/OVERRIDE_IMPLEMENTATION.md. See the field file's notes.\n";
       }
     }
     if(sim.config().cad_preview)std::cout<<"Static CAD preview; physics disabled. Left drag orbit, scroll zoom, F recenter, C field orbit, O overhead, Esc quit\n";
     else std::cout<<"Drive keys from profile; P/Space pause, N step, R reset, B coast/brake, O overhead, C orbit, F third-person/recenter, V support shapes, Esc quit\n";
-    // Named unmeasured parameters stay on screen; an unnamed profile is still provisional.
+    // Keep the accuracy status visible; the profile lists the unmeasured parameters.
     std::string provisional="UNCALIBRATED PHYSICS";
     if(smoke_field){a.orbit();a.camera.elevation=-75;a.camera.distance=sim.config().field_side_m*1.3;}
     a.skills=skills_mode;
@@ -297,6 +297,10 @@ int main(int argc,char** argv){
         if(smoke&&!sim.config().cad_preview&&s.time_s>=2){
           if(std::hypot(s.x_m-sim.config().start_x_m,s.y_m-sim.config().start_y_m)<.05)throw std::runtime_error("drive smoke failure: robot did not move");
           save_frame(r.context,width,height,"/private/tmp/vex-sim-smoke.ppm");
+          std::cout<<"Smoke displacement="<<std::hypot(s.x_m-sim.config().start_x_m,s.y_m-sim.config().start_y_m)<<"m FPS="<<a.fps<<" backlog="<<a.lag_s<<"s\n";
+          const bool before_input_mode=a.keyboard_only;a.key(GLFW_KEY_F2);
+          if(a.keyboard_only==before_input_mode)throw std::runtime_error("F2 input-mode smoke failure");
+          a.key(GLFW_KEY_F2);
           const double time=s.time_s;a.key(GLFW_KEY_P);a.key(GLFW_KEY_N);
           if(!a.paused||!a.single_step)throw std::runtime_error("pause/step smoke failure");
           sim.step({});a.single_step=false;

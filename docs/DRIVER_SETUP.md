@@ -1,168 +1,63 @@
-# Driver setup: ports, controls and practice
+# Driving 1516X on Override
 
-One file holds everything about your robot: [`robots/1516X/robot.json`](../robots/1516X/robot.json).
-Edit it, save, and relaunch — nothing is compiled into the simulator.
+Double-click `run-1516X.command` to build and launch the current version. It also locates this Mac's existing CMake installation. Or use the commands below.
+
+Run the current driveable CAD profile, rather than `robots/example/robot.json` or a static preview:
 
 ```sh
-./build/vex-sim robots/1516X/robot.json           # practice
-./build/vex-sim robots/1516X/robot.json --skills  # driver skills against the clock
+cd /Users/ashmit/Documents/code/Projects/vex-sim
+./tools/bootstrap-macos.sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j 4
+./build/vex-sim robots/1516X/robot.json
 ```
 
-## 1. Motor ports
-
-The `motors` array is the port map. It is pre-filled from `HoloLib` `main.cpp` on
-the `main` branch; correct anything that has changed since.
-
-```json
-{"name": "drive_fl", "port": 3, "reversed": false, "cartridge_rpm": 600, "assignment": "wheel0"}
-```
-
-| Field | Meaning |
-| --- | --- |
-| `port` | V5 smart port, 1..21, unique across the robot |
-| `reversed` | `true` is the same as a negative port in PROS; it drives that corner backwards |
-| `cartridge_rpm` | 100 (red), 200 (green) or 600 (blue). Drive motors must match `free_speed_rpm` |
-| `assignment` | `wheel0`..`wheel3` for the drivetrain, or a mechanism name such as `lift`, `claw`, `intake` |
-
-Wheel order is `wheel0` front-left, `wheel1` front-right, `wheel2` rear-left,
-`wheel3` rear-right. Every wheel needs the same number of drive motors, and
-motors on one wheel must agree about `reversed` — two motors on one shaft
-fighting each other is rejected rather than simulated.
-
-Currently mapped from your code: drive on ports 3, 2, 4, 1 (blue), lift on 18
-and 19 (blue). The claw rotate and intake ports are **placeholders** (20 and 17)
-because `main` has no claw code yet. Set them to the real ports.
-
-Sensors are recorded in `_sensors` for completeness: IMU on 10, AI Vision on 8.
-Neither is simulated yet, so odometry drift and vision are not reproduced.
-
-## 2. Controllers
-
-**A USB gamepad works now.** Plug in any controller the OS exposes as a gamepad
-(Xbox, PlayStation, or anything with an SDL mapping) and it is picked up
-automatically. `controls.device` can force `keyboard` or `gamepad`.
-
-**A V5 controller does not, and this is worth knowing before you try.** Plugged
-into a computer over USB, the V5 controller enumerates as a serial device for
-field control and programming, not as an HID gamepad, so nothing on the computer
-sees its sticks. Getting real V5 sticks into the simulator needs a small program
-running on the brain that streams the controller state over USB serial, plus a
-reader on this side. That bridge is not built yet; it is the first item under
-"Controls and autonomous work" in the plan. Until then, practice with a USB
-gamepad or the keyboard — the shaping, mixing and field-centric maths are the
-same either way.
-
-### Stick mapping
-
-Defaults match your `opcontrol`: left stick Y forward, left stick X strafe,
-right stick X turn.
-
-```json
-"forward": {"axis": "left_y", "invert": false}
-```
-
-Axes are `left_x`, `left_y`, `right_x`, `right_y`, `trigger_l`, `trigger_r` or
-`none`. Set `invert` if a stick drives the wrong way.
-
-### Buttons
-
-```json
-"buttons": {"brake": "b", "reset": "back", "pause": "start", "recenter": "y",
-            "lift_up": "r1", "lift_down": "r2", "claw_up": "up", "claw_down": "down",
-            "intake": "a", "eject": "x"}
-```
-
-Names: `a`, `b`, `x`, `y`, `l1`, `r1`, `l2`, `r2`, `start`, `back`, `up`, `down`,
-`left`, `right`. An empty name leaves that action on the keyboard only.
-
-### Keyboard
+Close an older simulator window before trying the rebuilt version. Click the new window; its title contains `1516X — Override practice`. Keyboard control is the profile default. A held keyboard axis takes priority over a connected gamepad, so an idle controller cannot swallow driving keys. F2 switches keyboard-only / gamepad detection. The overlay reports focus, command values, pause state, and backlog. P resumes a paused simulation. Static CAD previews intentionally cannot drive.
 
 | Keys | Action |
 | --- | --- |
-| W / S, D / A, Q / E | forward, strafe, turn (from `drive_keys`) |
-| I / K | lift up / down |
-| J / L | claw toward the far side / toward the floor |
-| G / H | intake / eject |
-| P, N, R, B | pause, single step, reset, brake or coast |
-| C, O, F, V | orbit, overhead, third person, show collision proxies |
+| W / S | Forward / reverse |
+| D / A | Strafe right / left |
+| Q / E | Turn |
+| I / K | Lift up / down |
+| J / L | Wrist up / down; holds its angle when released |
+| G / H | Floor and wrist Pin rollers intake / eject |
+| T / Y | Rear Toggle rollers forward / reverse |
+| 1 / 2 | Introduce a practice load through either red Loader |
+| 3 / 4 | Introduce a practice load through either blue Loader |
+| M / comma | Select Pin or Cup / flip the next load |
+| 5–8 | Raise / lower the corresponding Loader |
+| F / C / O | Third-person chase / orbit / overhead |
+| P / N / R / B | Pause / step while paused / reset / brake or coast |
+| F2 / V / Esc | Toggle input mode / collision proxies / quit |
 
-`mechanism_keys` sets the six mechanism letters. They must be unique, uppercase,
-and must not collide with a drive key or with P, N, R, B, C, O, F or V.
+The chase camera follows robot position and heading; drag to orbit and scroll to zoom. Loads have finite alliance stock, enter above the Loader, and fall under gravity. A blocked Loader mouth refuses another load. Reset restores stock, mechanism positions, Loader height, held-piece state, and the clock.
 
-## 3. Feel: curves, field-centric and heading hold
+## Code-backed configuration
 
-These reproduce `Chassis::driveControl`, so the simulator should feel like the
-robot rather than like a generic game.
+The current [robot program](https://github.com/Omk-Anand/hololib-omkar/blob/f02236e0a0f5424741f2f65c32065ef17ebd871a/src/main.cpp) was inspected at commit `f02236e0a0f5424741f2f65c32065ef17ebd871a`. Profile ports supersede the older setup notes:
 
-```json
-"movement_curve": {"deadband": 0.0394, "exponent": 1.01, "minimum_output": 0.0394},
-"rotation_curve": {"deadband": 0.0394, "exponent": 1.028, "minimum_output": 0.0394}
-```
+| Mechanism | Port(s) | Cartridge |
+| --- | --- | --- |
+| Front-left / front-right drive | 11 / 12 | 600 RPM |
+| Back-left / back-right drive | 20 / 17 | 600 RPM |
+| Lift | 6 / reversed 7 | 600 RPM |
+| Wrist rotation | reversed 9 | 200 RPM |
+| Wrist gripper | 10 | 200 RPM |
+| Floor intake | 8 | 600 RPM |
+| IMU, recorded but not simulated | 18 | — |
+| Rear Toggle rollers | Wiring needs team confirmation | Provisional 600 RPM |
 
-Values are fractions of full stick travel, so `0.0394` is your 5 counts out of
-127, and the exponents are your `curve_multipler` values. Raising the exponent
-softens the centre of the stick; 1.0 is perfectly linear.
+The current program drives robot-centrically without heading correction. The profile matches that and the current joystick curves. It uses four blue drive motors with 2:1 external reduction, a 0.28-inch lift spool radius with direct gearing, and 12/60 wrist gearing. Code wrist positions are relative to boot/tare; the simulator's initial −40° world pose remains an alignment assumption. Keyboard and gamepad wrist controls jog continuously rather than implementing the exact L1/L2 preset sequence.
 
-`"field_centric": true` matches your `opcontrol`: the stick points where the
-driver looks, and the robot works out its own heading. Set it false for
-robot-centric driving.
+Edit `robots/1516X/robot.json` to change controls or physics and restart. The linked program defines intake port +8, applying negative voltage for intake while gripper +10 receives positive voltage. Motor reversal means electrical polarity on the real robot; simulated roller axes are defined mechanically. The rear Toggle rollers currently have independent T/Y controls because their wiring is not declared in the linked program. No smart-port assignment has been invented for them. AI Vision is commented out in the current program.
 
-`heading_hold` is your heading-correction PID. It re-arms its target whenever you
-stop turning, waits `settle_s`, then holds.
+A GLFW-compatible USB gamepad can be enabled with F2 or `controls.device`. Sticks and button mappings live in the profile. A V5-controller serial bridge is still future work.
 
-> **A finding from your code, worth checking on the robot.** In
-> `driveControl`, `forward` and `sideways` are converted to millivolts by
-> `applyCurve` (`JOYSTICK_SCALING_FACTOR = 12000/127`), but the heading
-> correction is passed to `drive()` in raw joystick counts and clamped to
-> `MAX_CORRECTION = 40`. Since `drive()` treats all three as millivolts, the
-> correction can only ever ask for 40 mV of 12000 — about 0.3% authority. The
-> simulator keeps your gains as written, so it behaves like the robot does today.
-> To feel what the correction was meant to do, raise `kp` toward 2.0 here first
-> and see whether you want it on the robot.
+## Physics and scope
 
-## 4. Mechanisms
+The chassis, wheels, lift, wrist and six rollers are physical bodies. Roller rotation comes from a torque–speed motor model and frictional contact; pressing the rear rollers against a Toggle rotates its bar. Cup openings and Goal sockets are hollow compound colliders. Pins and Cups can tip, fall, slide and contact one another. The grip helper captures Pins only, including while the lift moves; Cups may be bumped physically but are never captured.
 
-The `mechanisms` block describes the cascade lift and the claw.
+Pin retention uses a capped spring/damper, not a measured flexwheel deformation model. Robot mass, COM, inertia, grip force, rubber friction, piece masses, absolute wrist calibration, and actual cascade travel still need measurements. Most lift/wrist structural CAD remains bound to the chassis; the six real flexwheel components and four drive wheels animate on their own bodies. Full moving mechanism CAD mapping remains open.
 
-The lift is modelled as one linear gearing from motor to carriage:
-motor → `gear_ratio` (12/84) → spool of `spool_radius_m` (1.5 in) → cable →
-`stage_multiplier` for the cascade. `stage_multiplier` is 1.0 because your
-measured hold voltage (1750 mV for a 2 kg carriage) implies it; if you re-measure
-the hold voltage, that number is what to update. Two blue motors through that
-chain give roughly 0.34 m/s of carriage speed and about 13 kgf of stall force.
-
-When you let go of the lift, it holds the height it was left at with gravity
-feedforward plus `hold_kp_v_per_m` / `hold_kd_v_per_m_s`, which are your LQR `K`
-gains converted from motor degrees into metres.
-
-The claw rotates about the robot's left-right axis between `min_angle_deg`
-(-90, pointing at the floor) and `max_angle_deg` (0, pointing away from the
-robot), starting at `start_angle_deg`. Running the intake picks up the nearest
-game piece within `intake_reach_m` of the claw's grip point and holds it with a
-capped force, so the piece's weight loads the lift and a hard enough hit strips
-it back out. Reversing the intake drops it.
-
-**Measure these before trusting them:** `travel_m`, the claw's length, mass and
-gearing, `intake_reach_m` and `hold_force_n` are estimates. The claw pivot must
-also sit outside the chassis collision box, or the mechanism jams against its own
-frame — the profile's `_position_note` marks where to put the real standoff.
-
-## 5. What is cross-checked, and what is not
-
-Cross-checked against your CAD and your code, and consistent in both:
-
-- X-drive geometry: 229.0 mm track and 256.4 mm wheelbase from CAD, against
-  `ChassisConfig` 9.1 in × 10.25 in.
-- 2:1 external reduction: a 36T meshing a 72T at every corner in CAD, against
-  `gearRatio = 0.5`.
-- 3.25 in omni wheels on blue cartridges, four drive motors.
-- Free speed: 600 rpm through 2:1 gives 300 rpm wheels and 1.30 m/s of wheel
-  surface speed. An X-drive chassis travels √2 times that — about **1.84 m/s,
-  4.1 mph** — because each 45° wheel only supplies cos(45°) of the motion. The
-  simulator reaches about 1.55 m/s loaded, which is 84% of that limit.
-
-Still assumptions, listed in the profile's `provisional` field and shown in the
-on-screen overlay: total mass, centre of mass, inertia, all friction and
-efficiency numbers, the lift travel, every claw number, and the whole field
-layout. Nothing here has been compared against a measured run of the real robot,
-so use it for driver practice and layout work, not for predicting match results.
+`--skills` provides a practice timer with generic zone counts. It does not implement the official Override Skills layout or official game scoring. See [Override implementation](OVERRIDE_IMPLEMENTATION.md) for field sources, verification, and remaining rules work.

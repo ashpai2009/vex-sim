@@ -1,12 +1,12 @@
 # Field definitions and game objects
 
+The 1516X field now uses drawing-based Override shapes and layout. See [current implementation and sources](OVERRIDE_IMPLEMENTATION.md). Generic examples below illustrate the schema, not official Override geometry or scoring.
+
 A profile can name a field with `"field_file": "field.json"`. The file must sit
 beneath the profile's own directory, like visual meshes. It describes the game
 objects and structures around the robot; it never changes the robot itself.
 
-Every element carries a `confirmed` flag. `false` means its dimensions have not
-been checked against official drawings, and the simulator prints every
-unconfirmed element at startup and refuses to present its scoring as official.
+Every element carries a `confirmed` flag. `false` means geometry, physical parameters or rules remain provisional. The simulator lists these at startup; zone scoring remains a practice diagnostic even when geometry is confirmed. The 1516X piece shapes are drawing-based, but their masses/friction and full game scoring are uncalibrated.
 Set `confirmed: true` only once you have checked that element against the
 official field documentation.
 
@@ -36,11 +36,7 @@ half its height so it starts standing. Tipping, rolling, sliding and
 piece-on-piece contact all come from the rigid-body solver — there is no
 scripted knock-over behaviour.
 
-The 1516X field file's pin and cup dimensions are measured from the 276-9250
-components in the team's own STEP export: the pin is an 80.2 mm base tapering to
-a 35 mm neck over 87.5 mm, the cup is a hollow 80.2 mm by 86 mm vessel. Both are
-modelled as straight cylinders at the base diameter for collision; the taper is
-not represented yet. Masses are estimates.
+Override types use `shape: override_pin` and `shape: override_cup`, with fixed official dimensions of 165 mm / 164.5 mm total height. `top_color`, `bottom_color`, `roll_deg` and `heading_deg` set half colors and orientation. Goal and Loader structures use `override_goal` / `override_loader`; `rotary: true` Toggles create triangular bars rotating longitudinally. `match_load: true` pieces are finite practice reserve, introduced with the app's Loader controls. Mass and friction remain provisional.
 
 ## Structures and toggles
 

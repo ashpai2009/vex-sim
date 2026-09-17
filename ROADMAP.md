@@ -30,7 +30,11 @@ Commit and push after each completed subtask, including documentation, camera be
 - [x] Add a cascade lift and a rotating claw with motor, gearing and gravity models, driven by the profile.
 - [x] Add a field definition format with game pieces, structures, toggles and scoring zones, and driver skills against a clock.
 - [x] Match the team's driver model: drive curves, field-centric control, heading hold and USB gamepad input.
-- [ ] Replace the placeholder field layout with official Override dimensions, and map the lift and claw CAD onto their bodies.
+- [x] Replace the placeholder field with published Override drawing geometry and starting positions, including hollow sockets, Loaders, rotary Toggles and finite practice loads.
+- [x] Power and animate the six actual CAD flexwheels; conserve robot mass and preserve mechanism collision proxies.
+- [x] Fix idle-gamepad keyboard interference and report focus/commands.
+- [ ] Map the remaining structural lift/wrist CAD to their moving bodies.
+- [ ] Implement official Override scoring and a separate Skills layout.
 - [ ] Add IMU and odometry models so autonomous routines can be practised.
 - [ ] Calibrate the drivetrain against measured acceleration, speed, turning, coast and brake runs; confirm cartridge, gearing, motor count and mass with the team.
 - [ ] Build and benchmark a richer material/rendering path if required to meet the user's ultra-realistic appearance target.
