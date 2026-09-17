@@ -20,11 +20,13 @@ struct App {
   bool paused{}, single_step{}, reset_requested{}, third_person{true}, collision_shapes{};
   double mouse_x{}, mouse_y{}, accumulator{}, lag_s{}, fps{};
   explicit App(vexsim::Simulation& simulation) : sim(simulation), chase(simulation.config().camera) {
+    paused=sim.config().cad_preview;
     mjv_defaultCamera(&camera); mjv_defaultOption(&options); chase.recenter(sim.state());camera=chase.view();options.geomgroup[3]=0;
   }
   void orbit() { camera.type=mjCAMERA_FREE; camera.lookat[0]=camera.lookat[1]=0;camera.lookat[2]=0;
     camera.distance=sim.config().field_side_m*1.75;camera.azimuth=90;camera.elevation=-55;third_person=false; }
   void key(int key) {
+    if(sim.config().cad_preview && (key==GLFW_KEY_P || key==GLFW_KEY_SPACE || key==GLFW_KEY_N || key==GLFW_KEY_B || key==GLFW_KEY_V))return;
     if(key==GLFW_KEY_P || key==GLFW_KEY_SPACE){paused=!paused;accumulator=0;}
     if(key==GLFW_KEY_N && paused)single_step=true;
     if(key==GLFW_KEY_R)reset_requested=true;
@@ -84,14 +86,15 @@ int main(int argc,char** argv){
     if(!glfwInit())throw std::runtime_error("GLFW initialization failed; run from a macOS desktop session");
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,2);glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,1);
     glfwWindowHint(GLFW_SAMPLES,4);
-    r.window=glfwCreateWindow(1200,800,"VEX V5 Simulator — provisional X-drive",nullptr,nullptr);
+    const auto title="VEX V5 Simulator — "+sim.config().name;
+    r.window=glfwCreateWindow(1200,800,title.c_str(),nullptr,nullptr);
     if(!r.window)throw std::runtime_error("Could not create OpenGL window");
     glfwMakeContextCurrent(r.window);glfwSwapInterval(1);glfwSetWindowUserPointer(r.window,&a);
     glfwSetKeyCallback(r.window,key_callback);glfwSetCursorPosCallback(r.window,cursor_callback);glfwSetScrollCallback(r.window,scroll_callback);
     mjv_makeScene(sim.model(),&r.scene,5000);mjr_makeContext(sim.model(),&r.context,mjFONTSCALE_150);
     std::cout<<"INFO: MuJoCo "<<mj_versionString()<<" | "<<sim.config().name<<'\n'
       <<"Drive keys from profile; P/Space pause, N step, R reset, B coast/brake, O overhead, C orbit, F third-person/recenter, V support shapes, Esc quit\n";
-    double previous=glfwGetTime(),fps_start=previous;int frames=0;bool smoke_checked=false;
+    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false;
     while(!glfwWindowShouldClose(r.window)){
       const double now=glfwGetTime(),elapsed=now-previous;previous=now;glfwPollEvents();
       if(a.reset_requested){sim.reset();a.reset_requested=false;a.accumulator=0;a.lag_s=0;a.chase.recenter(sim.state());}
@@ -111,14 +114,22 @@ int main(int argc,char** argv){
         char telemetry[1024],motors[1024],footer[512];
         std::snprintf(telemetry,sizeof(telemetry),"GROUND TRUTH\nX       % .3f m\nY       % .3f m\nHeading % .1f deg\nSpeed    %.3f m/s\nYaw rate % .1f deg/s\nTime     %.3f s\n%s | %s\nPROVISIONAL PROFILE",s.x_m,s.y_m,s.heading_rad*180/vexsim::pi,
           std::hypot(s.vx_m_s,s.vy_m_s),s.yaw_rate_rad_s*180/vexsim::pi,s.time_s,a.paused?"PAUSED":"RUNNING",sim.brake()?"BRAKE":"COAST");
+        if(sim.config().cad_preview)std::snprintf(telemetry,sizeof(telemetry),"%s\nCAD VISUAL PREVIEW\nPhysics disabled\nMass / joints / drivetrain unmapped",sim.config().name.c_str());
         mjr_overlay(mjFONT_NORMAL,mjGRID_TOPRIGHT,viewport,telemetry,nullptr,&r.context);
         std::snprintf(motors,sizeof(motors),"WHEELS   RPM      V     N\nFL %7.1f %6.2f %5.1f\nFR %7.1f %6.2f %5.1f\nRL %7.1f %6.2f %5.1f\nRR %7.1f %6.2f %5.1f",s.wheels[0].speed_rad_s*60/(2*vexsim::pi),s.wheels[0].voltage_v,s.wheels[0].load_n,
           s.wheels[1].speed_rad_s*60/(2*vexsim::pi),s.wheels[1].voltage_v,s.wheels[1].load_n,s.wheels[2].speed_rad_s*60/(2*vexsim::pi),s.wheels[2].voltage_v,s.wheels[2].load_n,
           s.wheels[3].speed_rad_s*60/(2*vexsim::pi),s.wheels[3].voltage_v,s.wheels[3].load_n);
-        mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,viewport,motors,nullptr,&r.context);
+        if(!sim.config().cad_preview)mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,viewport,motors,nullptr,&r.context);
         std::snprintf(footer,sizeof(footer),"Drive: %c/%c forward  %c/%c strafe  %c/%c turn\nP pause | N step | R reset | B brake | O overhead | C orbit | F third person | V supports\nCamera %s | Physics %.0f Hz | control %.0f Hz | FPS %.0f | backlog %.3f s",sim.config().drive_keys[0],sim.config().drive_keys[1],sim.config().drive_keys[2],sim.config().drive_keys[3],sim.config().drive_keys[4],sim.config().drive_keys[5],a.third_person?"THIRD PERSON":"FREE",1/sim.config().timestep_s,1/sim.config().control_period_s,a.fps,a.lag_s);
+        if(sim.config().cad_preview)std::snprintf(footer,sizeof(footer),"Left drag: orbit robot | Scroll: zoom | F: third person / recenter | C: field orbit | Esc: quit\nCamera %s | FPS %.0f | Static CAD assembly",a.third_person?"THIRD PERSON":"FREE",a.fps);
         mjr_overlay(mjFONT_NORMAL,mjGRID_BOTTOMLEFT,viewport,footer,nullptr,&r.context);
-        if(smoke&&s.time_s>=2){
+        if(smoke&&sim.config().cad_preview&&now-smoke_start>=2){
+          save_frame(r.context,width,height,"/private/tmp/vex-sim-smoke.ppm");
+          a.key(GLFW_KEY_P);a.key(GLFW_KEY_N);
+          if(!a.paused||a.single_step||sim.ticks()!=0)throw std::runtime_error("CAD preview must remain static");
+          smoke_checked=true;glfwSetWindowShouldClose(r.window,1);
+        }
+        if(smoke&&!sim.config().cad_preview&&s.time_s>=2){
           save_frame(r.context,width,height,"/private/tmp/vex-sim-smoke.ppm");
           const double time=s.time_s;a.key(GLFW_KEY_P);a.key(GLFW_KEY_N);
           if(!a.paused||!a.single_step)throw std::runtime_error("pause/step smoke failure");
@@ -134,6 +145,6 @@ int main(int argc,char** argv){
       if(width==0||height==0)glfwWaitEventsTimeout(.01);
     }
     if(smoke&&!smoke_checked)throw std::runtime_error("Smoke window closed before completion");
-    if(smoke)std::cout<<"PASS: window/render, force-driven motion, pause/single-step/reset; framebuffer /private/tmp/vex-sim-smoke.ppm\n";
+    if(smoke)std::cout<<(sim.config().cad_preview?"PASS: CAD preview render; physics controls disabled":"PASS: window/render, force-driven motion, pause/single-step/reset")<<"; framebuffer /private/tmp/vex-sim-smoke.ppm\n";
   }catch(const std::exception& e){std::cerr<<"ERROR: "<<e.what()<<'\n';return 1;}
 }

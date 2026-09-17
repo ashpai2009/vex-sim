@@ -60,6 +60,9 @@ int main(int argc,char** argv){
     bool failed=false;try{Simulation malformed(load_config(profile("{\"body\":\"chassis\",\"file\":\"bad.obj\"}")));}
     catch(const std::exception& e){failed=std::string(e.what()).find("bad.obj")!=std::string::npos;}
     require(failed,"malformed mesh error identifies source file");
+    auto preview=c;preview.cad_preview=true;Simulation static_cad(preview);
+    bool disabled=false;try{static_cad.step({.5,0,0});}catch(const std::exception& e){disabled=std::string(e.what()).find("stepping is disabled")!=std::string::npos;}
+    require(disabled&&static_cad.ticks()==0,"unmapped CAD preview cannot execute provisional drive physics");
     std::cout<<"PASS: OBJ/STL imports, body binding, unchanged physics, path containment and invalid mesh diagnostics\n";
   }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

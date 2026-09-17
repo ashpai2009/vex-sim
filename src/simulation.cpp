@@ -148,6 +148,7 @@ void Simulation::capture_loads() {
   }
 }
 void Simulation::step(Command command) {
+  if(config_.cad_preview)throw std::runtime_error("CAD preview has no verified physics mapping; stepping is disabled");
   if (ticks_ % static_cast<std::uint64_t>(config_.control_ticks()) == 0) {
     voltages_ = mix_drive(config_, command);
     for (auto& v : voltages_) v *= config_.supply_voltage_v;

@@ -19,6 +19,7 @@ struct VisualMesh {
   std::array<double,4> rgba{.65,.67,.70,1};
 };
 struct Config {
+  bool cad_preview{}; // Static visual inspection; stepping is disabled.
   CameraConfig camera;
   std::filesystem::path asset_root;
   std::vector<VisualMesh> visual_meshes;

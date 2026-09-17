@@ -44,3 +44,7 @@ Visual geometry is detailed but non-colliding. Collision geometry is a small col
 A versioned manifest will name bodies/components and declare mass/inertia, parent/child joints, axes, limits, actuators, ratios, and sensor locations. Validate finite numeric values, mass, axes, relative asset paths, mesh types and containment before generating MJCF. Never execute asset-provided scripts. Generated meshes/model files should record input hashes and converter version.
 
 Wheel drive direction and collision support must come from explicit drivetrain configuration. Mass properties require material/measurement data; visual STEP shape alone is insufficient. Official Override assets should be obtained locally and checked against official dimensions before replacing development placeholders.
+
+## Static inspection before physics mapping
+
+Set `"cad_preview": true` in a local profile to inspect an imported rigid robot assembly. The GUI starts static and disables drive, pause/step and provisional proxy display; its overlays explicitly say physics is disabled. The simulation API rejects stepping these profiles, so headless driving cannot silently use guessed physics either. Default procedural wheel visuals are suppressed because the imported assembly already contains its wheels. Camera orbit/zoom/recenter remains available. `--smoke` verifies rendering and disabled stepping, and writes the app's framebuffer after two wall-clock seconds. Set this flag to false only after creating and verifying the corresponding physical robot/body mapping.

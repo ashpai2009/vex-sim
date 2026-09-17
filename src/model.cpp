@@ -82,7 +82,7 @@ std::string make_model(const Config& c) {
       << "<inertial pos='0 0 0' quat='" << q << ' ' << -ay*q << ' ' << ax*q << " 0' mass='"
       << c.wheel_mass_kg << "' diaginertia='" << c.wheel_radial_inertia_kg_m2 << ' ' << c.wheel_radial_inertia_kg_m2
       << ' ' << c.wheel_axial_inertia_kg_m2 << "'/>"
-      << (has_mesh(c,"wheel"+std::to_string(i))?mesh_geoms(c,"wheel"+std::to_string(i)):wheel_visuals(c,w))
+      << (has_mesh(c,"wheel"+std::to_string(i))?mesh_geoms(c,"wheel"+std::to_string(i)):(c.cad_preview?std::string{}:wheel_visuals(c,w)))
       << "<geom name='support" << i << "' group='3' type='sphere' size='" << c.wheel_radius_m
       << "' rgba='.3 .9 .3 .3' condim='1' contype='2' conaffinity='5'/></body>";
   }

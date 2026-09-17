@@ -106,6 +106,7 @@ Config load_config(const std::filesystem::path& path) {
     if (j.at("drivetrain_type").get<std::string>() != "x_drive")
       throw std::runtime_error("V0 supports x_drive only");
     Config c;
+    c.cad_preview=j.value("cad_preview",false);
     c.asset_root=std::filesystem::canonical(path).parent_path();
     c.name = j.at("name").get<std::string>();
     if(j.contains("camera")) {
