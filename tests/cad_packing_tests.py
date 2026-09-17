@@ -1,4 +1,4 @@
-"""Verify STL packing preserves exact triangle records and explicit exclusions."""
+"""Verify STL packing preserves exact triangle records, exclusions and body splits."""
 import importlib.util
 import json
 from pathlib import Path
@@ -34,11 +34,41 @@ def run():
         try:
             m.pack(source,root/'invalid',3,[9]);raise AssertionError('missing component accepted')
         except ValueError as e:assert 'absent' in str(e)
+        # A body manifest splits the same records per body without altering them.
+        bodies={'schema_version':1,'checks':[{'name':'wheel_count','passed':True}],
+                'bodies':[{'name':'chassis','components':[0]},{'name':'wheel0','components':[1]}]}
+        (root/'bodies.json').write_text(json.dumps(bodies))
+        split=m.pack(source,root/'split',3,(),root/'bodies.json')
+        per_body={}
+        for asset in split['visual_meshes']:
+            per_body.setdefault(asset['body'],b'')
+            per_body[asset['body']]+=(root/'split'/asset['file']).read_bytes()[84:]
+            assert asset['file'].startswith(asset['body']+'-'), 'split files name their body'
+        assert per_body['chassis']==b''.join(records[:2]), 'chassis keeps its own triangles unchanged'
+        assert per_body['wheel0']==b''.join(records[2:]), 'wheel keeps its own triangles unchanged'
+        assert split['triangles']==5, 'body split is lossless'
+        bodies['bodies'][1]['components']=[]
+        (root/'gap.json').write_text(json.dumps(bodies))
+        try:
+            m.pack(source,root/'gap',3,(),root/'gap.json');raise AssertionError('unmapped component accepted')
+        except ValueError as e:assert 'not mapped to any body' in str(e)
+        bodies['bodies'][1]['components']=[0]
+        (root/'overlap.json').write_text(json.dumps(bodies))
+        try:
+            m.pack(source,root/'overlap',3,(),root/'overlap.json');raise AssertionError('duplicate component accepted')
+        except ValueError as e:assert 'two bodies' in str(e)
+        bodies['bodies'][1]['components']=[1]
+        bodies['checks']=[{'name':'axles_horizontal','passed':False}]
+        (root/'failed.json').write_text(json.dumps(bodies))
+        try:
+            m.pack(source,root/'failed',3,(),root/'failed.json');raise AssertionError('failing manifest accepted')
+        except ValueError as e:assert 'failing checks' in str(e)
         (root/'shape.stl').write_bytes((root/'shape.stl').read_bytes()[:-1])
         try:
             m.pack(source,root/'truncated',3);raise AssertionError('truncated STL accepted')
         except ValueError as e:assert 'byte/triangle' in str(e)
-    print('PASS: lossless native batch split, explicit part exclusions and bounds, source color retention, invalid/truncated inputs')
+    print('PASS: lossless native batch split, explicit part exclusions and bounds, per-body splitting and '
+          'manifest refusals, source color retention, invalid/truncated inputs')
 
 
 if __name__=='__main__':run()

@@ -39,6 +39,20 @@ int main(int argc,char** argv){
     Simulation stl(load_config(profile("{\"body\":\"wheel0\",\"file\":\"shape.stl\"}")));
     const int stl_geom=mj_name2id(stl.model(),mjOBJ_GEOM,"imported_geom0");
     require(stl.model()->geom_bodyid[stl_geom]==mj_name2id(stl.model(),mjOBJ_BODY,"wheel0"),"binary STL attaches to rotating wheel body");
+    // A mesh on a wheel body must turn with the hinge, otherwise mapped CAD wheels
+    // would render as if they were welded to the frame.
+    {
+      const int wheel=mj_name2id(stl.model(),mjOBJ_BODY,"wheel0");
+      std::array<double,9> before{};
+      for(int i=0;i<9;++i)before[i]=stl.render_data()->xmat[9*wheel+i];
+      for(int i=0;i<250;++i)stl.step({.5,0,0});
+      double change=0;
+      for(int i=0;i<9;++i)change+=std::abs(stl.render_data()->xmat[9*wheel+i]-before[i]);
+      require(stl.state().wheels[0].speed_rad_s>1,"wheel spins under command");
+      require(change>.1,"wheel-bound visual geometry rotates with its body");
+      require(stl.model()->geom_contype[stl_geom]==0 && stl.model()->geom_conaffinity[stl_geom]==0,
+              "rotating wheel visuals stay render-only");
+    }
     auto rejects=[&](const std::string& mesh,const std::string& expected){
       std::string error;try{(void)load_config(profile(mesh));}catch(const std::exception& e){error=e.what();}
       require(error.find(expected)!=std::string::npos,"invalid visual asset must fail with expected reason");

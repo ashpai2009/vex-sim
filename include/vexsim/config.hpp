@@ -1,4 +1,5 @@
 #pragma once
+#include "vexsim/field.hpp"
 #include <array>
 #include <filesystem>
 #include <string>
@@ -12,6 +13,68 @@ struct CameraConfig {
   double distance_m{1.15}, elevation_deg{-20}, target_height_m{0.07};
   double lookahead_m{0.12}, smoothing_s{0.08};
 };
+struct MotorConfig {
+  std::string name, assignment;   // assignment: wheel0..wheel3, or a mechanism name.
+  int port{};                     // V5 smart port, 1..21.
+  bool reversed{};
+  double cartridge_rpm{};
+};
+struct AxisBinding {
+  std::string axis;               // left_x, left_y, right_x, right_y, trigger_l, trigger_r, none.
+  bool invert{};
+};
+// Joystick shaping in normalised units. Defaults mirror a 127-count V5 stick
+// with a 5-count deadzone, a near-linear power curve and a 5-count floor.
+struct DriveCurve {
+  double deadband{5. / 127}, exponent{1.01}, minimum_output{5. / 127};
+};
+// Heading hold gains are joystick counts per degree of error, matching the
+// units a V5 program uses, and its output is clamped in counts as well.
+struct HeadingHold {
+  bool enabled{true};
+  double kp{.15}, ki{.01}, kd{.01};
+  double max_output_counts{40}, tolerance_deg{.5}, settle_s{.15};
+};
+struct Controls {
+  std::string device{"auto"};     // auto, keyboard or gamepad.
+  bool field_centric{true};
+  DriveCurve movement, rotation{5. / 127, 1.028, 5. / 127};
+  HeadingHold heading_hold;
+  AxisBinding forward{"left_y", true}, strafe{"left_x"}, turn{"right_x"};
+  // Gamepad buttons by name; empty leaves that action on the keyboard only.
+  std::string brake, reset, pause, recenter;
+  std::string lift_up{"r1"}, lift_down{"r2"}, claw_up{"up"}, claw_down{"down"}, intake{"a"}, eject{"x"};
+};
+// A cascade lift driven by a spool: motor -> gear_ratio -> spool -> cable, with
+// the cascade multiplying cable travel. One linear gearing constant covers the
+// whole chain, so the carriage behaves like a geared motor with gravity on it.
+struct LiftConfig {
+  bool enabled{};
+  int motors{2};
+  double cartridge_rpm{600}, gear_ratio{12. / 84}, spool_radius_m{.0381}, stage_multiplier{1};
+  double travel_m{.9}, carriage_mass_kg{2}, efficiency{.8}, damping_n_s_m{6};
+  // Station keeping when the driver lets go: gravity feedforward alone is
+  // neutrally stable, so the carriage also holds the height it was left at.
+  double hold_kp_v_per_m{31}, hold_kd_v_per_m_s{15};
+  std::array<double,3> position_m{0, -.02, .06}, size_m{.09, .09, .12};
+  int channels{4};                       // Cascade sections, drawn as nested rails.
+};
+// A claw that rotates between pointing at the floor and pointing away from the
+// robot, and holds one game piece while its intake runs.
+struct ClawConfig {
+  bool enabled{};
+  int motors{1};
+  double cartridge_rpm{200}, gear_ratio{1. / 5}, mass_kg{.8}, efficiency{.8};
+  double length_m{.14}, width_m{.12}, damping_nm_s{.35};
+  double min_angle_deg{-90}, max_angle_deg{0};   // -90 points down, 0 points away.
+  double start_angle_deg{-90};                  // Stowed at the floor by default.
+  std::array<double,3> position_m{0, .14, 0};
+  double intake_reach_m{.09}, hold_force_n{60};
+  int capacity{1};
+};
+struct CollisionBox {
+  std::array<double,3> size_m{}, position_m{};
+};
 struct VisualMesh {
   std::string body;
   std::filesystem::path file;
@@ -20,9 +83,26 @@ struct VisualMesh {
 };
 struct Config {
   bool cad_preview{}; // Static visual inspection; stepping is disabled.
+  // Unmeasured parameters, named by the profile and reported in telemetry so a
+  // provisional robot is never mistaken for a calibrated one.
+  std::vector<std::string> provisional;
+  std::array<double,3> com_offset_m{};          // Chassis centre of mass in body axes.
+  std::array<double,3> chassis_inertia_kg_m2{}; // About the chassis COM; empty means uniform box.
+  bool has_chassis_inertia{};
   CameraConfig camera;
-  std::filesystem::path asset_root;
+  std::filesystem::path asset_root, field_file;
+  Field field;
+  bool has_field{};
   std::vector<VisualMesh> visual_meshes;
+  // Explicit chassis proxies; empty means one box from width/length/height at the body origin.
+  std::vector<CollisionBox> collision_boxes;
+  LiftConfig lift;
+  ClawConfig claw;
+  std::vector<MotorConfig> motors;
+  // Drive motors per wheel and their wiring sign; defaults are one forward motor each.
+  std::array<int,4> wheel_motors{1,1,1,1};
+  std::array<double,4> wheel_sign{1,1,1,1};
+  Controls controls;
   std::string name;
   double mass_kg{}, width_m{}, length_m{}, height_m{}, wheel_radius_m{}, wheel_width_m{};
   double wheel_mass_kg{}, wheel_axial_inertia_kg_m2{}, wheel_radial_inertia_kg_m2{};
@@ -36,6 +116,8 @@ struct Config {
   double start_x_m{}, start_y_m{}, start_z_m{}, start_heading_deg{};
   std::array<WheelConfig, 4> wheels{};
   std::array<int, 6> drive_keys{}; // forward, reverse, right, left, CCW, CW
+  // lift up/down, claw up/down, intake, eject.
+  std::array<int, 6> mechanism_keys{'I','K','J','L','G','H'};
   double input_scale{};
   bool brake{};
   int control_ticks() const;

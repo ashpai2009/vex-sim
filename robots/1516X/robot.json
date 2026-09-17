@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "name": "1516X (ports from HoloLib main; physics uncalibrated)",
+  "drivetrain_type": "x_drive",
+
+  "_ports": "Edit this block to match the robot. Ports are V5 smart ports 1..21 and must be unique. 'reversed' flips that corner, exactly like a negative port number in PROS. Drive cartridge_rpm must equal free_speed_rpm below.",
+  "motors": [
+    {"name": "drive_fl", "port": 3,  "reversed": false, "cartridge_rpm": 600, "assignment": "wheel0"},
+    {"name": "drive_fr", "port": 2,  "reversed": false, "cartridge_rpm": 600, "assignment": "wheel1"},
+    {"name": "drive_bl", "port": 4,  "reversed": false, "cartridge_rpm": 600, "assignment": "wheel2"},
+    {"name": "drive_br", "port": 1,  "reversed": false, "cartridge_rpm": 600, "assignment": "wheel3"},
+    {"name": "lift_left",  "port": 18, "reversed": false, "cartridge_rpm": 600, "assignment": "lift"},
+    {"name": "lift_right", "port": 19, "reversed": true,  "cartridge_rpm": 600, "assignment": "lift"},
+    {"name": "claw_rotate", "port": 20, "reversed": false, "cartridge_rpm": 200, "assignment": "claw"},
+    {"name": "claw_intake", "port": 17, "reversed": false, "cartridge_rpm": 600, "assignment": "intake"}
+  ],
+  "_sensors": "Not simulated yet; recorded so the port map stays complete. IMU 10, AI Vision 8 (HoloLib main).",
+
+  "_drivetrain_geometry": "Derived from the team's STEP export by tools/map-assembly.py and cross-checked against HoloLib ChassisConfig (9.1 in x 10.25 in). Wheel positions are metres from the drivetrain centre; drive angles come from the CAD axle directions.",
+  "wheels": [
+    {"x_m": -0.114521, "y_m": 0.128201, "drive_angle_deg": 45.0},
+    {"x_m": 0.114519,  "y_m": 0.128198, "drive_angle_deg": 135.0},
+    {"x_m": -0.114519, "y_m": -0.128198, "drive_angle_deg": 135.0},
+    {"x_m": 0.114521,  "y_m": -0.128201, "drive_angle_deg": 45.0}
+  ],
+  "wheel_radius_m": 0.04138,
+  "wheel_width_m": 0.018022,
+  "wheel_offset_z_m": 0.0,
+  "width_m": 0.409688,
+  "length_m": 0.443816,
+  "height_m": 0.468516,
+
+  "mass_kg": 8.0,
+  "com_offset_m": [0.0, 0.0, 0.06],
+  "wheel_mass_kg": 0.12,
+  "wheel_axial_inertia_kg_m2": 0.00016,
+  "wheel_radial_inertia_kg_m2": 0.000085,
+  "reflected_inertia_kg_m2": 0.002,
+
+  "_motor_law": "Blue 600 rpm cartridge through the 36T->72T reduction found at every corner in CAD, which matches HoloLib gearRatio 0.5. 300 rpm wheels, 1.30 m/s wheel surface speed, and an X-drive travels sqrt(2) times that: about 1.84 m/s free speed.",
+  "nominal_voltage_v": 12.0,
+  "supply_voltage_v": 12.0,
+  "free_speed_rpm": 600.0,
+  "stall_torque_nm": 0.35,
+  "max_torque_nm": 0.35,
+  "external_ratio": 2.0,
+  "efficiency": 0.85,
+  "bearing_drag_nm_per_rad_s": 0.001,
+
+  "drive_friction": 0.9,
+  "roller_friction": 0.035,
+  "slip_speed_m_s": 0.12,
+  "roller_slip_speed_m_s": 0.06,
+  "rolling_resistance": 0.012,
+  "resistance_speed_m_s": 0.05,
+  "collision_friction": 0.4,
+
+  "_mechanisms": "Lift numbers come from HoloLib LiftConfig: 12/84 gearing, 1.5 in spool, two blue motors. stage_multiplier 1.0 is what the team's measured 1750 mV hold voltage for a 2 kg carriage implies. travel_m and the claw numbers are estimates: measure them.",
+  "mechanisms": {
+    "lift": {
+      "enabled": true,
+      "motors": 2,
+      "cartridge_rpm": 600,
+      "gear_ratio": 0.142857,
+      "spool_radius_m": 0.0381,
+      "stage_multiplier": 1.0,
+      "channels": 4,
+      "travel_m": 0.85,
+      "carriage_mass_kg": 2.0,
+      "efficiency": 0.8,
+      "damping_n_s_m": 6.0,
+      "hold_kp_v_per_m": 31.0,
+      "hold_kd_v_per_m_s": 15.0,
+      "position_m": [0.0, -0.06, 0.12],
+      "size_m": [0.12, 0.1, 0.14]
+    },
+    "claw": {
+      "enabled": true,
+      "motors": 1,
+      "cartridge_rpm": 200,
+      "gear_ratio": 0.2,
+      "mass_kg": 0.8,
+      "efficiency": 0.8,
+      "length_m": 0.15,
+      "width_m": 0.13,
+      "min_angle_deg": -90,
+      "max_angle_deg": 0,
+      "start_angle_deg": -90,
+      "position_m": [0.0, 0.3, 0.02],
+      "_position_note": "The claw pivot must sit outside the chassis collision box or the mechanism jams against its own frame. Measure the real standoff and update this.",
+      "intake_reach_m": 0.1,
+      "hold_force_n": 60,
+      "capacity": 1,
+      "damping_nm_s": 0.35
+    }
+  },
+
+  "_collision": "Box proxies only, never render meshes. The floor of the lowest box is 18 mm above the wheel contact plane; 21 low CAD components sit below it. See docs/BODY_MAPPING.md.",
+  "collision_boxes": [
+    {"size_m": [0.409688, 0.443816, 0.14338], "position_m": [0.0, -0.019401, 0.04831]},
+    {"size_m": [0.30, 0.30, 0.3045], "position_m": [0.0, -0.02, 0.27225]}
+  ],
+
+  "_controls": "Matches HoloLib opcontrol: left stick Y forward, left stick X strafe, right stick X turn, field-centric on, with the team's drive curves and heading correction gains. See docs/DRIVER_SETUP.md.",
+  "controls": {
+    "device": "auto",
+    "field_centric": true,
+    "movement_curve": {"deadband": 0.0394, "exponent": 1.01, "minimum_output": 0.0394},
+    "rotation_curve": {"deadband": 0.0394, "exponent": 1.028, "minimum_output": 0.0394},
+    "heading_hold": {"enabled": true, "kp": 0.15, "ki": 0.01, "kd": 0.01,
+                     "max_output_counts": 40, "tolerance_deg": 0.5, "settle_s": 0.15},
+    "forward": {"axis": "left_y", "invert": false},
+    "strafe": {"axis": "left_x", "invert": false},
+    "turn": {"axis": "right_x", "invert": false},
+    "buttons": {"brake": "b", "reset": "back", "pause": "start", "recenter": "y"}
+  },
+
+  "field_file": "field.json",
+
+  "start_x_m": 0.0,
+  "start_y_m": -1.2,
+  "start_z_m": 0.04138,
+  "start_heading_deg": 0.0,
+  "timestep_s": 0.002,
+  "control_period_s": 0.01,
+  "contact_time_s": 0.01,
+  "gravity_m_s2": 9.81,
+  "field_side_m": 3.6576,
+  "wall_height_m": 0.2,
+  "wall_thickness_m": 0.04,
+  "drive_keys": ["W", "S", "D", "A", "Q", "E"],
+  "input_scale": 1.0,
+  "brake": true,
+
+  "provisional": ["mass_kg", "com_offset_m", "wheel_mass_kg", "efficiency", "drive_friction",
+                  "roller_friction", "rolling_resistance", "lift.travel_m", "claw.*", "field.*"]
+}

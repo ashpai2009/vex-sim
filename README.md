@@ -38,10 +38,11 @@ Run from the repository directory:
 | F | Third-person chase camera / recenter behind the robot |
 | Left drag / right drag | Orbit / pan |
 | Scroll or middle drag | Zoom |
+| I / K, J / L, G / H | Lift up/down, claw out/down, intake/eject |
 | V | Show approximate wheel collision supports |
 | Esc | Quit |
 
-Drive bindings and sensitivity come from the robot JSON; other keys are app controls. Focus the simulator window for keyboard input. Telemetry displays ground truth, wheel RPM/voltage/load, physics/control rates, FPS and pending simulation backlog. Positive heading is counterclockwise; +Y is forward at zero heading.
+A USB gamepad is used automatically when one is connected, with sticks, buttons and drive curves set by the profile. A V5 controller plugged into a computer is a serial device rather than a gamepad, so it cannot drive the simulator yet; see [driver setup](docs/DRIVER_SETUP.md). Drive bindings and sensitivity come from the robot JSON; other keys are app controls. Focus the simulator window for keyboard input. Telemetry displays ground truth, wheel RPM/voltage/load, physics/control rates, FPS and pending simulation backlog. Positive heading is counterclockwise; +Y is forward at zero heading.
 
 The default view follows behind the robot at a low third-person angle and follows its heading. Left-drag orbits around the robot, scrolling zooms, and F recenters behind it. C and O retain optional free/overhead debugging views. Camera smoothing uses elapsed render time and never changes physics. The optional `camera` object in the profile saves distance, elevation, target height, lookahead and smoothing time.
 
@@ -65,6 +66,10 @@ It writes the app's framebuffer to `/private/tmp/vex-sim-smoke.ppm`. It does not
 
 Headless runs settle for 0.25 s; coast/brake modes disconnect commands at t=1 s. CSV records ground truth and per-wheel voltage, encoder angle/speed, torque, normal load, force and slip at 100 Hz. Determinism is tested on the same build/platform; cross-platform bit identity is not promised.
 
+## Game field, mechanisms and skills
+
+A profile can load a field definition with game pieces, structures, hinged toggles and scoring zones, and can describe a cascade lift and a rotating claw that intakes, carries and releases pieces. Pieces are free rigid bodies: they tip, roll and stack from contact alone. `--skills` runs driver skills against a clock with a live score. Every field element records whether its dimensions are confirmed against official drawings, and unconfirmed ones are listed at startup. See [field definitions](docs/FIELD.md) and [driver setup](docs/DRIVER_SETUP.md).
+
 ## Physics accuracy and next milestone
 
 The current model includes six-degree rigid-body motion, articulated wheel inertia, voltage/torque/speed response, gearing, contact-derived traction limits, slip, roller resistance and coast/brake behavior. All physical material/motor values in the example are provisional. It does not yet reproduce V5 firmware, arbitrary COM/inertia, mechanisms, sensors, gamepads, PROS or official Override structures/game pieces. Local OBJ/binary STL visual meshes are supported. This is a working driving slice, not a measured digital twin.
@@ -74,6 +79,8 @@ The current model includes six-degree rigid-body motion, articulated wheel inert
 The example now uses a detailed open-frame robot with electronics/cables, rotating roller-style omni wheels, a textured foam field, metal/acrylic perimeter and a lit practice room. Collision proxies remain simple and independent from those visuals. V reveals the physical proxies.
 
 To use actual exported robot/field geometry, add `visual_meshes` to the profile. Keep files beneath its directory, such as `robots/user/local-assets/`; OBJ and binary STL are supported with explicit scale/alignment/colors. Optional offline STEP conversion preserves assembly placements, component names and colors; static CAD preview profiles disable provisional physics until a body mapping is verified. Read [CAD import instructions](docs/CAD_IMPORT.md). This does not infer mechanism joints or physical properties from CAD.
+
+Imported CAD can be mapped onto simulated bodies. `tools/map-assembly.py` proposes a checked chassis/wheel manifest from a converted assembly, `tools/pack-cad-meshes.py --bodies` splits the packed meshes per body so the wheels rotate, and `tools/make-robot-profile.py` builds a driving profile from that manifest plus explicit cartridge, gearing and mass inputs it cannot read from CAD. Unmeasured values are named in the profile and shown in the overlay. Read [body mapping](docs/BODY_MAPPING.md).
 
 The generic model is more detailed, but **ultra-realistic appearance is still an open goal**. It needs actual robot/field geometry, better material data and an appropriate rendering path; accurate motion separately needs real-robot calibration. See [visual realism target](docs/VISUAL_REALISM.md). Commit/push after every completed subtask is now the project working policy.
 

@@ -34,6 +34,110 @@ int main(int argc, char** argv) {
       require(t[0]<0 && t[1]>0 && t[2]<0 && t[3]>0, "turn wheel signs");
       for (double v : mix_drive(base,{1,1,1})) require(std::abs(v)<=1, "combined saturation");
     });
+    test("x-drive reaches its geometric top speed", [&] {
+      // An X-drive's chassis travels sqrt(2) faster than its wheel surface speed
+      // because each 45-degree wheel only has to supply cos(45) of the motion.
+      auto config = base;
+      config.field_side_m = 12;                    // Room to reach steady state.
+      Simulation sim(config);
+      run(sim,{},.3);
+      run(sim,{1,0,0},4);
+      const auto s = sim.state();
+      const double speed = std::hypot(s.vx_m_s, s.vy_m_s);
+      const double surface = std::abs(s.wheels[0].speed_rad_s)*config.wheel_radius_m;
+      require(std::abs(speed/surface - std::sqrt(2.)) < .05, "chassis speed is sqrt(2) times wheel surface speed");
+      const double free_wheel = config.free_speed_rpm/config.external_ratio*2*pi/60*config.wheel_radius_m;
+      const double ideal = free_wheel*std::sqrt(2.);
+      require(speed > .7*ideal, "full command must reach most of the free-speed limit, not cos(45) of it");
+      require(speed < ideal, "a loaded drivetrain cannot exceed its free speed");
+      for (const auto& w : s.wheels)
+        require(std::abs(w.voltage_v) > .95*config.supply_voltage_v, "full command uses the full supply voltage");
+      std::cout << "  top speed " << speed << " m/s of " << ideal << " m/s free-speed limit\n";
+    });
+    test("cascade lift holds, lifts and respects its travel", [&] {
+      auto config = base;
+      config.lift.enabled = true;
+      config.lift.travel_m = .8;
+      config.claw.enabled = false;
+      Simulation sim(config);
+      run(sim,{},1);
+      const double resting = sim.state().mechanisms.lift_height_m;
+      require(std::abs(resting) < .01, "an idle lift stays at its bottom stop");
+      run(sim,{0,0,0,1,0,0},.4);
+      const double moving = sim.state().mechanisms.lift_speed_m_s;
+      const double leverage = lift_leverage(config.lift);
+      const double free_speed = config.lift.cartridge_rpm*2*pi/60/leverage;
+      require(moving > .4*free_speed && moving < free_speed,
+              "a commanded lift climbs at a large fraction of its free speed");
+      run(sim,{0,0,0,1,0,0},4);
+      const double top = sim.state().mechanisms.lift_height_m;
+      require(std::abs(top-config.lift.travel_m) < .02, "the lift stops at the top of its travel");
+      // Gravity feedforward must hold station without a driver command.
+      run(sim,{},2);
+      const auto held = sim.state();
+      require(std::abs(held.mechanisms.lift_height_m-top) < .02, "an unheld lift does not fall");
+      require(std::abs(held.mechanisms.lift_speed_m_s) < .05, "the held lift is stationary");
+      run(sim,{0,0,0,-1,0,0},3);
+      require(sim.state().mechanisms.lift_height_m < .05, "a down command returns the lift to its stop");
+      std::cout << "  lift free speed " << free_speed << " m/s, travel " << config.lift.travel_m << " m\n";
+    });
+    test("claw rotates between the floor and the far side", [&] {
+      auto config = base;
+      config.lift.enabled = true;
+      config.claw.enabled = true;
+      Simulation sim(config);
+      run(sim,{},1);
+      const double start = sim.state().mechanisms.claw_angle_deg;
+      require(std::abs(start-config.claw.start_angle_deg) < 3, "the claw starts stowed at the floor");
+      run(sim,{0,0,0,0,1,0},2.5);
+      const double raised = sim.state().mechanisms.claw_angle_deg;
+      require(std::abs(raised-config.claw.max_angle_deg) < 3, "a positive command points the claw away from the robot");
+      run(sim,{},1.5);
+      require(std::abs(sim.state().mechanisms.claw_angle_deg-raised) < 3, "the claw holds its angle against gravity");
+      run(sim,{0,0,0,0,-1,0},2.5);
+      const double lowered = sim.state().mechanisms.claw_angle_deg;
+      require(std::abs(lowered-config.claw.min_angle_deg) < 3, "a negative command points the claw at the floor");
+      require(std::abs(lowered-raised) > 80, "the claw sweeps its full ninety degrees");
+    });
+    test("explicit chassis collision proxies", [&] {
+      auto same = base;
+      same.collision_boxes = {{{base.width_m, base.length_m, base.height_m}, {0, 0, 0}}};
+      Simulation implicit_box(base), explicit_box(same);
+      run(implicit_box,{.6,.2,.1},1.2); run(explicit_box,{.6,.2,.1},1.2);
+      const auto a = implicit_box.state(), b = explicit_box.state();
+      require(std::hypot(a.x_m-b.x_m, a.y_m-b.y_m) < 1e-12 && std::abs(a.z_m-b.z_m) < 1e-12,
+              "one explicit box must reproduce the default proxy exactly");
+      auto raised = base;
+      raised.collision_boxes = {{{base.width_m, base.length_m, base.height_m/2}, {0, 0, base.height_m/4}},
+                                {{base.width_m/2, base.length_m/2, base.height_m/2}, {0, 0, base.height_m}}};
+      Simulation stacked(raised);
+      run(stacked,{.5,0,0},1.2);   // Short of the perimeter, so the wheels stay loaded.
+      require(std::abs(stacked.state().y_m) > .15, "a stacked proxy still drives on its wheels");
+      double load = 0;
+      for (const auto& w : stacked.state().wheels) load += w.load_n;
+      require(load > .8*raised.mass_kg*raised.gravity_m_s2, "the wheels still carry the robot's weight");
+    });
+    test("centre of mass and explicit chassis inertia", [&] {
+      auto shifted = base; shifted.com_offset_m = {0, -base.length_m/3, 0};
+      Simulation level(base), rear(shifted);
+      run(level,{},1.5); run(rear,{},1.5);
+      const auto balanced = level.state(), biased = rear.state();
+      double front = 0, back = 0;
+      for (size_t i = 0; i < 4; ++i) (base.wheels[i].y_m > 0 ? front : back) += biased.wheels[i].load_n;
+      require(back > front*1.2, "rearward centre of mass loads the rear wheels");
+      double even = 0;
+      for (size_t i = 0; i < 4; ++i) even += (base.wheels[i].y_m > 0 ? 1 : -1)*balanced.wheels[i].load_n;
+      require(std::abs(even) < .5, "centred mass loads the wheels evenly");
+      auto heavy = base; heavy.has_chassis_inertia = true;
+      const double mass = base.mass_kg-4*base.wheel_mass_kg;
+      const double yaw = mass*(base.width_m*base.width_m+base.length_m*base.length_m)/12;
+      heavy.chassis_inertia_kg_m2 = {2*yaw, 2*yaw, 3*yaw};
+      Simulation nominal(base), resistant(heavy);
+      run(nominal,{},.5); run(resistant,{},.5);
+      run(nominal,{0,0,1},.4); run(resistant,{0,0,1},.4);
+      require(std::abs(resistant.state().yaw_rate_rad_s) < std::abs(nominal.state().yaw_rate_rad_s),
+              "explicit yaw inertia slows the turn response");
+    });
     test("gravity and stable resting load", [&] {
       Simulation sim(base); const double z = sim.state().z_m; run(sim,{},.05);
       require(sim.state().z_m < z-.005, "robot falls under gravity");

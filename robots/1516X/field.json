@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "game": "Override",
+  "confirmed": false,
+  "notes": "Game piece shapes and sizes are measured from the 276-9250 components in the team's own STEP export and are marked confirmed. Piece masses, and EVERY structure, toggle, match loader and scoring zone position below, are a placeholder layout on a standard 12 ft field: they are NOT taken from the official field drawings. Replace them with the official appendix dimensions before using any scoring result. The simulator prints every unconfirmed element at startup.",
+  "field_side_m": 3.6576,
+
+  "_skills": "Driver skills: one robot, one alliance, against the clock. Confirm the official duration before using a run as a practice benchmark.",
+  "skills": {"duration_s": 60, "alliance": "red"},
+
+  "piece_types": {
+    "pin": {
+      "shape": "cylinder",
+      "radius_m": 0.0401,
+      "height_m": 0.0875,
+      "mass_kg": 0.06,
+      "com_fraction": 0.35,
+      "friction": 0.8,
+      "rgba": [0.11, 0.35, 0.78, 1],
+      "confirmed": false,
+      "_geometry_source": "276-9250-001, measured from CAD: 80.2 mm base diameter, 87.5 mm tall, tapering to 35 mm at the neck. Mass is a plastic-part estimate and is NOT measured.",
+      "_collision_note": "Modelled as a straight cylinder at the base diameter; the taper is not yet represented in collision."
+    },
+    "cup": {
+      "shape": "cylinder",
+      "radius_m": 0.0401,
+      "height_m": 0.086,
+      "mass_kg": 0.045,
+      "com_fraction": 0.4,
+      "friction": 0.75,
+      "rgba": [0.85, 0.86, 0.88, 0.85],
+      "confirmed": false,
+      "_geometry_source": "276-9250-002, measured from CAD: 80.2 mm diameter at the rim tapering to 59 mm, 86 mm tall, hollow. Mass is a plastic-part estimate and is NOT measured."
+    }
+  },
+
+  "pieces": [
+    {"type": "pin", "alliance": "blue", "position_m": [-0.9, 0.9, 0.0]},
+    {"type": "pin", "alliance": "blue", "position_m": [-0.6, 1.2, 0.0]},
+    {"type": "pin", "alliance": "blue", "position_m": [-1.2, 0.6, 0.0]},
+    {"type": "pin", "alliance": "red", "position_m": [0.9, -0.9, 0.0]},
+    {"type": "pin", "alliance": "red", "position_m": [0.6, -1.2, 0.0]},
+    {"type": "pin", "alliance": "red", "position_m": [1.2, -0.6, 0.0]},
+    {"type": "pin", "alliance": "blue", "position_m": [-0.3, 0.3, 0.0]},
+    {"type": "pin", "alliance": "red", "position_m": [0.3, -0.3, 0.0]},
+    {"type": "cup", "alliance": "", "position_m": [0.0, 0.6, 0.0]},
+    {"type": "cup", "alliance": "", "position_m": [0.0, -0.6, 0.0]},
+    {"type": "cup", "alliance": "", "position_m": [0.6, 0.0, 0.0]},
+    {"type": "cup", "alliance": "", "position_m": [-0.6, 0.0, 0.0]},
+    {"type": "cup", "alliance": "", "position_m": [0.9, 0.9, 0.0]},
+    {"type": "cup", "alliance": "", "position_m": [-0.9, -0.9, 0.0]}
+  ],
+
+  "structures": [
+    {"name": "match_loader_red", "shape": "box", "position_m": [1.55, 1.55, 0.14],
+     "size_m": [0.5, 0.5, 0.28], "heading_deg": 45, "rgba": [0.72, 0.16, 0.16, 1], "confirmed": false},
+    {"name": "match_loader_blue", "shape": "box", "position_m": [-1.55, -1.55, 0.14],
+     "size_m": [0.5, 0.5, 0.28], "heading_deg": 45, "rgba": [0.16, 0.28, 0.72, 1], "confirmed": false},
+    {"name": "centre_platform", "shape": "box", "position_m": [0.0, 0.0, 0.03],
+     "size_m": [0.6, 0.6, 0.06], "rgba": [0.55, 0.57, 0.6, 1], "confirmed": false}
+  ],
+
+  "toggles": [
+    {"name": "toggle_red", "position_m": [1.0, 1.0, 0.0], "size_m": [0.22, 0.03, 0.26],
+     "axis": [1, 0, 0], "min_angle_deg": -55, "max_angle_deg": 55, "start_angle_deg": 0,
+     "mass_kg": 0.6, "damping_nm_s": 0.08, "rgba": [0.85, 0.2, 0.2, 1], "confirmed": false},
+    {"name": "toggle_blue", "position_m": [-1.0, -1.0, 0.0], "size_m": [0.22, 0.03, 0.26],
+     "axis": [1, 0, 0], "min_angle_deg": -55, "max_angle_deg": 55, "start_angle_deg": 0,
+     "mass_kg": 0.6, "damping_nm_s": 0.08, "rgba": [0.2, 0.35, 0.85, 1], "confirmed": false}
+  ],
+
+  "scoring_zones": [
+    {"name": "red_goal", "alliance": "red", "position_m": [1.35, -1.35, 0.15],
+     "size_m": [0.7, 0.7, 0.3], "rgba": [0.85, 0.2, 0.2, 0.22],
+     "points": {"pin": 3, "cup": 2}, "confirmed": false},
+    {"name": "blue_goal", "alliance": "blue", "position_m": [-1.35, 1.35, 0.15],
+     "size_m": [0.7, 0.7, 0.3], "rgba": [0.2, 0.35, 0.85, 0.22],
+     "points": {"pin": 3, "cup": 2}, "confirmed": false},
+    {"name": "centre_stack", "alliance": "", "position_m": [0.0, 0.0, 0.16],
+     "size_m": [0.6, 0.6, 0.2], "rgba": [0.3, 0.75, 0.35, 0.22],
+     "points": {"pin": 1, "cup": 1}, "confirmed": false}
+  ]
+}

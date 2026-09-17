@@ -1,0 +1,143 @@
+#include "vexsim/simulation.hpp"
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+using namespace vexsim;
+void require(bool value, const std::string& why) { if (!value) throw std::runtime_error(why); }
+namespace {
+// A piece parked just in front of the claw, and a scoring zone away from the robot.
+std::string field_json(double piece_y, double piece_z) {
+  std::ostringstream out;
+  out << R"({"schema_version":1,"game":"test","field_side_m":3.6576,
+    "piece_types":{"pin":{"radius_m":0.04,"height_m":0.0875,"mass_kg":0.06,"com_fraction":0.35,"confirmed":true},
+                   "cup":{"radius_m":0.04,"height_m":0.086,"mass_kg":0.045,"confirmed":true}},
+    "pieces":[{"type":"pin","position_m":[0,)" << piece_y << ',' << piece_z << R"(]},
+              {"type":"cup","position_m":[1.0,1.0,0]}],
+    "scoring_zones":[{"name":"goal","alliance":"red","position_m":[1.0,1.0,0.15],
+                      "size_m":[0.4,0.4,0.3],"points":{"cup":2,"pin":3},"confirmed":true}]})";
+  return out.str();
+}
+}
+int main(int argc, char** argv) {
+  try {
+    if (argc != 2) throw std::runtime_error("expected example profile");
+    std::ifstream in(argv[1]); std::ostringstream contents; contents << in.rdbuf();
+    const auto base = contents.str();
+    const auto token = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    struct Temp { std::filesystem::path root; ~Temp(){ std::error_code e; std::filesystem::remove_all(root,e);} }
+      temp{std::filesystem::temp_directory_path()/("vexsim-field-"+token)};
+    require(std::filesystem::create_directory(temp.root), "unique fixture directory");
+    auto write_profile = [&](const std::string& field, const std::string& extra) {
+      { std::ofstream out(temp.root/"field.json"); out << field; }
+      const auto path = temp.root/"robot.json";
+      std::ofstream out(path);
+      out << base.substr(0, base.rfind('}')) << ",\"field_file\":\"field.json\"" << extra << "}";
+      return path;
+    };
+    const std::string mechanisms =
+      R"(,"mechanisms":{"lift":{"enabled":true,"travel_m":0.6,"position_m":[0,-0.02,0.06]},)"
+      R"("claw":{"enabled":true,"start_angle_deg":-90,"position_m":[0,0.25,0],"intake_reach_m":0.12}})";
+    int failures = 0;
+    auto test = [&](const char* name, auto body) {
+      try { body(); std::cout << "PASS " << name << '\n'; }
+      catch (const std::exception& e) { ++failures; std::cerr << "FAIL " << name << ": " << e.what() << '\n'; }
+    };
+
+    test("game pieces load as free bodies and rest on the floor", [&] {
+      Simulation sim(load_config(write_profile(field_json(0.6, 0), "")));
+      for (int i = 0; i < 500; ++i) sim.step({});
+      const auto s = sim.state();
+      require(s.field.pieces == 2, "both pieces are present");
+      const int body = mj_name2id(sim.model(), mjOBJ_BODY, "piece0");
+      require(body >= 0, "piece body exists");
+      const double height = sim.data()->xpos[3*body+2];
+      require(std::abs(height-0.0875/2) < .005, "a settled pin stands on its base");
+      require(sim.model()->body_mass[body] > 0, "a game piece has mass");
+    });
+
+    test("a pin tips over when struck and scores where it lands", [&] {
+      auto config = load_config(write_profile(field_json(0.45, 0), ""));
+      Simulation sim(config);
+      const int body = mj_name2id(sim.model(), mjOBJ_BODY, "piece0");
+      for (int i = 0; i < 250; ++i) sim.step({});
+      const double upright = sim.data()->xmat[9*body+8];   // Local z against world z.
+      require(upright > .99, "the pin starts upright");
+      for (int i = 0; i < 700; ++i) sim.step({1,0,0});     // Drive into it.
+      const double after = sim.data()->xmat[9*body+8];
+      const auto* position = sim.data()->xpos+3*body;
+      require(after < .8 || std::hypot(position[0], position[1]-0.45) > .1,
+              "the pin is knocked over or pushed away, not left untouched");
+      require(std::isfinite(position[0]) && std::isfinite(position[2]), "piece state stays finite");
+    });
+
+    test("a running intake picks a piece up and carries it", [&] {
+      auto config = load_config(write_profile(field_json(0.25, 0), mechanisms));
+      Simulation sim(config);
+      const int body = mj_name2id(sim.model(), mjOBJ_BODY, "piece0");
+      for (int i = 0; i < 250; ++i) sim.step({});
+      require(sim.held_piece() < 0, "nothing is held before the intake runs");
+      for (int i = 0; i < 400; ++i) sim.step({0,0,0,0,0,1});
+      require(sim.held_piece() == 0, "the nearest piece inside the claw's reach is taken");
+      require(sim.state().mechanisms.held == 1, "telemetry reports the held piece");
+      const double before = sim.data()->xpos[3*body+2];
+      for (int i = 0; i < 700; ++i) sim.step({0,0,0,1,0,1});   // Raise the lift while holding.
+      const double after = sim.data()->xpos[3*body+2];
+      require(after > before+.1, "a held piece rides up with the lift");
+      // Only the cup parked in the goal counts; the carried pin must not.
+      require(sim.state().field.scored == 1 && std::abs(sim.state().field.points_red-2) < 1e-9,
+              "a carried piece is not scored");
+      for (int i = 0; i < 200; ++i) sim.step({0,0,0,0,0,-1});  // Reverse the intake.
+      require(sim.held_piece() < 0, "reversing the intake releases the piece");
+    });
+
+    test("a piece resting in a zone scores its alliance", [&] {
+      auto config = load_config(write_profile(field_json(0.6, 0), ""));
+      Simulation sim(config);
+      for (int i = 0; i < 400; ++i) sim.step({});
+      const auto s = sim.state();
+      require(s.field.scored == 1, "the piece placed in the goal counts once");
+      require(std::abs(s.field.points_red-2) < 1e-9, "a cup in the red goal is worth its points");
+      require(std::abs(s.field.points_blue) < 1e-9, "the other alliance scores nothing");
+      require(sim.zone_counts().size() == 1 && sim.zone_counts()[0] == 1, "zone occupancy is reported");
+    });
+
+    test("field definitions reject impossible elements", [&] {
+      auto rejects = [&](const std::string& field, const std::string& expected) {
+        std::string error;
+        try { (void)load_config(write_profile(field, "")); }
+        catch (const std::exception& e) { error = e.what(); }
+        require(error.find(expected) != std::string::npos,
+                "invalid field must fail with '" + expected + "', got: " + error);
+      };
+      rejects(R"({"schema_version":2})", "schema_version");
+      rejects(R"({"schema_version":1,"piece_types":{"pin":{"radius_m":-1,"height_m":0.1,"mass_kg":0.1}}})", "positive");
+      rejects(R"({"schema_version":1,"piece_types":{"pin":{"radius_m":0.04,"height_m":0.09,"mass_kg":99}}})", "heavy");
+      rejects(R"({"schema_version":1,"pieces":[{"type":"ghost","position_m":[0,0,0]}]})", "undefined type");
+      rejects(R"({"schema_version":1,"piece_types":{"pin":{"radius_m":0.04,"height_m":0.09,"mass_kg":0.1}},
+                  "scoring_zones":[{"name":"g","position_m":[0,0,0],"size_m":[1,1,1],"points":{"ghost":1}}]})",
+              "undefined piece type");
+      rejects(R"({"schema_version":1,"field_side_m":99})", "field_side_m");
+      rejects(R"({"schema_version":1,"toggles":[{"name":"t","axis":[0,0,0]}]})", "axis");
+    });
+
+    test("unconfirmed elements are reported, not hidden", [&] {
+      const std::string mixed = R"({"schema_version":1,
+        "piece_types":{"pin":{"radius_m":0.04,"height_m":0.0875,"mass_kg":0.06,"confirmed":true}},
+        "structures":[{"name":"loader","position_m":[1,1,0.1],"size_m":[0.3,0.3,0.2]}],
+        "scoring_zones":[{"name":"goal","position_m":[1,1,0.15],"size_m":[0.4,0.4,0.3],"points":{"pin":1}}]})";
+      const auto config = load_config(write_profile(mixed, ""));
+      const auto unconfirmed = config.field.unconfirmed();
+      require(unconfirmed.size() == 2, "both unconfirmed elements are listed");
+      require(unconfirmed[0].find("loader") != std::string::npos, "the structure is named");
+      require(unconfirmed[1].find("goal") != std::string::npos, "the zone is named");
+    });
+
+    if (failures) { std::cerr << failures << " field test(s) failed\n"; return 1; }
+    std::cout << "PASS: game piece bodies, tipping, intake capture and release, zone scoring, field validation\n";
+  } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
+}

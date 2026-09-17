@@ -23,6 +23,21 @@ int main(int argc, char** argv) {
     rejects([](auto& v) { v.drive_keys[1] = v.drive_keys[0]; });
     rejects([](auto& v) { v.drive_keys[0] = 'R'; });
     rejects([](auto& v) { for(auto& w:v.wheels)w.drive_angle_deg=0; });
+    rejects([](auto& v) { v.com_offset_m[2] = v.height_m*1.01; });
+    rejects([](auto& v) { v.com_offset_m[0] = std::numeric_limits<double>::infinity(); });
+    rejects([](auto& v) { v.has_chassis_inertia = true; v.chassis_inertia_kg_m2 = {0.1,0.1,0.1}; v.chassis_inertia_kg_m2[2] = -1; });
+    rejects([](auto& v) { v.has_chassis_inertia = true; v.chassis_inertia_kg_m2 = {0.01,0.01,0.5}; });
+    rejects([](auto& v) { v.has_chassis_inertia = true; v.chassis_inertia_kg_m2 = {1e4,1e4,1e4}; });
+    rejects([](auto& v) { v.collision_boxes.assign(9, {{0.1,0.1,0.1},{0,0,0}}); });
+    rejects([](auto& v) { v.collision_boxes = {{{0.1,0.1,0.1},{0,0,-0.09}}}; });
+    rejects([](auto& v) { v.collision_boxes = {{{0.1,0,0.1},{0,0,0.1}}}; });
+    rejects([](auto& v) { v.collision_boxes = {{{0.1,0.1,0.1},{0,0,-5}}}; });
+    rejects([](auto& v) { v.height_m = 0.3; });  // Default proxy reaches below the wheels.
+    rejects([](auto& v) { v.provisional.assign(33, "mass_kg"); });
+    rejects([](auto& v) { v.provisional = {""}; });
+    { auto ok = c; ok.collision_boxes = {{{0.2,0.2,0.05},{0,0,-0.02}},{{0.1,0.1,0.1},{0,0,0.1}}}; ok.validate(); }
+    { auto ok = c; ok.com_offset_m = {0.01,-0.02,0.03}; ok.has_chassis_inertia = true;
+      ok.chassis_inertia_kg_m2 = {0.06,0.07,0.09}; ok.provisional = {"mass_kg","com_offset_m"}; ok.validate(); }
     const auto temp=std::filesystem::temp_directory_path()/"vexsim-config-test.json";
     auto reject_file=[&](const std::string& contents,const std::string& expected){
       {std::ofstream out(temp);out<<contents;}

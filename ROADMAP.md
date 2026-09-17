@@ -24,7 +24,15 @@ Commit and push after each completed subtask, including documentation, camera be
 - [x] Load local chassis/wheel/field OBJ/STL visual meshes with validated paths, scale/alignment and explicit unchanged physics bodies.
 - [x] Verify rendered third-person motion and document the remaining asset/calibration requirements in docs/VISUAL_REALISM.md.
 - [x] Obtain user-provided 1516X STEP assembly; add offline named/color-preserving conversion and static visual preview tools with placement/unit regression tests.
-- [ ] Map actual robot drivetrain/mechanisms and obtain official Override exports; replace illustrative visual assemblies and define matching collision/mass properties.
+- [x] Map the actual robot's chassis and four drive wheels to simulated bodies with a checked, reviewable manifest; derive wheel positions, axle axes and drive angles from the placements.
+- [x] Generate a driving 1516X profile from that manifest with explicit cartridge/gearing/mass inputs, named provisional parameters, chassis centre-of-mass and inertia support, and box collision proxies above the wheel contact plane.
+- [x] Split packed CAD batches per body so the imported wheels rotate with their hinges while staying render-only.
+- [x] Add a cascade lift and a rotating claw with motor, gearing and gravity models, driven by the profile.
+- [x] Add a field definition format with game pieces, structures, toggles and scoring zones, and driver skills against a clock.
+- [x] Match the team's driver model: drive curves, field-centric control, heading hold and USB gamepad input.
+- [ ] Replace the placeholder field layout with official Override dimensions, and map the lift and claw CAD onto their bodies.
+- [ ] Add IMU and odometry models so autonomous routines can be practised.
+- [ ] Calibrate the drivetrain against measured acceleration, speed, turning, coast and brake runs; confirm cartridge, gearing, motor count and mass with the team.
 - [ ] Build and benchmark a richer material/rendering path if required to meet the user's ultra-realistic appearance target.
 
 Ultra-realistic appearance requires real robot CAD, official Override field assets, and appropriate surface/lighting data. The current MuJoCo renderer provides conventional lit/shadowed OpenGL rendering, not a photorealistic PBR pipeline. Improvements in this pass must be called improvements, not a completed ultra-realistic digital twin. Actual physics realism requires measured profiles independently of visual detail.

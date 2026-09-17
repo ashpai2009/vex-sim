@@ -69,12 +69,166 @@ void Config::validate() const {
     -gram[0][1]*(gram[1][0]*gram[2][2]-gram[1][2]*gram[2][0])
     +gram[0][2]*(gram[1][0]*gram[2][1]-gram[1][1]*gram[2][0]);
   if(determinant<1e-10)throw std::runtime_error("x_drive wheel layout must span X/Y/yaw motion");
+  for(const auto* curve:{&controls.movement,&controls.rotation}){
+    if(!std::isfinite(curve->deadband)||curve->deadband<0||curve->deadband>=.5)
+      throw std::runtime_error("drive curve deadband must be in [0, 0.5)");
+    if(!std::isfinite(curve->exponent)||curve->exponent<.5||curve->exponent>4)
+      throw std::runtime_error("drive curve exponent must be in [0.5, 4]");
+    if(!std::isfinite(curve->minimum_output)||curve->minimum_output<0||curve->minimum_output>.5)
+      throw std::runtime_error("drive curve minimum_output must be in [0, 0.5]");
+  }
+  {
+    const auto& hold=controls.heading_hold;
+    for(double gain:{hold.kp,hold.ki,hold.kd})
+      if(!std::isfinite(gain)||gain<0||gain>100)throw std::runtime_error("heading hold gains must be finite and in [0, 100]");
+    if(!std::isfinite(hold.max_output_counts)||hold.max_output_counts<=0||hold.max_output_counts>127)
+      throw std::runtime_error("heading hold max_output_counts must be in (0, 127]");
+    if(!std::isfinite(hold.tolerance_deg)||hold.tolerance_deg<0||hold.tolerance_deg>45)
+      throw std::runtime_error("heading hold tolerance_deg must be in [0, 45]");
+    if(!std::isfinite(hold.settle_s)||hold.settle_s<0||hold.settle_s>5)
+      throw std::runtime_error("heading hold settle_s must be in [0, 5]");
+  }
+  if(controls.device!="auto"&&controls.device!="keyboard"&&controls.device!="gamepad")
+    throw std::runtime_error("controls.device must be auto, keyboard or gamepad");
+  for(const auto* binding:{&controls.forward,&controls.strafe,&controls.turn}){
+    static const std::set<std::string> axes{"left_x","left_y","right_x","right_y","trigger_l","trigger_r","none"};
+    if(!axes.count(binding->axis))throw std::runtime_error("controls axis must be left_x, left_y, right_x, right_y, trigger_l, trigger_r or none: "+binding->axis);
+  }
+  for(const auto* button:{&controls.brake,&controls.reset,&controls.pause,&controls.recenter,
+                          &controls.lift_up,&controls.lift_down,&controls.claw_up,&controls.claw_down,
+                          &controls.intake,&controls.eject}){
+    static const std::set<std::string> buttons{"","a","b","x","y","l1","r1","l2","r2","start","back","up","down","left","right"};
+    if(!buttons.count(*button))throw std::runtime_error("controls button must be a, b, x, y, l1, r1, l2, r2, start, back or a d-pad direction: "+*button);
+  }
   std::set<int> keys;
   for (int key : drive_keys) if (key < 'A' || key > 'Z' || !keys.insert(key).second)
     throw std::runtime_error("driver keys must be unique uppercase A-Z characters");
+  for (int key : mechanism_keys) if (key < 'A' || key > 'Z' || !keys.insert(key).second)
+    throw std::runtime_error("mechanism keys must be unique uppercase A-Z characters and must not repeat a drive key");
   for(int key:drive_keys)if(std::string("PNRBCOFV").find(static_cast<char>(key))!=std::string::npos)
     throw std::runtime_error("drive_keys conflicts with a reserved app control: P,N,R,B,C,O,F,V");
-  if(visual_meshes.size()>32)throw std::runtime_error("visual_meshes supports at most 32 meshes");
+  for(int key:mechanism_keys)if(std::string("PNRBCOFV").find(static_cast<char>(key))!=std::string::npos)
+    throw std::runtime_error("mechanism_keys conflicts with a reserved app control: P,N,R,B,C,O,F,V");
+  for(size_t i=0;i<3;++i){
+    const double limit=(i==0?width_m:i==1?length_m:height_m);
+    if(!std::isfinite(com_offset_m[i])||std::abs(com_offset_m[i])>limit)
+      throw std::runtime_error("com_offset_m must be finite and inside the chassis extents");
+  }
+  if(has_chassis_inertia){
+    const auto& I=chassis_inertia_kg_m2;
+    for(double value:I)if(!std::isfinite(value)||value<=0)throw std::runtime_error("chassis_inertia_kg_m2 must be finite and positive");
+    if(I[0]+I[1]<I[2]||I[1]+I[2]<I[0]||I[2]+I[0]<I[1])
+      throw std::runtime_error("chassis_inertia_kg_m2 violates the rigid-body triangle inequality");
+    const double span=std::max({width_m,length_m,height_m});
+    const double chassis_mass=mass_kg-4*wheel_mass_kg;
+    for(double value:I)if(value>chassis_mass*span*span)
+      throw std::runtime_error("chassis_inertia_kg_m2 exceeds the chassis mass at its largest extent");
+  }
+  if(lift.enabled){
+    if(lift.motors<1||lift.motors>4)throw std::runtime_error("lift.motors must be 1..4");
+    for(double value:{lift.gear_ratio,lift.spool_radius_m,lift.stage_multiplier,lift.travel_m,lift.carriage_mass_kg})
+      if(!std::isfinite(value)||value<=0)throw std::runtime_error("lift gearing, travel and mass must be finite and positive");
+    if(lift.cartridge_rpm!=100&&lift.cartridge_rpm!=200&&lift.cartridge_rpm!=600)
+      throw std::runtime_error("lift.cartridge_rpm must be 100, 200 or 600");
+    if(lift.efficiency<=0||lift.efficiency>1)throw std::runtime_error("lift.efficiency must be in (0, 1]");
+    if(lift.travel_m>2)throw std::runtime_error("lift.travel_m must be at most 2 m");
+    if(lift.channels<1||lift.channels>8)throw std::runtime_error("lift.channels must be 1..8");
+    for(double gain:{lift.hold_kp_v_per_m,lift.hold_kd_v_per_m_s})
+      if(!std::isfinite(gain)||gain<0||gain>1000)throw std::runtime_error("lift hold gains must be finite and in [0, 1000]");
+    if(!std::isfinite(lift.damping_n_s_m)||lift.damping_n_s_m<0)throw std::runtime_error("lift.damping_n_s_m must be finite and nonnegative");
+    for(double value:lift.position_m)if(!std::isfinite(value)||std::abs(value)>2)throw std::runtime_error("lift.position_m must be finite and within +/-2 m");
+    for(double value:lift.size_m)if(!std::isfinite(value)||value<=0||value>1)throw std::runtime_error("lift.size_m must be in (0, 1] m");
+    if(lift.carriage_mass_kg>=mass_kg)throw std::runtime_error("lift carriage mass must be part of the robot mass");
+    // The lift must be able to hold itself up, or the profile describes a mechanism that cannot work.
+    const double leverage=1/(lift.stage_multiplier*lift.gear_ratio*lift.spool_radius_m);
+    const double stall=lift.motors*(lift.cartridge_rpm==100?2.1:lift.cartridge_rpm==200?1.05:.35);
+    if(stall*leverage*lift.efficiency < lift.carriage_mass_kg*gravity_m_s2)
+      throw std::runtime_error("lift stall force cannot hold its own carriage; check motors, gearing or spool radius");
+  }
+  if(claw.enabled){
+    if(claw.motors<1||claw.motors>4)throw std::runtime_error("claw.motors must be 1..4");
+    if(claw.cartridge_rpm!=100&&claw.cartridge_rpm!=200&&claw.cartridge_rpm!=600)
+      throw std::runtime_error("claw.cartridge_rpm must be 100, 200 or 600");
+    for(double value:{claw.gear_ratio,claw.mass_kg,claw.length_m,claw.width_m,claw.intake_reach_m,claw.hold_force_n})
+      if(!std::isfinite(value)||value<=0)throw std::runtime_error("claw gearing, size and hold force must be finite and positive");
+    if(claw.efficiency<=0||claw.efficiency>1)throw std::runtime_error("claw.efficiency must be in (0, 1]");
+    if(!std::isfinite(claw.damping_nm_s)||claw.damping_nm_s<0)throw std::runtime_error("claw.damping_nm_s must be finite and nonnegative");
+    if(!std::isfinite(claw.min_angle_deg)||!std::isfinite(claw.max_angle_deg)||claw.min_angle_deg>=claw.max_angle_deg)
+      throw std::runtime_error("claw angle range must be increasing and finite");
+    if(claw.min_angle_deg<-180||claw.max_angle_deg>180)throw std::runtime_error("claw angle range must be within +/-180 degrees");
+    if(!std::isfinite(claw.start_angle_deg)||claw.start_angle_deg<claw.min_angle_deg||claw.start_angle_deg>claw.max_angle_deg)
+      throw std::runtime_error("claw.start_angle_deg must lie inside the claw angle range");
+    if(claw.capacity<1||claw.capacity>4)throw std::runtime_error("claw.capacity must be 1..4");
+    if(claw.length_m>.6||claw.width_m>.6)throw std::runtime_error("claw size must be at most 0.6 m");
+    for(double value:claw.position_m)if(!std::isfinite(value)||std::abs(value)>2)throw std::runtime_error("claw.position_m must be finite and within +/-2 m");
+    if(claw.mass_kg>=mass_kg)throw std::runtime_error("claw mass must be part of the robot mass");
+    // A claw that sweeps below the floor jams against it, quietly holding the
+    // robot up and corrupting every mechanism force, so it is rejected outright.
+    if(lift.enabled){
+      const double resting=wheel_radius_m-wheel_offset_z_m;
+      const double pivot=resting+lift.position_m[2]+claw.position_m[2];
+      const double lowest=pivot+claw.length_m*std::min({std::sin(claw.min_angle_deg*3.14159265358979323846/180),
+                                                        std::sin(claw.max_angle_deg*3.14159265358979323846/180),0.0});
+      if(lowest<0)
+        throw std::runtime_error("the claw sweeps below the floor at its lowest angle; raise mechanisms.claw.position_m or shorten it");
+    }
+  }
+  if(has_field){
+    field.validate();
+    if(std::abs(field.field_side_m-field_side_m)>1e-6)
+      throw std::runtime_error("field definition side length must match the profile field_side_m");
+  }
+  if(collision_boxes.size()>8)throw std::runtime_error("collision_boxes supports at most 8 proxies");
+  // A proxy reaching below the wheel contact plane would carry the robot on its
+  // frame instead of its wheels, so ground contact is checked, never assumed.
+  const double contact_plane=wheel_offset_z_m-wheel_radius_m;
+  auto check_box=[&](const std::array<double,3>& size,const std::array<double,3>& position){
+    for(size_t i=0;i<3;++i){
+      if(!std::isfinite(size[i])||size[i]<=0||size[i]>=field_side_m)
+        throw std::runtime_error("collision box size must be finite, positive and fit the field");
+      if(!std::isfinite(position[i])||std::abs(position[i])>2)
+        throw std::runtime_error("collision box position must be finite and within +/-2 m");
+    }
+    if(position[2]-size[2]/2 < contact_plane-1e-6)  // One micrometre of rounding slack.
+      throw std::runtime_error("collision box reaches below the wheel contact plane");
+  };
+  for(const auto& box:collision_boxes)check_box(box.size_m,box.position_m);
+  if(collision_boxes.empty())check_box({width_m,length_m,height_m},{0,0,0});
+  if(!motors.empty()){
+    std::set<int> ports;
+    std::set<std::string> names;
+    std::array<int,4> counts{};
+    std::array<int,4> reversed_count{};
+    for(const auto& motor:motors){
+      if(motor.name.empty()||motor.name.size()>40)throw std::runtime_error("each motor needs a name of 1..40 characters");
+      if(!names.insert(motor.name).second)throw std::runtime_error("motor names must be unique: "+motor.name);
+      if(motor.port<1||motor.port>21)throw std::runtime_error("motor port must be a V5 smart port 1..21: "+motor.name);
+      if(!ports.insert(motor.port).second)throw std::runtime_error("two motors share port "+std::to_string(motor.port));
+      if(motor.cartridge_rpm!=100&&motor.cartridge_rpm!=200&&motor.cartridge_rpm!=600)
+        throw std::runtime_error("cartridge_rpm must be 100, 200 or 600: "+motor.name);
+      if(motor.assignment.rfind("wheel",0)==0){
+        const size_t index=static_cast<size_t>(motor.assignment[5]-'0');
+        if(motor.assignment.size()!=6||index>3)throw std::runtime_error("drive assignment must be wheel0..wheel3: "+motor.name);
+        if(motor.cartridge_rpm!=free_speed_rpm)
+          throw std::runtime_error("drive motor cartridge_rpm must match the profile free_speed_rpm: "+motor.name);
+        ++counts[index];
+        reversed_count[index]+=motor.reversed?1:0;
+      } else if(motor.assignment.empty()||motor.assignment.size()>40){
+        throw std::runtime_error("motor assignment must be wheel0..wheel3 or a mechanism name: "+motor.name);
+      }
+    }
+    if(motors.size()>21)throw std::runtime_error("a V5 brain addresses at most 21 smart ports");
+    for(size_t i=0;i<4;++i){
+      if(counts[i]<1)throw std::runtime_error("wheel"+std::to_string(i)+" has no drive motor");
+      if(counts[i]!=counts[0])throw std::runtime_error("every wheel needs the same number of drive motors");
+      if(reversed_count[i]!=0&&reversed_count[i]!=counts[i])
+        throw std::runtime_error("motors on wheel"+std::to_string(i)+" disagree on reversed; they would fight each other");
+    }
+  }
+  if(provisional.size()>32)throw std::runtime_error("provisional supports at most 32 named parameters");
+  for(const auto& entry:provisional)
+    if(entry.empty()||entry.size()>64)throw std::runtime_error("each provisional entry must name a parameter in 1..64 characters");
+  if(visual_meshes.size()>64)throw std::runtime_error("visual_meshes supports at most 64 meshes");
   std::uintmax_t total_bytes=0;
   for(const auto& mesh:visual_meshes){
     if(mesh.body!="chassis" && mesh.body!="field" && mesh.body!="wheel0" && mesh.body!="wheel1" && mesh.body!="wheel2" && mesh.body!="wheel3")
@@ -132,9 +286,125 @@ Config load_config(const std::filesystem::path& path) {
     GET(start_x_m); GET(start_y_m); GET(start_z_m); GET(start_heading_deg); GET(input_scale);
 #undef GET
     c.brake = j.at("brake").get<bool>();
+    if(j.contains("field_file")){
+      const auto text=j.at("field_file").get<std::string>();
+      const std::filesystem::path relative(text);
+      if(text.empty()||text.find('\0')!=std::string::npos||relative.is_absolute())
+        throw std::runtime_error("field_file must be a relative path beneath the profile directory");
+      for(const auto& part:relative)if(part=="..")throw std::runtime_error("field_file cannot use '..'");
+      c.field_file=c.asset_root/relative;
+      const auto root=std::filesystem::canonical(c.asset_root);
+      const auto candidate=std::filesystem::canonical(c.field_file);
+      const auto match=std::mismatch(root.begin(),root.end(),candidate.begin(),candidate.end());
+      if(match.first!=root.end())throw std::runtime_error("field_file escapes the profile directory");
+      c.field=load_field(candidate);c.has_field=true;
+    }
+    if(j.contains("mechanisms")){
+      const auto& m=j.at("mechanisms");
+      if(!m.is_object())throw std::runtime_error("mechanisms must be an object");
+      if(m.contains("lift")){
+        const auto& v=m.at("lift");auto& lift=c.lift;lift.enabled=v.value("enabled",true);
+        lift.motors=v.value("motors",lift.motors);lift.cartridge_rpm=v.value("cartridge_rpm",lift.cartridge_rpm);
+        lift.gear_ratio=v.value("gear_ratio",lift.gear_ratio);lift.spool_radius_m=v.value("spool_radius_m",lift.spool_radius_m);
+        lift.stage_multiplier=v.value("stage_multiplier",lift.stage_multiplier);lift.travel_m=v.value("travel_m",lift.travel_m);
+        lift.carriage_mass_kg=v.value("carriage_mass_kg",lift.carriage_mass_kg);lift.efficiency=v.value("efficiency",lift.efficiency);
+        lift.damping_n_s_m=v.value("damping_n_s_m",lift.damping_n_s_m);lift.channels=v.value("channels",lift.channels);
+        lift.hold_kp_v_per_m=v.value("hold_kp_v_per_m",lift.hold_kp_v_per_m);
+        lift.hold_kd_v_per_m_s=v.value("hold_kd_v_per_m_s",lift.hold_kd_v_per_m_s);
+        if(v.contains("position_m"))lift.position_m=v.at("position_m").get<std::array<double,3>>();
+        if(v.contains("size_m"))lift.size_m=v.at("size_m").get<std::array<double,3>>();
+      }
+      if(m.contains("claw")){
+        const auto& v=m.at("claw");auto& claw=c.claw;claw.enabled=v.value("enabled",true);
+        claw.motors=v.value("motors",claw.motors);claw.cartridge_rpm=v.value("cartridge_rpm",claw.cartridge_rpm);
+        claw.gear_ratio=v.value("gear_ratio",claw.gear_ratio);claw.mass_kg=v.value("mass_kg",claw.mass_kg);
+        claw.efficiency=v.value("efficiency",claw.efficiency);claw.length_m=v.value("length_m",claw.length_m);
+        claw.width_m=v.value("width_m",claw.width_m);claw.damping_nm_s=v.value("damping_nm_s",claw.damping_nm_s);
+        claw.min_angle_deg=v.value("min_angle_deg",claw.min_angle_deg);claw.max_angle_deg=v.value("max_angle_deg",claw.max_angle_deg);
+        claw.start_angle_deg=v.value("start_angle_deg",claw.min_angle_deg);
+        claw.intake_reach_m=v.value("intake_reach_m",claw.intake_reach_m);claw.hold_force_n=v.value("hold_force_n",claw.hold_force_n);
+        claw.capacity=v.value("capacity",claw.capacity);
+        if(v.contains("position_m"))claw.position_m=v.at("position_m").get<std::array<double,3>>();
+      }
+    }
+    if(j.contains("motors")){
+      const auto& entries=j.at("motors");
+      if(!entries.is_array())throw std::runtime_error("motors must be an array");
+      for(const auto& entry:entries)
+        c.motors.push_back({entry.at("name").get<std::string>(), entry.at("assignment").get<std::string>(),
+                            entry.at("port").get<int>(), entry.value("reversed",false),
+                            entry.at("cartridge_rpm").get<double>()});
+      c.wheel_motors={};
+      for(const auto& motor:c.motors){
+        if(motor.assignment.size()!=6||motor.assignment.rfind("wheel",0)!=0)continue;
+        const size_t index=static_cast<size_t>(motor.assignment[5]-'0');
+        if(index>3)continue;
+        ++c.wheel_motors[index];
+        c.wheel_sign[index]=motor.reversed?-1.0:1.0;
+      }
+    }
+    if(j.contains("controls")){
+      const auto& v=j.at("controls");
+      if(!v.is_object())throw std::runtime_error("controls must be an object");
+      c.controls.device=v.value("device",c.controls.device);
+      c.controls.field_centric=v.value("field_centric",c.controls.field_centric);
+      auto curve=[&](const char* key,DriveCurve& target){
+        if(!v.contains(key))return;
+        const auto& entry=v.at(key);
+        if(!entry.is_object())throw std::runtime_error(std::string("controls.")+key+" must be an object");
+        target.deadband=entry.value("deadband",target.deadband);
+        target.exponent=entry.value("exponent",target.exponent);
+        target.minimum_output=entry.value("minimum_output",target.minimum_output);
+      };
+      curve("movement_curve",c.controls.movement);curve("rotation_curve",c.controls.rotation);
+      if(v.contains("heading_hold")){
+        const auto& h=v.at("heading_hold");
+        if(!h.is_object())throw std::runtime_error("controls.heading_hold must be an object");
+        auto& hold=c.controls.heading_hold;
+        hold.enabled=h.value("enabled",hold.enabled);
+        hold.kp=h.value("kp",hold.kp);hold.ki=h.value("ki",hold.ki);hold.kd=h.value("kd",hold.kd);
+        hold.max_output_counts=h.value("max_output_counts",hold.max_output_counts);
+        hold.tolerance_deg=h.value("tolerance_deg",hold.tolerance_deg);
+        hold.settle_s=h.value("settle_s",hold.settle_s);
+      }
+      auto binding=[&](const char* key,AxisBinding& target){
+        if(!v.contains(key))return;
+        const auto& entry=v.at(key);
+        if(!entry.is_object())throw std::runtime_error(std::string("controls.")+key+" must be an object");
+        target.axis=entry.value("axis",target.axis);
+        target.invert=entry.value("invert",target.invert);
+      };
+      binding("forward",c.controls.forward);binding("strafe",c.controls.strafe);binding("turn",c.controls.turn);
+      if(v.contains("buttons")){
+        const auto& b=v.at("buttons");
+        if(!b.is_object())throw std::runtime_error("controls.buttons must be an object");
+        c.controls.brake=b.value("brake",std::string{});c.controls.reset=b.value("reset",std::string{});
+        c.controls.pause=b.value("pause",std::string{});c.controls.recenter=b.value("recenter",std::string{});
+        c.controls.lift_up=b.value("lift_up",c.controls.lift_up);c.controls.lift_down=b.value("lift_down",c.controls.lift_down);
+        c.controls.claw_up=b.value("claw_up",c.controls.claw_up);c.controls.claw_down=b.value("claw_down",c.controls.claw_down);
+        c.controls.intake=b.value("intake",c.controls.intake);c.controls.eject=b.value("eject",c.controls.eject);
+      }
+    }
+    if(j.contains("collision_boxes")){
+      const auto& boxes=j.at("collision_boxes");
+      if(!boxes.is_array()||boxes.size()>8)throw std::runtime_error("collision_boxes must be an array of at most 8 proxies");
+      for(const auto& entry:boxes)
+        c.collision_boxes.push_back({entry.at("size_m").get<std::array<double,3>>(),
+                                     entry.at("position_m").get<std::array<double,3>>()});
+    }
+    if(j.contains("com_offset_m"))c.com_offset_m=j.at("com_offset_m").get<std::array<double,3>>();
+    if(j.contains("chassis_inertia_kg_m2")){
+      c.chassis_inertia_kg_m2=j.at("chassis_inertia_kg_m2").get<std::array<double,3>>();
+      c.has_chassis_inertia=true;
+    }
+    if(j.contains("provisional")){
+      const auto& entries=j.at("provisional");
+      if(!entries.is_array())throw std::runtime_error("provisional must be an array of parameter names");
+      for(const auto& entry:entries)c.provisional.push_back(entry.get<std::string>());
+    }
     if(j.contains("visual_meshes")){
       const auto& meshes=j.at("visual_meshes");
-      if(!meshes.is_array() || meshes.size()>32)throw std::runtime_error("visual_meshes must be an array of at most 32 meshes");
+      if(!meshes.is_array() || meshes.size()>64)throw std::runtime_error("visual_meshes must be an array of at most 64 meshes");
       for(const auto& entry:meshes){
         VisualMesh mesh;mesh.body=entry.at("body").get<std::string>();
         const auto text=entry.at("file").get<std::string>();
@@ -153,6 +423,14 @@ Config load_config(const std::filesystem::path& path) {
     for (size_t i = 0; i < 4; ++i) {
       const auto& w = j.at("wheels").at(i);
       c.wheels[i] = {w.at("x_m").get<double>(), w.at("y_m").get<double>(), w.at("drive_angle_deg").get<double>()};
+    }
+    if (j.contains("mechanism_keys")) {
+      if (j.at("mechanism_keys").size() != 6) throw std::runtime_error("mechanism_keys must contain six entries");
+      for (size_t i = 0; i < 6; ++i) {
+        const auto key = j.at("mechanism_keys").at(i).get<std::string>();
+        if (key.size() != 1) throw std::runtime_error("each mechanism_keys entry must be one uppercase character");
+        c.mechanism_keys[i] = key[0];
+      }
     }
     if (j.at("drive_keys").size() != 6) throw std::runtime_error("drive_keys must contain six entries");
     for (size_t i = 0; i < 6; ++i) {

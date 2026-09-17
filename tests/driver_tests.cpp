@@ -1,0 +1,87 @@
+#include "vexsim/driver.hpp"
+#include <cmath>
+#include <functional>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+using namespace vexsim;
+void require(bool condition, const std::string& why) { if (!condition) throw std::runtime_error(why); }
+int main(int argc, char** argv) {
+  if (argc != 2) return 1;
+  try {
+    const auto base = load_config(argv[1]);
+    int failures = 0;
+    auto test = [&](const char* name, std::function<void()> body) {
+      try { body(); std::cout << "PASS " << name << '\n'; }
+      catch (const std::exception& e) { ++failures; std::cerr << "FAIL " << name << ": " << e.what() << '\n'; }
+    };
+    test("joystick curve matches a V5 drive curve", [&] {
+      DriveCurve curve{5. / 127, 1.01, 5. / 127};
+      require(apply_curve(curve, 0) == 0 && apply_curve(curve, .03) == 0, "deadband rejects stick noise");
+      require(std::abs(apply_curve(curve, 1) - 1) < 1e-12, "full travel reaches full output");
+      require(std::abs(apply_curve(curve, -1) + 1) < 1e-12, "full reverse travel reaches full output");
+      const double small = apply_curve(curve, .05);
+      require(small >= curve.minimum_output - 1e-12, "just past the deadband still breaks static friction");
+      require(apply_curve(curve, .5) < .5 && apply_curve(curve, .5) > .4, "a near-linear exponent stays near linear");
+      DriveCurve square{0, 2, 0};
+      require(std::abs(apply_curve(square, .5) - .25) < 1e-9, "exponent shapes the curve");
+      require(apply_curve(curve, std::nan("")) == 0 && std::abs(apply_curve(curve, 5)) <= 1, "invalid axes are safe");
+    });
+    test("field-centric command rotates with heading", [&] {
+      const auto straight = to_robot_frame(0, 1, 0, 0);
+      require(std::abs(straight.forward - 1) < 1e-12 && std::abs(straight.strafe) < 1e-12, "zero heading is identity");
+      const auto quarter = to_robot_frame(0, 1, 0, pi / 2);
+      require(std::abs(quarter.forward) < 1e-9 && std::abs(quarter.strafe - 1) < 1e-9,
+              "driving north with the robot turned left becomes a right strafe");
+      const auto half = to_robot_frame(0, 1, 0, pi);
+      require(std::abs(half.forward + 1) < 1e-9, "a reversed robot drives north by reversing");
+      for (double heading : {0., .7, 2.1, -1.3}) {
+        const auto command = to_robot_frame(.3, .6, 0, heading);
+        require(std::abs(std::hypot(command.forward, command.strafe) - std::hypot(.3, .6)) < 1e-9,
+                "field-centric rotation preserves command magnitude");
+      }
+    });
+    test("heading hold re-arms after a turn and corrects drift", [&] {
+      auto config = base;
+      config.controls.field_centric = false;
+      config.controls.heading_hold.kp = 2.0;   // Authority a driver would actually feel.
+      config.input_scale = 1;
+      DriverInput driver(config);
+      State state{};
+      driver.reset(state);
+      require(driver.shape(0, 0, 1, state, .02).turn > 0, "turn input passes through");
+      require(!driver.holding(), "no hold while the driver is turning");
+      state.heading_rad = .5;
+      driver.shape(0, 0, 0, state, .02);                 // Re-arms the target at the new heading.
+      for (int i = 0; i < 20; ++i) driver.shape(0, 0, 0, state, .02);  // Settle delay elapses.
+      require(std::abs(driver.target_heading_rad() - .5) < 1e-9, "target follows the last driven heading");
+      state.heading_rad = .5 - radians(10);
+      const auto correction = driver.shape(0, 0, 0, state, .02);
+      require(driver.holding() && correction.turn > 0, "drift to the right is corrected to the left");
+      state.heading_rad = .5 + radians(10);
+      require(driver.shape(0, 0, 0, state, .02).turn < 0, "drift the other way corrects the other way");
+      state.heading_rad = .5;
+      driver.shape(0, 0, 0, state, .02);
+      require(std::abs(driver.shape(0, 0, 0, state, .02).turn) < 1e-9, "inside tolerance the hold is silent");
+      auto off = config; off.controls.heading_hold.enabled = false;
+      DriverInput passive(off);
+      passive.reset(state);
+      state.heading_rad = 1.5;
+      require(std::abs(passive.shape(0, 0, 0, state, .02).turn) < 1e-12 && !passive.holding(),
+              "a disabled hold never steers");
+    });
+    test("driver scaling and field-centric round trip", [&] {
+      auto config = base;
+      config.controls.field_centric = true;
+      config.input_scale = .5;
+      DriverInput driver(config);
+      State state{}; state.heading_rad = pi / 2;
+      driver.reset(state);
+      const auto command = driver.shape(1, 0, 0, state, .02);
+      require(std::abs(command.strafe - .5) < 1e-6 && std::abs(command.forward) < 1e-6,
+              "input_scale limits travel and the field frame is applied");
+    });
+    if (failures) { std::cerr << failures << " driver test(s) failed\n"; return 1; }
+    std::cout << "PASS: drive curves, field-centric transform, heading hold and command scaling\n";
+  } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
+}
