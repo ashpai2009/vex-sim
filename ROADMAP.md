@@ -8,7 +8,7 @@ Build a native, measurable VEX V5 simulator in small working slices. The supplie
 - [x] M1: reproducible C++20/CMake build, native MuJoCo, validated versioned robot profile. Native gravity smoke test and profile tests pass on Intel macOS.
 - [x] M2: headless free-body simulation, articulated wheel inertia, voltage-driven motors, contact-limited directional traction, CSV telemetry. Physics tests pass, including contact/friction, braking, airborne COM conservation, wall collisions, reset and timestep convergence.
 - [x] M3: GLFW window, field/perimeter, keyboard input, camera, telemetry, pause/step/reset. Native window smoke test and framebuffer inspection passed.
-- [ ] M4: physics/configuration regression tests, timestep comparison, runtime verification, exact build instructions.
+- [x] M4: physics/configuration regression tests, timestep comparison, runtime verification, exact build instructions. See docs/VALIDATION.md for evidence and limits.
 
 Commit and push each completed milestone. Commit fixes separately when they resolve a distinct problem. Never commit build products, dependency binaries, private CAD, or generated local assets.
 

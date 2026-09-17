@@ -1,4 +1,5 @@
 /build*/
+/Testing/
 /.deps/
 /assets/local/
 /assets/generated/

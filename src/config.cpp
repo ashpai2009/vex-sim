@@ -50,16 +50,31 @@ void Config::validate() const {
     if (std::abs(w.x_m) >= field_side_m / 2 || std::abs(w.y_m) >= field_side_m / 2)
       throw std::runtime_error("wheel position is outside field bounds");
   }
+  // The wheel Jacobian must span planar X/Y/yaw motion for an X-drive.
+  double gram[3][3]{};
+  for (const auto& w : wheels) {
+    const double angle=w.drive_angle_deg*3.14159265358979323846/180;
+    const double dx=std::cos(angle),dy=std::sin(angle);
+    const double row[3]{dx,dy,w.x_m*dy-w.y_m*dx};
+    for(int i=0;i<3;++i)for(int k=0;k<3;++k)gram[i][k]+=row[i]*row[k];
+  }
+  const double determinant=gram[0][0]*(gram[1][1]*gram[2][2]-gram[1][2]*gram[2][1])
+    -gram[0][1]*(gram[1][0]*gram[2][2]-gram[1][2]*gram[2][0])
+    +gram[0][2]*(gram[1][0]*gram[2][1]-gram[1][1]*gram[2][0]);
+  if(determinant<1e-10)throw std::runtime_error("x_drive wheel layout must span X/Y/yaw motion");
   std::set<int> keys;
   for (int key : drive_keys) if (key < 'A' || key > 'Z' || !keys.insert(key).second)
     throw std::runtime_error("driver keys must be unique uppercase A-Z characters");
+  for(int key:drive_keys)if(std::string("PNRBCOFV").find(static_cast<char>(key))!=std::string::npos)
+    throw std::runtime_error("drive_keys conflicts with a reserved app control: P,N,R,B,C,O,F,V");
 }
 Config load_config(const std::filesystem::path& path) {
   try {
     std::ifstream stream(path);
     if (!stream) throw std::runtime_error("could not open file");
     const auto j = nlohmann::json::parse(stream);
-    if (j.at("schema_version").get<int>() != 1) throw std::runtime_error("unsupported schema_version; expected 1");
+    if (!j.at("schema_version").is_number_integer() || j.at("schema_version").get<int>() != 1)
+      throw std::runtime_error("unsupported schema_version; expected integer 1");
     if (j.at("drivetrain_type").get<std::string>() != "x_drive")
       throw std::runtime_error("V0 supports x_drive only");
     Config c;

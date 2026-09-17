@@ -14,7 +14,7 @@ The robot profile owns dimensions, total mass, wheel mass/inertia, motor paramet
 
 ## Clock
 
-Integer physics ticks at 500 Hz; sample controls every five ticks (100 Hz). Real-time app uses a wall-clock accumulator; render rate never changes physics dt. Cap catch-up work and report lag; never silently change dt to catch up. Paused single-step executes one physics tick. Reset clears MuJoCo, device, input, and clock state. Headless runs use integer ticks without wall-clock sleeps.
+Integer physics ticks at 500 Hz; sample controls every five ticks (100 Hz). Real-time app uses a wall-clock accumulator; render rate never changes physics dt. Cap catch-up work and report lag; never silently change dt to catch up. Paused single-step executes one physics tick. Reset clears MuJoCo, wheel telemetry, latched motor commands, and clock state. Physically held keys are sampled again after reset. Headless runs use integer ticks without wall-clock sleeps.
 
 ## Devices and future compatibility
 

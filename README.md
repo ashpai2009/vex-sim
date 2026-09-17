@@ -62,3 +62,17 @@ It writes the app's framebuffer to `/private/tmp/vex-sim-smoke.ppm`. It does not
 ```
 
 Headless runs settle for 0.25 s; coast/brake modes disconnect commands at t=1 s. CSV records ground truth and per-wheel voltage, encoder angle/speed, torque, normal load, force and slip at 100 Hz. Determinism is tested on the same build/platform; cross-platform bit identity is not promised.
+
+## Physics accuracy and next milestone
+
+The current model includes six-degree rigid-body motion, articulated wheel inertia, voltage/torque/speed response, gearing, contact-derived traction limits, slip, roller resistance and coast/brake behavior. All material/motor values in the example are provisional. It does not yet reproduce V5 firmware, arbitrary COM/inertia, CAD/mechanisms, sensors, gamepads, PROS or official Override structures/game pieces. This is a working V0 driving slice, not a measured digital twin.
+
+See [configuration reference](docs/ROBOT_CONFIG.md), [physics assumptions](docs/PHYSICS.md), [validation results](docs/VALIDATION.md) and [calibration plan](docs/CALIBRATION.md). Next: enter real robot dimensions/mass/gearing and compare acceleration, stopping, turning and strafing against measured runs.
+
+On the validation host, CMake was already installed but not on PATH. It can be used without reinstalling:
+
+```sh
+export PATH="/usr/local/Cellar/cmake/3.15.5/bin:$PATH"
+```
+
+The documented build is tested with Apple Clang 15 on Intel. The universal MuJoCo framework also includes Apple Silicon, but that architecture has not been executed locally. Keep the repository `.deps/` directory in place: V0 uses a local build rpath rather than a packaged/distributable app bundle.
