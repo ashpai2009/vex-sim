@@ -1,27 +1,96 @@
 {
   "schema_version": 1,
-  "name": "1516X (ports from HoloLib main; physics uncalibrated)",
+  "name": "1516X \u2014 Override practice (uncalibrated)",
   "drivetrain_type": "x_drive",
-
-  "_ports": "Edit this block to match the robot. Ports are V5 smart ports 1..21 and must be unique. 'reversed' flips that corner, exactly like a negative port number in PROS. Drive cartridge_rpm must equal free_speed_rpm below.",
+  "_ports": "From the linked HoloLib main.cpp at code_reference.commit. Verify actual wiring before hardware use. Toggle roller wiring is not defined in this program.",
   "motors": [
-    {"name": "drive_fl", "port": 3,  "reversed": false, "cartridge_rpm": 600, "assignment": "wheel0"},
-    {"name": "drive_fr", "port": 2,  "reversed": false, "cartridge_rpm": 600, "assignment": "wheel1"},
-    {"name": "drive_bl", "port": 4,  "reversed": false, "cartridge_rpm": 600, "assignment": "wheel2"},
-    {"name": "drive_br", "port": 1,  "reversed": false, "cartridge_rpm": 600, "assignment": "wheel3"},
-    {"name": "lift_left",  "port": 18, "reversed": false, "cartridge_rpm": 600, "assignment": "lift"},
-    {"name": "lift_right", "port": 19, "reversed": true,  "cartridge_rpm": 600, "assignment": "lift"},
-    {"name": "claw_rotate", "port": 20, "reversed": false, "cartridge_rpm": 200, "assignment": "claw"},
-    {"name": "claw_intake", "port": 17, "reversed": false, "cartridge_rpm": 600, "assignment": "intake"}
+    {
+      "name": "drive_fl",
+      "port": 11,
+      "reversed": false,
+      "cartridge_rpm": 600,
+      "assignment": "wheel0"
+    },
+    {
+      "name": "drive_fr",
+      "port": 12,
+      "reversed": false,
+      "cartridge_rpm": 600,
+      "assignment": "wheel1"
+    },
+    {
+      "name": "drive_bl",
+      "port": 20,
+      "reversed": false,
+      "cartridge_rpm": 600,
+      "assignment": "wheel2"
+    },
+    {
+      "name": "drive_br",
+      "port": 17,
+      "reversed": false,
+      "cartridge_rpm": 600,
+      "assignment": "wheel3"
+    },
+    {
+      "name": "lift_left",
+      "port": 6,
+      "reversed": false,
+      "cartridge_rpm": 600,
+      "assignment": "lift"
+    },
+    {
+      "name": "lift_right",
+      "port": 7,
+      "reversed": true,
+      "cartridge_rpm": 600,
+      "assignment": "lift"
+    },
+    {
+      "name": "claw_rotate",
+      "port": 9,
+      "reversed": true,
+      "cartridge_rpm": 200,
+      "assignment": "claw"
+    },
+    {
+      "name": "claw_intake",
+      "port": 10,
+      "reversed": false,
+      "cartridge_rpm": 200,
+      "assignment": "gripper"
+    },
+    {
+      "name": "floor_intake",
+      "port": 8,
+      "reversed": true,
+      "cartridge_rpm": 600,
+      "assignment": "intake"
+    }
   ],
-  "_sensors": "Not simulated yet; recorded so the port map stays complete. IMU 10, AI Vision 8 (HoloLib main).",
-
+  "_sensors": "IMU port 18 in linked code; AI Vision is commented out. Sensor models are not implemented.",
   "_drivetrain_geometry": "Derived from the team's STEP export by tools/map-assembly.py and cross-checked against HoloLib ChassisConfig (9.1 in x 10.25 in). Wheel positions are metres from the drivetrain centre; drive angles come from the CAD axle directions.",
   "wheels": [
-    {"x_m": -0.114521, "y_m": 0.128201, "drive_angle_deg": 45.0},
-    {"x_m": 0.114519,  "y_m": 0.128198, "drive_angle_deg": 135.0},
-    {"x_m": -0.114519, "y_m": -0.128198, "drive_angle_deg": 135.0},
-    {"x_m": 0.114521,  "y_m": -0.128201, "drive_angle_deg": 45.0}
+    {
+      "x_m": -0.114521,
+      "y_m": 0.128201,
+      "drive_angle_deg": 45.0
+    },
+    {
+      "x_m": 0.114519,
+      "y_m": 0.128198,
+      "drive_angle_deg": 135.0
+    },
+    {
+      "x_m": -0.114519,
+      "y_m": -0.128198,
+      "drive_angle_deg": 135.0
+    },
+    {
+      "x_m": 0.114521,
+      "y_m": -0.128201,
+      "drive_angle_deg": 45.0
+    }
   ],
   "wheel_radius_m": 0.04138,
   "wheel_width_m": 0.018022,
@@ -29,14 +98,16 @@
   "width_m": 0.409688,
   "length_m": 0.443816,
   "height_m": 0.468516,
-
   "mass_kg": 8.0,
-  "com_offset_m": [0.0, 0.0, 0.06],
+  "com_offset_m": [
+    0.0,
+    0.0,
+    0.06
+  ],
   "wheel_mass_kg": 0.12,
   "wheel_axial_inertia_kg_m2": 0.00016,
-  "wheel_radial_inertia_kg_m2": 0.000085,
+  "wheel_radial_inertia_kg_m2": 8.5e-05,
   "reflected_inertia_kg_m2": 0.002,
-
   "_motor_law": "Blue 600 rpm cartridge through the 36T->72T reduction found at every corner in CAD, which matches HoloLib gearRatio 0.5. 300 rpm wheels, 1.30 m/s wheel surface speed, and an X-drive travels sqrt(2) times that: about 1.84 m/s free speed.",
   "nominal_voltage_v": 12.0,
   "supply_voltage_v": 12.0,
@@ -46,7 +117,6 @@
   "external_ratio": 2.0,
   "efficiency": 0.85,
   "bearing_drag_nm_per_rad_s": 0.001,
-
   "drive_friction": 0.9,
   "roller_friction": 0.035,
   "slip_speed_m_s": 0.12,
@@ -54,15 +124,14 @@
   "rolling_resistance": 0.012,
   "resistance_speed_m_s": 0.05,
   "collision_friction": 0.4,
-
-  "_mechanisms": "Lift numbers come from HoloLib LiftConfig: 12/84 gearing, 1.5 in spool, two blue motors. stage_multiplier 1.0 is what the team's measured 1750 mV hold voltage for a 2 kg carriage implies. travel_m and the claw numbers are estimates: measure them.",
+  "_mechanisms": "Linked program: two blue lift motors, direct drive, measured 0.28 inch spool radius. Green wrist motor with 12:60 gearing; code presets -40, +50 and +60 degrees. Absolute boot/tare orientation, travel and claw geometry remain provisional.",
   "mechanisms": {
     "lift": {
       "enabled": true,
       "motors": 2,
       "cartridge_rpm": 600,
-      "gear_ratio": 0.142857,
-      "spool_radius_m": 0.0381,
+      "gear_ratio": 1.0,
+      "spool_radius_m": 0.007112,
       "stage_multiplier": 1.0,
       "channels": 4,
       "travel_m": 0.85,
@@ -71,8 +140,16 @@
       "damping_n_s_m": 6.0,
       "hold_kp_v_per_m": 31.0,
       "hold_kd_v_per_m_s": 15.0,
-      "position_m": [0.0, -0.06, 0.12],
-      "size_m": [0.12, 0.1, 0.14]
+      "position_m": [
+        0.0,
+        -0.06,
+        0.12
+      ],
+      "size_m": [
+        0.12,
+        0.1,
+        0.14
+      ]
     },
     "claw": {
       "enabled": true,
@@ -83,40 +160,97 @@
       "efficiency": 0.8,
       "length_m": 0.15,
       "width_m": 0.13,
-      "min_angle_deg": -90,
-      "max_angle_deg": 0,
-      "start_angle_deg": -90,
-      "position_m": [0.0, 0.3, 0.02],
+      "min_angle_deg": -40,
+      "max_angle_deg": 60,
+      "start_angle_deg": -40,
+      "position_m": [
+        0.0,
+        0.3,
+        0.02
+      ],
       "_position_note": "The claw pivot must sit outside the chassis collision box or the mechanism jams against its own frame. Measure the real standoff and update this.",
-      "intake_reach_m": 0.1,
+      "intake_reach_m": 0.13,
       "hold_force_n": 60,
       "capacity": 1,
       "damping_nm_s": 0.35
     }
   },
-
   "_collision": "Box proxies only, never render meshes. The floor of the lowest box is 18 mm above the wheel contact plane; 21 low CAD components sit below it. See docs/BODY_MAPPING.md.",
   "collision_boxes": [
-    {"size_m": [0.409688, 0.443816, 0.14338], "position_m": [0.0, -0.019401, 0.04831]},
-    {"size_m": [0.30, 0.30, 0.3045], "position_m": [0.0, -0.02, 0.27225]}
+    {
+      "size_m": [
+        0.409688,
+        0.443816,
+        0.14338
+      ],
+      "position_m": [
+        0.0,
+        -0.019401,
+        0.04831
+      ]
+    },
+    {
+      "size_m": [
+        0.3,
+        0.3,
+        0.3045
+      ],
+      "position_m": [
+        0.0,
+        -0.02,
+        0.27225
+      ]
+    }
   ],
-
-  "_controls": "Matches HoloLib opcontrol: left stick Y forward, left stick X strafe, right stick X turn, field-centric on, with the team's drive curves and heading correction gains. See docs/DRIVER_SETUP.md.",
+  "_controls": "Keyboard by default; F2 enables controller detection. Robot-centric, heading correction off, matching linked driveControl. Keyboard always overrides active controller drive input.",
   "controls": {
-    "device": "auto",
-    "field_centric": true,
-    "movement_curve": {"deadband": 0.0394, "exponent": 1.01, "minimum_output": 0.0394},
-    "rotation_curve": {"deadband": 0.0394, "exponent": 1.028, "minimum_output": 0.0394},
-    "heading_hold": {"enabled": true, "kp": 0.15, "ki": 0.01, "kd": 0.01,
-                     "max_output_counts": 40, "tolerance_deg": 0.5, "settle_s": 0.15},
-    "forward": {"axis": "left_y", "invert": false},
-    "strafe": {"axis": "left_x", "invert": false},
-    "turn": {"axis": "right_x", "invert": false},
-    "buttons": {"brake": "b", "reset": "back", "pause": "start", "recenter": "y"}
+    "device": "keyboard",
+    "field_centric": false,
+    "movement_curve": {
+      "deadband": 0.0394,
+      "exponent": 1.01,
+      "minimum_output": 0.0394
+    },
+    "rotation_curve": {
+      "deadband": 0.0394,
+      "exponent": 1.028,
+      "minimum_output": 0.0394
+    },
+    "heading_hold": {
+      "enabled": false,
+      "kp": 0.15,
+      "ki": 0.01,
+      "kd": 0.01,
+      "max_output_counts": 40,
+      "tolerance_deg": 0.5,
+      "settle_s": 0.15
+    },
+    "forward": {
+      "axis": "left_y",
+      "invert": true
+    },
+    "strafe": {
+      "axis": "left_x",
+      "invert": false
+    },
+    "turn": {
+      "axis": "right_x",
+      "invert": false
+    },
+    "buttons": {
+      "brake": "x",
+      "reset": "back",
+      "pause": "start",
+      "recenter": "a",
+      "lift_up": "r1",
+      "lift_down": "r2",
+      "claw_up": "l1",
+      "claw_down": "l2",
+      "intake": "b",
+      "eject": "y"
+    }
   },
-
   "field_file": "field.json",
-
   "start_x_m": 0.0,
   "start_y_m": -1.2,
   "start_z_m": 0.04138,
@@ -125,13 +259,782 @@
   "control_period_s": 0.01,
   "contact_time_s": 0.01,
   "gravity_m_s2": 9.81,
-  "field_side_m": 3.6576,
-  "wall_height_m": 0.2,
+  "field_side_m": 3.5664,
+  "wall_height_m": 0.3353,
   "wall_thickness_m": 0.04,
-  "drive_keys": ["W", "S", "D", "A", "Q", "E"],
+  "drive_keys": [
+    "W",
+    "S",
+    "D",
+    "A",
+    "Q",
+    "E"
+  ],
   "input_scale": 1.0,
   "brake": true,
-
-  "provisional": ["mass_kg", "com_offset_m", "wheel_mass_kg", "efficiency", "drive_friction",
-                  "roller_friction", "rolling_resistance", "lift.travel_m", "claw.*", "field.*"]
+  "provisional": [
+    "mass_kg",
+    "com_offset_m",
+    "wheel_mass_kg",
+    "efficiency",
+    "drive_friction",
+    "roller_friction",
+    "rolling_resistance",
+    "lift.travel_m",
+    "claw.*",
+    "field.*",
+    "wrist_absolute_orientation",
+    "pin.mass_kg",
+    "cup.mass_kg",
+    "rollers.geometry"
+  ],
+  "_visuals": "CAD meshes packed per body by pack-cad-meshes.py --bodies, so the wheels rotate. They live in local-assets/, which is gitignored: regenerate with tools/pack-cad-meshes.py and tools/make-robot-profile.py if the CAD changes.",
+  "visual_meshes": [
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-00-00.stl",
+      "rgba": [
+        0.854993,
+        0.026241,
+        0.042311,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-00-01.stl",
+      "rgba": [
+        0.854993,
+        0.026241,
+        0.042311,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-00-02.stl",
+      "rgba": [
+        0.854993,
+        0.026241,
+        0.042311,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-01-00.stl",
+      "rgba": [
+        0.0185,
+        0.021219,
+        0.023153,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-01-01.stl",
+      "rgba": [
+        0.0185,
+        0.021219,
+        0.023153,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-01-02.stl",
+      "rgba": [
+        0.0185,
+        0.021219,
+        0.023153,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-02-00.stl",
+      "rgba": [
+        0.450786,
+        0.450786,
+        0.450786,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-03-00.stl",
+      "rgba": [
+        0.791298,
+        0.791298,
+        0.791298,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-03-01.stl",
+      "rgba": [
+        0.791298,
+        0.791298,
+        0.791298,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-03-02.stl",
+      "rgba": [
+        0.791298,
+        0.791298,
+        0.791298,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-04-00.stl",
+      "rgba": [
+        0.603827,
+        0.603827,
+        0.603827,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "wheel0",
+      "file": "local-assets/wheel0-04-00.stl",
+      "rgba": [
+        0.603827,
+        0.603827,
+        0.603827,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.116257037,
+        -0.129529466,
+        -0.014145389
+      ]
+    },
+    {
+      "body": "wheel1",
+      "file": "local-assets/wheel1-04-00.stl",
+      "rgba": [
+        0.603827,
+        0.603827,
+        0.603827,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        -0.112783078,
+        -0.129526899,
+        -0.014146096
+      ]
+    },
+    {
+      "body": "wheel2",
+      "file": "local-assets/wheel2-04-00.stl",
+      "rgba": [
+        0.603827,
+        0.603827,
+        0.603827,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.116254758,
+        0.126869815,
+        -0.014146097
+      ]
+    },
+    {
+      "body": "wheel3",
+      "file": "local-assets/wheel3-04-00.stl",
+      "rgba": [
+        0.603827,
+        0.603827,
+        0.603827,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        -0.112785358,
+        0.126872383,
+        -0.014145388
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-05-00.stl",
+      "rgba": [
+        0.051269,
+        0.051269,
+        0.051269,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-06-00.stl",
+      "rgba": [
+        0.552011,
+        0.760525,
+        0.896269,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-08-00.stl",
+      "rgba": [
+        0.132868,
+        0.132868,
+        0.132868,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-09-00.stl",
+      "rgba": [
+        0.074214,
+        0.074214,
+        0.074214,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "wheel0",
+      "file": "local-assets/wheel0-09-00.stl",
+      "rgba": [
+        0.074214,
+        0.074214,
+        0.074214,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.116257037,
+        -0.129529466,
+        -0.014145389
+      ]
+    },
+    {
+      "body": "wheel1",
+      "file": "local-assets/wheel1-09-00.stl",
+      "rgba": [
+        0.074214,
+        0.074214,
+        0.074214,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        -0.112783078,
+        -0.129526899,
+        -0.014146096
+      ]
+    },
+    {
+      "body": "wheel2",
+      "file": "local-assets/wheel2-09-00.stl",
+      "rgba": [
+        0.074214,
+        0.074214,
+        0.074214,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.116254758,
+        0.126869815,
+        -0.014146097
+      ]
+    },
+    {
+      "body": "wheel3",
+      "file": "local-assets/wheel3-09-00.stl",
+      "rgba": [
+        0.074214,
+        0.074214,
+        0.074214,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        -0.112785358,
+        0.126872383,
+        -0.014145388
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-10-00.stl",
+      "rgba": [
+        0.822786,
+        0.822786,
+        0.822786,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-11-00.stl",
+      "rgba": [
+        0.376262,
+        0.376262,
+        0.376262,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-12-00.stl",
+      "rgba": [
+        0.938686,
+        0.242281,
+        0.000304,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-13-00.stl",
+      "rgba": [
+        0.955973,
+        0.597202,
+        0.056128,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-14-00.stl",
+      "rgba": [
+        0.318547,
+        0.318547,
+        0.318547,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-15-00.stl",
+      "rgba": [
+        0.376262,
+        0.23074,
+        0.0,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-16-00.stl",
+      "rgba": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-17-00.stl",
+      "rgba": [
+        0.191202,
+        0.102242,
+        0.0,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-18-00.stl",
+      "rgba": [
+        0.000607,
+        0.208637,
+        0.760525,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-19-00.stl",
+      "rgba": [
+        0.337164,
+        0.62396,
+        0.846873,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-20-00.stl",
+      "rgba": [
+        0.947307,
+        0.036889,
+        0.036889,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-21-00.stl",
+      "rgba": [
+        0.000607,
+        0.000911,
+        1.0,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-22-00.stl",
+      "rgba": [
+        0.783538,
+        0.462077,
+        0.020289,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    },
+    {
+      "body": "chassis",
+      "file": "local-assets/chassis-23-00.stl",
+      "rgba": [
+        1.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        -0.001328542,
+        -0.014145742
+      ]
+    }
+  ],
+  "code_reference": {
+    "repository": "https://github.com/Omk-Anand/hololib-omkar",
+    "commit": "f02236e0a0f5424741f2f65c32065ef17ebd871a",
+    "file": "src/main.cpp",
+    "note": "Code-defined settings, not confirmation of measured hardware or absolute wrist boot orientation."
+  }
 }

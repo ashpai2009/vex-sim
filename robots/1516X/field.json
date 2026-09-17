@@ -2,82 +2,1444 @@
   "schema_version": 1,
   "game": "Override",
   "confirmed": false,
-  "notes": "Game piece shapes and sizes are measured from the 276-9250 components in the team's own STEP export and are marked confirmed. Piece masses, and EVERY structure, toggle, match loader and scoring zone position below, are a placeholder layout on a standard 12 ft field: they are NOT taken from the official field drawings. Replace them with the official appendix dimensions before using any scoring result. The simulator prints every unconfirmed element at startup.",
-  "field_side_m": 3.6576,
-
-  "_skills": "Driver skills: one robot, one alliance, against the clock. Confirm the official duration before using a run as a practice benchmark.",
-  "skills": {"duration_s": 60, "alliance": "red"},
-
+  "ruleset": "V5RC Override 2026-27 v2.0 geometry reference",
+  "notes": "Structures and initial layout reconstructed from official Appendix A engineering drawings (2026-04-27). The drawing uses a 3566.4 mm inside perimeter. Molded details and compound collision surfaces are approximations, not imported full-field CAD. Object masses, friction and robot measurements are provisional; full official scoring is not yet implemented. Match practice layout includes 37 starting Pins and 36 Cups; robot preloads are not automatically attached.",
+  "sources": [
+    "https://www.vexrobotics.com/override-manual",
+    "https://content.vexrobotics.com/docs/2026-2027/override/online-manual/assets/image/FieldElementLocations.png",
+    "https://content.vexrobotics.com/docs/2026-2027/override/online-manual/assets/image/ScoringObjectLocations.png"
+  ],
+  "field_side_m": 3.5664,
+  "skills": {
+    "duration_s": 60,
+    "alliance": "red"
+  },
   "piece_types": {
     "pin": {
-      "shape": "cylinder",
-      "radius_m": 0.0401,
-      "height_m": 0.0875,
+      "shape": "override_pin",
+      "radius_m": 0.04015,
+      "height_m": 0.165,
       "mass_kg": 0.06,
-      "com_fraction": 0.35,
-      "friction": 0.8,
-      "rgba": [0.11, 0.35, 0.78, 1],
+      "com_fraction": 0.5,
+      "friction": 0.65,
       "confirmed": false,
-      "_geometry_source": "276-9250-001, measured from CAD: 80.2 mm base diameter, 87.5 mm tall, tapering to 35 mm at the neck. Mass is a plastic-part estimate and is NOT measured.",
-      "_collision_note": "Modelled as a straight cylinder at the base diameter; the taper is not yet represented in collision."
+      "geometry_source": "PinSpecs.png: overall 165 mm, tip diameter 35.6 mm, flange diameter 80.3 mm"
     },
     "cup": {
-      "shape": "cylinder",
+      "shape": "override_cup",
       "radius_m": 0.0401,
-      "height_m": 0.086,
+      "height_m": 0.1645,
       "mass_kg": 0.045,
-      "com_fraction": 0.4,
-      "friction": 0.75,
-      "rgba": [0.85, 0.86, 0.88, 0.85],
+      "com_fraction": 0.5,
+      "friction": 0.65,
       "confirmed": false,
-      "_geometry_source": "276-9250-002, measured from CAD: 80.2 mm diameter at the rim tapering to 59 mm, 86 mm tall, hollow. Mass is a plastic-part estimate and is NOT measured."
+      "geometry_source": "CupSpecs.png: hollow ends, overall 164.5 mm, rim diameter 80.2 mm, waist diameter 59 mm"
     }
   },
-
   "pieces": [
-    {"type": "pin", "alliance": "blue", "position_m": [-0.9, 0.9, 0.0]},
-    {"type": "pin", "alliance": "blue", "position_m": [-0.6, 1.2, 0.0]},
-    {"type": "pin", "alliance": "blue", "position_m": [-1.2, 0.6, 0.0]},
-    {"type": "pin", "alliance": "red", "position_m": [0.9, -0.9, 0.0]},
-    {"type": "pin", "alliance": "red", "position_m": [0.6, -1.2, 0.0]},
-    {"type": "pin", "alliance": "red", "position_m": [1.2, -0.6, 0.0]},
-    {"type": "pin", "alliance": "blue", "position_m": [-0.3, 0.3, 0.0]},
-    {"type": "pin", "alliance": "red", "position_m": [0.3, -0.3, 0.0]},
-    {"type": "cup", "alliance": "", "position_m": [0.0, 0.6, 0.0]},
-    {"type": "cup", "alliance": "", "position_m": [0.0, -0.6, 0.0]},
-    {"type": "cup", "alliance": "", "position_m": [0.6, 0.0, 0.0]},
-    {"type": "cup", "alliance": "", "position_m": [-0.6, 0.0, 0.0]},
-    {"type": "cup", "alliance": "", "position_m": [0.9, 0.9, 0.0]},
-    {"type": "cup", "alliance": "", "position_m": [-0.9, -0.9, 0.0]}
+    {
+      "type": "pin",
+      "position_m": [
+        -1.1961,
+        0.5981,
+        0.06499999999999999
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -0.5981,
+        1.1961,
+        0.06499999999999999
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        0.5981,
+        -1.1961,
+        0.06499999999999999
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        1.1961,
+        -0.5981,
+        0.06499999999999999
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        0.0,
+        0.0,
+        0.1412
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -0.6783,
+        -1.7431,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -0.5981,
+        -1.7431,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -0.5179,
+        -1.7431,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -0.5981,
+        -1.7431,
+        0.0835
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        0.5179,
+        -1.7431,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        0.5981,
+        -1.7431,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        0.6783,
+        -1.7431,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        0.5981,
+        -1.7431,
+        0.0835
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -0.6783,
+        1.7431,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -0.5981,
+        1.7431,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -0.5179,
+        1.7431,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -0.5981,
+        1.7431,
+        0.0835
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        0.5179,
+        1.7431,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        0.5981,
+        1.7431,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        0.6783,
+        1.7431,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        0.5981,
+        1.7431,
+        0.0835
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -1.7431,
+        -0.6783,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -1.7431,
+        -0.5981,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -1.7431,
+        -0.5179,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -1.7431,
+        -0.5981,
+        0.0835
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -1.7431,
+        0.5179,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -1.7431,
+        0.5981,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -1.7431,
+        0.6783,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -1.7431,
+        0.5981,
+        0.0835
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        1.7431,
+        -0.6783,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        1.7431,
+        -0.5981,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        1.7431,
+        -0.5179,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        1.7431,
+        -0.5981,
+        0.0835
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        1.7431,
+        0.5179,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        1.7431,
+        0.5981,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        1.7431,
+        0.6783,
+        0
+      ],
+      "roll_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        1.7431,
+        0.5981,
+        0.0835
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -1.1961,
+        -1.1961,
+        0
+      ],
+      "roll_deg": 180
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -1.1961,
+        -1.1961,
+        0.0835
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -0.5981,
+        -0.5981,
+        0
+      ],
+      "roll_deg": 180
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -0.5981,
+        -0.5981,
+        0.0835
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        0.5981,
+        0.5981,
+        0
+      ],
+      "roll_deg": 180
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        0.5981,
+        0.5981,
+        0.0835
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        1.1961,
+        1.1961,
+        0
+      ],
+      "roll_deg": 180
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        1.1961,
+        1.1961,
+        0.0835
+      ],
+      "top_color": "yellow",
+      "bottom_color": "yellow",
+      "alliance": "",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -0.5981,
+        0.0,
+        0
+      ],
+      "roll_deg": 180
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -0.5981,
+        0.0,
+        0.0835
+      ],
+      "top_color": "red",
+      "bottom_color": "blue",
+      "alliance": "red",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        0.0,
+        -0.5981,
+        0
+      ],
+      "roll_deg": 180
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        0.0,
+        -0.5981,
+        0.0835
+      ],
+      "top_color": "red",
+      "bottom_color": "blue",
+      "alliance": "red",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        0.0,
+        0.5981,
+        0
+      ],
+      "roll_deg": 180
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        0.0,
+        0.5981,
+        0.0835
+      ],
+      "top_color": "blue",
+      "bottom_color": "red",
+      "alliance": "blue",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        0.5981,
+        0.0,
+        0
+      ],
+      "roll_deg": 180
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        0.5981,
+        0.0,
+        0.0835
+      ],
+      "top_color": "blue",
+      "bottom_color": "red",
+      "alliance": "blue",
+      "roll_deg": 0,
+      "heading_deg": 0
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -1.1961,
+        1.1961,
+        0
+      ],
+      "roll_deg": 180
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -1.2765,
+        1.1961,
+        0
+      ],
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "alliance": "red",
+      "roll_deg": 90,
+      "heading_deg": -90
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -1.1157,
+        1.1961,
+        0
+      ],
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "alliance": "blue",
+      "roll_deg": 90,
+      "heading_deg": 90
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -1.1961,
+        1.1157,
+        0
+      ],
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "alliance": "red",
+      "roll_deg": 90,
+      "heading_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -1.1961,
+        1.2765,
+        0
+      ],
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "alliance": "blue",
+      "roll_deg": 90,
+      "heading_deg": 180
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        -0.5981,
+        0.5981,
+        0
+      ],
+      "roll_deg": 180
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -0.6785,
+        0.5981,
+        0
+      ],
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "alliance": "red",
+      "roll_deg": 90,
+      "heading_deg": -90
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -0.5177,
+        0.5981,
+        0
+      ],
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "alliance": "blue",
+      "roll_deg": 90,
+      "heading_deg": 90
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -0.5981,
+        0.5177,
+        0
+      ],
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "alliance": "red",
+      "roll_deg": 90,
+      "heading_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        -0.5981,
+        0.6785,
+        0
+      ],
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "alliance": "blue",
+      "roll_deg": 90,
+      "heading_deg": 180
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        0.5981,
+        -0.5981,
+        0
+      ],
+      "roll_deg": 180
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        0.5177,
+        -0.5981,
+        0
+      ],
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "alliance": "red",
+      "roll_deg": 90,
+      "heading_deg": -90
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        0.6785,
+        -0.5981,
+        0
+      ],
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "alliance": "blue",
+      "roll_deg": 90,
+      "heading_deg": 90
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        0.5981,
+        -0.6785,
+        0
+      ],
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "alliance": "red",
+      "roll_deg": 90,
+      "heading_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        0.5981,
+        -0.5177,
+        0
+      ],
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "alliance": "blue",
+      "roll_deg": 90,
+      "heading_deg": 180
+    },
+    {
+      "type": "cup",
+      "position_m": [
+        1.1961,
+        -1.1961,
+        0
+      ],
+      "roll_deg": 180
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        1.1157,
+        -1.1961,
+        0
+      ],
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "alliance": "red",
+      "roll_deg": 90,
+      "heading_deg": -90
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        1.2765,
+        -1.1961,
+        0
+      ],
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "alliance": "blue",
+      "roll_deg": 90,
+      "heading_deg": 90
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        1.1961,
+        -1.2765,
+        0
+      ],
+      "top_color": "red",
+      "bottom_color": "yellow",
+      "alliance": "red",
+      "roll_deg": 90,
+      "heading_deg": 0
+    },
+    {
+      "type": "pin",
+      "position_m": [
+        1.1961,
+        -1.1157,
+        0
+      ],
+      "top_color": "blue",
+      "bottom_color": "yellow",
+      "alliance": "blue",
+      "roll_deg": 90,
+      "heading_deg": 180
+    }
   ],
-
   "structures": [
-    {"name": "match_loader_red", "shape": "box", "position_m": [1.55, 1.55, 0.14],
-     "size_m": [0.5, 0.5, 0.28], "heading_deg": 45, "rgba": [0.72, 0.16, 0.16, 1], "confirmed": false},
-    {"name": "match_loader_blue", "shape": "box", "position_m": [-1.55, -1.55, 0.14],
-     "size_m": [0.5, 0.5, 0.28], "heading_deg": 45, "rgba": [0.16, 0.28, 0.72, 1], "confirmed": false},
-    {"name": "centre_platform", "shape": "box", "position_m": [0.0, 0.0, 0.03],
-     "size_m": [0.6, 0.6, 0.06], "rgba": [0.55, 0.57, 0.6, 1], "confirmed": false}
+    {
+      "name": "goal_0",
+      "shape": "override_goal",
+      "position_m": [
+        -1.1961,
+        -0.5981,
+        0
+      ],
+      "size_m": [
+        0.1425,
+        0.1425,
+        0.0825
+      ],
+      "rgba": [
+        0.82,
+        0.055,
+        0.09,
+        1
+      ],
+      "confirmed": true
+    },
+    {
+      "name": "goal_1",
+      "shape": "override_goal",
+      "position_m": [
+        -0.5981,
+        -1.1961,
+        0
+      ],
+      "size_m": [
+        0.1425,
+        0.1425,
+        0.0825
+      ],
+      "rgba": [
+        0.82,
+        0.055,
+        0.09,
+        1
+      ],
+      "confirmed": true
+    },
+    {
+      "name": "goal_2",
+      "shape": "override_goal",
+      "position_m": [
+        0.5981,
+        1.1961,
+        0
+      ],
+      "size_m": [
+        0.1425,
+        0.1425,
+        0.0825
+      ],
+      "rgba": [
+        0.025,
+        0.46,
+        0.75,
+        1
+      ],
+      "confirmed": true
+    },
+    {
+      "name": "goal_3",
+      "shape": "override_goal",
+      "position_m": [
+        1.1961,
+        0.5981,
+        0
+      ],
+      "size_m": [
+        0.1425,
+        0.1425,
+        0.0825
+      ],
+      "rgba": [
+        0.025,
+        0.46,
+        0.75,
+        1
+      ],
+      "confirmed": true
+    },
+    {
+      "name": "goal_4",
+      "shape": "override_goal",
+      "position_m": [
+        -1.1961,
+        0.5981,
+        0
+      ],
+      "size_m": [
+        0.1425,
+        0.1425,
+        0.1465
+      ],
+      "rgba": [
+        0.12,
+        0.13,
+        0.14,
+        1
+      ],
+      "confirmed": true
+    },
+    {
+      "name": "goal_5",
+      "shape": "override_goal",
+      "position_m": [
+        -0.5981,
+        1.1961,
+        0
+      ],
+      "size_m": [
+        0.1425,
+        0.1425,
+        0.1465
+      ],
+      "rgba": [
+        0.12,
+        0.13,
+        0.14,
+        1
+      ],
+      "confirmed": true
+    },
+    {
+      "name": "goal_6",
+      "shape": "override_goal",
+      "position_m": [
+        0.5981,
+        -1.1961,
+        0
+      ],
+      "size_m": [
+        0.1425,
+        0.1425,
+        0.1465
+      ],
+      "rgba": [
+        0.12,
+        0.13,
+        0.14,
+        1
+      ],
+      "confirmed": true
+    },
+    {
+      "name": "goal_7",
+      "shape": "override_goal",
+      "position_m": [
+        1.1961,
+        -0.5981,
+        0
+      ],
+      "size_m": [
+        0.1425,
+        0.1425,
+        0.1465
+      ],
+      "rgba": [
+        0.12,
+        0.13,
+        0.14,
+        1
+      ],
+      "confirmed": true
+    },
+    {
+      "name": "goal_8",
+      "shape": "override_goal",
+      "position_m": [
+        0.0,
+        0.0,
+        0
+      ],
+      "size_m": [
+        0.1425,
+        0.1425,
+        0.2227
+      ],
+      "rgba": [
+        0.12,
+        0.13,
+        0.14,
+        1
+      ],
+      "confirmed": true
+    },
+    {
+      "name": "loader_0",
+      "shape": "override_loader",
+      "position_m": [
+        -1.7357,
+        -1.4926,
+        0
+      ],
+      "size_m": [
+        0.095,
+        0.1021,
+        0.365
+      ],
+      "heading_deg": -90,
+      "rgba": [
+        0.82,
+        0.055,
+        0.09,
+        1
+      ],
+      "confirmed": true
+    },
+    {
+      "name": "loader_1",
+      "shape": "override_loader",
+      "position_m": [
+        -1.7357,
+        1.4926,
+        0
+      ],
+      "size_m": [
+        0.095,
+        0.1021,
+        0.365
+      ],
+      "heading_deg": -90,
+      "rgba": [
+        0.82,
+        0.055,
+        0.09,
+        1
+      ],
+      "confirmed": true
+    },
+    {
+      "name": "loader_2",
+      "shape": "override_loader",
+      "position_m": [
+        1.7357,
+        -1.4926,
+        0
+      ],
+      "size_m": [
+        0.095,
+        0.1021,
+        0.365
+      ],
+      "heading_deg": 90,
+      "rgba": [
+        0.025,
+        0.46,
+        0.75,
+        1
+      ],
+      "confirmed": true
+    },
+    {
+      "name": "loader_3",
+      "shape": "override_loader",
+      "position_m": [
+        1.7357,
+        1.4926,
+        0
+      ],
+      "size_m": [
+        0.095,
+        0.1021,
+        0.365
+      ],
+      "heading_deg": 90,
+      "rgba": [
+        0.025,
+        0.46,
+        0.75,
+        1
+      ],
+      "confirmed": true
+    }
   ],
-
   "toggles": [
-    {"name": "toggle_red", "position_m": [1.0, 1.0, 0.0], "size_m": [0.22, 0.03, 0.26],
-     "axis": [1, 0, 0], "min_angle_deg": -55, "max_angle_deg": 55, "start_angle_deg": 0,
-     "mass_kg": 0.6, "damping_nm_s": 0.08, "rgba": [0.85, 0.2, 0.2, 1], "confirmed": false},
-    {"name": "toggle_blue", "position_m": [-1.0, -1.0, 0.0], "size_m": [0.22, 0.03, 0.26],
-     "axis": [1, 0, 0], "min_angle_deg": -55, "max_angle_deg": 55, "start_angle_deg": 0,
-     "mass_kg": 0.6, "damping_nm_s": 0.08, "rgba": [0.2, 0.35, 0.85, 1], "confirmed": false}
+    {
+      "name": "toggle_0",
+      "rotary": true,
+      "position_m": [
+        0.0,
+        -1.7832,
+        0.3353
+      ],
+      "size_m": [
+        0.6602,
+        0.0604,
+        0.0604
+      ],
+      "axis": [
+        1,
+        0,
+        0
+      ],
+      "min_angle_deg": -180,
+      "max_angle_deg": 180,
+      "start_angle_deg": 0,
+      "mass_kg": 0.4,
+      "damping_nm_s": 0.01,
+      "confirmed": false
+    },
+    {
+      "name": "toggle_1",
+      "rotary": true,
+      "position_m": [
+        1.7832,
+        0.0,
+        0.3353
+      ],
+      "size_m": [
+        0.6602,
+        0.0604,
+        0.0604
+      ],
+      "axis": [
+        0,
+        1,
+        0
+      ],
+      "min_angle_deg": -180,
+      "max_angle_deg": 180,
+      "start_angle_deg": 0,
+      "mass_kg": 0.4,
+      "damping_nm_s": 0.01,
+      "confirmed": false
+    },
+    {
+      "name": "toggle_2",
+      "rotary": true,
+      "position_m": [
+        0.0,
+        1.7832,
+        0.3353
+      ],
+      "size_m": [
+        0.6602,
+        0.0604,
+        0.0604
+      ],
+      "axis": [
+        1,
+        0,
+        0
+      ],
+      "min_angle_deg": -180,
+      "max_angle_deg": 180,
+      "start_angle_deg": 0,
+      "mass_kg": 0.4,
+      "damping_nm_s": 0.01,
+      "confirmed": false
+    },
+    {
+      "name": "toggle_3",
+      "rotary": true,
+      "position_m": [
+        -1.7832,
+        0.0,
+        0.3353
+      ],
+      "size_m": [
+        0.6602,
+        0.0604,
+        0.0604
+      ],
+      "axis": [
+        0,
+        1,
+        0
+      ],
+      "min_angle_deg": -180,
+      "max_angle_deg": 180,
+      "start_angle_deg": 0,
+      "mass_kg": 0.4,
+      "damping_nm_s": 0.01,
+      "confirmed": false
+    }
   ],
-
   "scoring_zones": [
-    {"name": "red_goal", "alliance": "red", "position_m": [1.35, -1.35, 0.15],
-     "size_m": [0.7, 0.7, 0.3], "rgba": [0.85, 0.2, 0.2, 0.22],
-     "points": {"pin": 3, "cup": 2}, "confirmed": false},
-    {"name": "blue_goal", "alliance": "blue", "position_m": [-1.35, 1.35, 0.15],
-     "size_m": [0.7, 0.7, 0.3], "rgba": [0.2, 0.35, 0.85, 0.22],
-     "points": {"pin": 3, "cup": 2}, "confirmed": false},
-    {"name": "centre_stack", "alliance": "", "position_m": [0.0, 0.0, 0.16],
-     "size_m": [0.6, 0.6, 0.2], "rgba": [0.3, 0.75, 0.35, 0.22],
-     "points": {"pin": 1, "cup": 1}, "confirmed": false}
+    {
+      "name": "goal_0",
+      "alliance": "red",
+      "position_m": [
+        -1.1961,
+        -0.5981,
+        0.1225
+      ],
+      "size_m": [
+        0.08,
+        0.08,
+        0.16
+      ],
+      "rgba": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "points": {
+        "pin": 5
+      },
+      "confirmed": false
+    },
+    {
+      "name": "goal_1",
+      "alliance": "red",
+      "position_m": [
+        -0.5981,
+        -1.1961,
+        0.1225
+      ],
+      "size_m": [
+        0.08,
+        0.08,
+        0.16
+      ],
+      "rgba": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "points": {
+        "pin": 5
+      },
+      "confirmed": false
+    },
+    {
+      "name": "goal_2",
+      "alliance": "blue",
+      "position_m": [
+        0.5981,
+        1.1961,
+        0.1225
+      ],
+      "size_m": [
+        0.08,
+        0.08,
+        0.16
+      ],
+      "rgba": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "points": {
+        "pin": 5
+      },
+      "confirmed": false
+    },
+    {
+      "name": "goal_3",
+      "alliance": "blue",
+      "position_m": [
+        1.1961,
+        0.5981,
+        0.1225
+      ],
+      "size_m": [
+        0.08,
+        0.08,
+        0.16
+      ],
+      "rgba": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "points": {
+        "pin": 5
+      },
+      "confirmed": false
+    },
+    {
+      "name": "goal_4",
+      "alliance": "",
+      "position_m": [
+        -1.1961,
+        0.5981,
+        0.1865
+      ],
+      "size_m": [
+        0.08,
+        0.08,
+        0.16
+      ],
+      "rgba": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "points": {
+        "pin": 5
+      },
+      "confirmed": false
+    },
+    {
+      "name": "goal_5",
+      "alliance": "",
+      "position_m": [
+        -0.5981,
+        1.1961,
+        0.1865
+      ],
+      "size_m": [
+        0.08,
+        0.08,
+        0.16
+      ],
+      "rgba": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "points": {
+        "pin": 5
+      },
+      "confirmed": false
+    },
+    {
+      "name": "goal_6",
+      "alliance": "",
+      "position_m": [
+        0.5981,
+        -1.1961,
+        0.1865
+      ],
+      "size_m": [
+        0.08,
+        0.08,
+        0.16
+      ],
+      "rgba": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "points": {
+        "pin": 5
+      },
+      "confirmed": false
+    },
+    {
+      "name": "goal_7",
+      "alliance": "",
+      "position_m": [
+        1.1961,
+        -0.5981,
+        0.1865
+      ],
+      "size_m": [
+        0.08,
+        0.08,
+        0.16
+      ],
+      "rgba": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "points": {
+        "pin": 5
+      },
+      "confirmed": false
+    },
+    {
+      "name": "goal_8",
+      "alliance": "",
+      "position_m": [
+        0.0,
+        0.0,
+        0.2627
+      ],
+      "size_m": [
+        0.08,
+        0.08,
+        0.16
+      ],
+      "rgba": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "points": {
+        "pin": 5
+      },
+      "confirmed": false
+    }
   ]
 }
