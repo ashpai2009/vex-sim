@@ -87,7 +87,7 @@ int main(int argc,char** argv){
     if(!r.window)throw std::runtime_error("Could not create OpenGL window");
     glfwMakeContextCurrent(r.window);glfwSwapInterval(1);glfwSetWindowUserPointer(r.window,&a);
     glfwSetKeyCallback(r.window,key_callback);glfwSetCursorPosCallback(r.window,cursor_callback);glfwSetScrollCallback(r.window,scroll_callback);
-    mjv_makeScene(sim.model(),&r.scene,1000);mjr_makeContext(sim.model(),&r.context,mjFONTSCALE_150);
+    mjv_makeScene(sim.model(),&r.scene,5000);mjr_makeContext(sim.model(),&r.context,mjFONTSCALE_150);
     std::cout<<"INFO: MuJoCo "<<mj_versionString()<<" | "<<sim.config().name<<'\n'
       <<"Drive keys from profile; P/Space pause, N step, R reset, B coast/brake, O overhead, C orbit, F third-person/recenter, V support shapes, Esc quit\n";
     double previous=glfwGetTime(),fps_start=previous;int frames=0;bool smoke_checked=false;
