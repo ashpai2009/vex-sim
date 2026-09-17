@@ -4,7 +4,7 @@ The goal is realistic, measurable drive response. V0 is a physically motivated m
 
 ## Coordinates and units
 
-SI throughout: meters, kg, seconds, radians, N, N·m, V. World/body at zero yaw: +X right, +Y forward, +Z up. Positive yaw is counterclockwise viewed from above (nose turns toward -X). Wheel rolling direction is unit vector d; positive wheel angular velocity means positive rim speed along d. Axle a = (d.y, -d.x, 0). CSV headings are radians; display converts explicitly to degrees. External ratio G means motor-output revolutions per wheel revolution, so speed is divided by G and torque multiplied by G.
+SI throughout: meters, kg, seconds, radians, N, N·m, V. World/body at zero yaw: +X right, +Y forward, +Z up. Positive yaw is counterclockwise viewed from above (nose turns toward -X). Wheel rolling direction is unit vector d; positive wheel angular velocity means positive rolling speed along d (bottom surface velocity is opposite d). Axle a = (-d.y, d.x, 0). CSV headings are radians; display converts explicitly to degrees. External ratio G means motor-output revolutions per wheel revolution, so speed is divided by G and torque multiplied by G.
 
 ## Bodies and integration
 

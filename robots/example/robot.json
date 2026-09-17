@@ -11,6 +11,7 @@
   "wheel_mass_kg": 0.12,
   "wheel_axial_inertia_kg_m2": 0.00016,
   "wheel_radial_inertia_kg_m2": 0.000085,
+  "reflected_inertia_kg_m2": 0.002,
   "wheel_offset_z_m": -0.06,
   "timestep_s": 0.002,
   "control_period_s": 0.01,

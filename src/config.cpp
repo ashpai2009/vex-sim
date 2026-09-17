@@ -17,6 +17,7 @@ void Config::validate() const {
 #define POS(key) positive(key, #key)
   POS(mass_kg); POS(width_m); POS(length_m); POS(height_m); POS(wheel_radius_m); POS(wheel_width_m);
   POS(wheel_mass_kg); POS(wheel_axial_inertia_kg_m2); POS(wheel_radial_inertia_kg_m2);
+  POS(reflected_inertia_kg_m2);
   POS(timestep_s); POS(control_period_s); POS(contact_time_s); POS(gravity_m_s2);
   POS(field_side_m); POS(wall_height_m); POS(wall_thickness_m);
   POS(nominal_voltage_v); POS(supply_voltage_v); POS(free_speed_rpm); POS(stall_torque_nm);
@@ -67,6 +68,7 @@ Config load_config(const std::filesystem::path& path) {
 #define GET(key) c.key = j.at(#key).get<double>()
     GET(mass_kg); GET(width_m); GET(length_m); GET(height_m); GET(wheel_radius_m); GET(wheel_width_m);
     GET(wheel_mass_kg); GET(wheel_axial_inertia_kg_m2); GET(wheel_radial_inertia_kg_m2);
+    GET(reflected_inertia_kg_m2);
     GET(wheel_offset_z_m); GET(timestep_s); GET(control_period_s); GET(contact_time_s); GET(gravity_m_s2);
     GET(field_side_m); GET(wall_height_m); GET(wall_thickness_m); GET(collision_friction);
     GET(nominal_voltage_v); GET(supply_voltage_v); GET(free_speed_rpm); GET(stall_torque_nm);

@@ -11,6 +11,7 @@ struct Config {
   std::string name;
   double mass_kg{}, width_m{}, length_m{}, height_m{}, wheel_radius_m{}, wheel_width_m{};
   double wheel_mass_kg{}, wheel_axial_inertia_kg_m2{}, wheel_radial_inertia_kg_m2{};
+  double reflected_inertia_kg_m2{};
   double wheel_offset_z_m{}, timestep_s{}, control_period_s{}, contact_time_s{};
   double gravity_m_s2{}, field_side_m{}, wall_height_m{}, wall_thickness_m{}, collision_friction{};
   double nominal_voltage_v{}, supply_voltage_v{}, free_speed_rpm{}, stall_torque_nm{};
