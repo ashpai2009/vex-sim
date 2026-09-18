@@ -24,9 +24,9 @@
       "friction": 0.65,
       "confirmed": false,
       "geometry_source": "PinSpecs.png: overall 165 mm, tip diameter 35.6 mm, flange diameter 80.3 mm",
-      "rolling_friction": 0.01,
+      "rolling_friction": 0.03,
       "torsional_friction": 0.01,
-      "_friction_note": "Provisional foam-contact estimate, not hardware calibration. Rolling friction is a length in metres; 0.01 applies to broad side contacts. Pin tip rolling friction is 0.001 to avoid an artificial standing torque that prevents toppling. Fit against real slide, roll and tilt measurements.",
+      "_friction_note": "Provisional foam-contact estimate, not hardware calibration. Broad-side rolling friction is 0.03 m: a full-field settling probe at 0.01/0.02 left 20 loose Pins jittering, whereas 0.03 settled all pieces without increasing sleep tolerance. Pin tip rolling friction stays 0.001 m, so unsupported Pins still topple beyond their geometric balance angle. Fit these separate surfaces against real roll/slide/tilt measurements.",
       "tip_rolling_friction": 0.001
     },
     "cup": {
@@ -38,9 +38,9 @@
       "friction": 0.65,
       "confirmed": false,
       "geometry_source": "CupSpecs.png: hollow ends, overall 164.5 mm, rim diameter 80.2 mm, waist diameter 59 mm",
-      "rolling_friction": 0.01,
+      "rolling_friction": 0.03,
       "torsional_friction": 0.01,
-      "_friction_note": "Provisional foam-contact estimate, not hardware calibration. Rolling friction is a length in metres; 0.01 applies to broad side contacts. Pin tip rolling friction is 0.001 to avoid an artificial standing torque that prevents toppling. Fit against real slide, roll and tilt measurements."
+      "_friction_note": "Provisional broad-side rolling friction 0.03 m; Cup shell/web dimensions, mass and material friction need real drop/roll/nesting measurements. This foam-contact estimate is not hardware calibration."
     }
   },
   "pieces": [

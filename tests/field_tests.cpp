@@ -73,6 +73,16 @@ int main(int argc, char** argv) {
       for(const auto& t:c.field.toggles)require(mj_name2id(m,mjOBJ_JOINT,(t.name+"_hinge").c_str())>=0,"Toggle has independent rotary state");
       require(sim.match_stock(0,false)==11&&sim.match_stock(0,true)==10&&sim.match_stock(2,false)==11&&sim.match_stock(2,true)==10,"finite alliance stock is present");
     });
+    test("full Override preset settles loose pieces without freezing legitimate motion", [&] {
+      auto c=load_config(argv[1]);c.has_field=true;
+      c.field=load_field(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/field.json");
+      c.field_side_m=c.field.field_side_m;c.start_y_m=-1.2;Simulation sim(c);
+      for(int i=0;i<5000;++i)sim.step({});
+      for(size_t i=0;i<c.field.pieces.size();++i){
+        const int b=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(i)).c_str());
+        require(sim.data()->body_awake[b]==mjS_ASLEEP,"stationary starting objects and reserve stock settle naturally");
+      }
+    });
     test("game pieces load as free bodies and rest on the floor", [&] {
       Simulation sim(load_config(write_profile(field_json(0.6, 0), "")));
       for (int i = 0; i < 500; ++i) sim.step({});
@@ -432,7 +442,7 @@ int main(int argc, char** argv) {
     test("narrow Pin ends topple beyond their balance angle despite side rolling drag", [&] {
       const std::string field=R"({"schema_version":1,"game":"Override",
         "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,
-          "rolling_friction":0.01,"tip_rolling_friction":0.001}},
+          "rolling_friction":0.03,"tip_rolling_friction":0.001}},
         "pieces":[{"type":"pin","position_m":[0.9,0.9,0]}]})";
       for(double tilt:{10.,16.}) {
         Simulation sim(load_config(write_profile(field,"")));auto* d=sim.render_data();const auto* m=sim.model();
