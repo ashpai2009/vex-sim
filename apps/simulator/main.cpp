@@ -1,6 +1,7 @@
 #include "vexsim/simulation.hpp"
 #include "vexsim/chase_camera.hpp"
 #include "vexsim/driver.hpp"
+#include "vexsim/v5_input.hpp"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -57,8 +58,11 @@ struct App {
   double skills_remaining_s{}, best_score{};
   double mouse_x{}, mouse_y{}, accumulator{}, lag_s{}, fps{};
   vexsim::DriverInput driver;
-  explicit App(vexsim::Simulation& simulation)
+  std::unique_ptr<vexsim::V5SerialInput> v5;
+  vexsim::V5Frame v5_frame;
+  explicit App(vexsim::Simulation& simulation,const std::string& v5_port="")
     : sim(simulation), chase(simulation.config().camera), driver(simulation.config()) {
+    if(!v5_port.empty())v5=std::make_unique<vexsim::V5SerialInput>(v5_port);
     paused=sim.config().cad_preview;keyboard_only=sim.config().controls.device=="keyboard";
     mjv_defaultCamera(&camera); mjv_defaultOption(&options); chase.recenter(sim.state());camera=chase.view();options.geomgroup[3]=0;
   }
@@ -93,7 +97,7 @@ struct App {
   int pad{-1};                       // Active gamepad slot, or -1 for keyboard.
   GLFWgamepadstate previous_pad{};
   bool find_pad(){
-    if(keyboard_only){pad=-1;return false;}
+    if(keyboard_only||v5){pad=-1;return false;}
     for(int id=GLFW_JOYSTICK_1;id<=GLFW_JOYSTICK_LAST;++id)
       if(glfwJoystickIsGamepad(id)){pad=id;return true;}
     pad=-1;return false;
@@ -146,6 +150,17 @@ struct App {
           if(!buttons[i]&&!buttons[i+1]){buttons[i]=pad_buttons[i];buttons[i+1]=pad_buttons[i+1];}
       } else pad=-1;
     }
+    if(v5) {
+      v5_frame=v5->poll(glfwGetTime());
+      if(!keyboard_only) {
+        const auto& c=sim.config().controls;
+        axes=vexsim::select_driver_axes(axes,{vexsim::v5_axis(v5_frame,c.forward),vexsim::v5_axis(v5_frame,c.strafe),vexsim::v5_axis(v5_frame,c.turn)});
+        const auto b=vexsim::v5_mechanisms(v5_frame,c);
+        const std::array<bool,8> hardware{b.lift_up,b.lift_down,b.claw_up,b.claw_down,b.intake,b.eject,b.grip,b.release};
+        for(size_t i=0;i<buttons.size();i+=2)
+          if(!buttons[i]&&!buttons[i+1]){buttons[i]=hardware[i];buttons[i+1]=hardware[i+1];}
+      }
+    }
     auto command=driver.shape(axes[0],axes[1],axes[2],sim.state(),dt);
     const auto m=vexsim::mechanism_command(sim.config().controls,{buttons[0],buttons[1],buttons[2],buttons[3],
       buttons[4],buttons[5],buttons[6],buttons[7]});
@@ -191,9 +206,14 @@ struct Resources {
 int main(int argc,char** argv){
   try {
     if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--smoke|--smoke-field|--skills] [--high-quality] [--serial-physics] [--show-smoke]");
+    std::string v5_port;
     bool smoke_field=false,smoke=false,skills_mode=false,high_quality=false,serial_physics=false,show_smoke=false;
     for(int i=2;i<argc;++i){const std::string arg=argv[i];
-      if(arg=="--smoke")smoke=true;
+      if(arg=="--v5-port"){
+        if(++i>=argc)throw std::runtime_error("--v5-port requires the Brain user serial tty; see docs/V5_CONTROLLER.md");
+        v5_port=argv[i];
+      }
+      else if(arg=="--smoke")smoke=true;
       else if(arg=="--smoke-field"){smoke=true;smoke_field=true;}
       else if(arg=="--skills")skills_mode=true;
       else if(arg=="--high-quality")high_quality=true;
@@ -201,7 +221,7 @@ int main(int argc,char** argv){
       else if(arg=="--show-smoke")show_smoke=true;
       else throw std::runtime_error("Unknown option: "+arg);
     }
-    vexsim::Simulation sim(vexsim::load_config(argv[1]));App a(sim);Resources r;a.effects=high_quality;
+    vexsim::Simulation sim(vexsim::load_config(argv[1]));App a(sim,v5_port);Resources r;a.effects=high_quality;
     glfwSetErrorCallback([](int code,const char* message){std::cerr<<"GLFW "<<code<<": "<<message<<'\n';});
     if(!glfwInit())throw std::runtime_error("GLFW initialization failed; run from a macOS desktop session");
     mjcb_time=glfwGetTime;

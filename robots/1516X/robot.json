@@ -266,7 +266,7 @@
     },
     "turn": {
       "axis": "right_x",
-      "invert": false
+      "invert": true
     },
     "buttons": {
       "lift_up": "r1",
@@ -284,7 +284,8 @@
     },
     "_source": "Team-confirmed mapping: R1/R2 lift, L1 parallel, L2 perpendicular, L1+L2 match-loading (+10 degrees). Y intakes floor and claw; B ejects both. Rear Toggle wheels share the floor intake drive.",
     "wrist_presets": true,
-    "coupled_intakes": true
+    "coupled_intakes": true,
+    "_turn_note": "Simulator positive yaw is counterclockwise. Right stick toward the right must turn clockwise; invert positive stick X for this coordinate convention."
   },
   "field_file": "field.json",
   "start_x_m": 0.0,
