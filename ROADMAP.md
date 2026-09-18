@@ -35,7 +35,8 @@ Commit and push after each completed subtask, including documentation, camera be
 - [x] Fix idle-gamepad keyboard interference and report focus/commands.
 - [x] Map fixed/middle/final paired rails and the complete wrist/claw hardware to connected bodies; verify 776 component transforms, 101 engagement poses and native motor-driven render poses.
 - [x] Implement confirmed L1/L2 three-state wrist and R1/R2 lift, shared Y/B intake/eject, floor interlocks and separate free-body Pin/Cup capacity.
-- [x] Implement V5 Controller→Brain USB serial input, controller-only bridge firmware and watchdog tests; hardware verification remains open.
+- [x] Direct Controller→Mac USB HID input, automatic detection, live connection checker, all twelve hardware button mappings, timestamp watchdog and native tests. Verify physical reconnect and end-to-end latency on hardware.
+- [x] Optional V5 Controller→Brain USB serial input, controller-only bridge firmware and watchdog tests; Brain/radio hardware verification remains open.
 - [x] Refine paired rail /round aperture contacts, shaft-side Cup seat, narrow-tip tipping and hollow Cup inertia; check actual payload carrying and physical release.
 - [x] Simplify HUD with paged controls /optional telemetry, continuous POV cycling and actual-CAD default launcher; measure repeated native timings.
 - [ ] Tighten lower frame contact proxies and validate complete low/middle/high Goal placement and four-pair reach against the real robot.

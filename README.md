@@ -12,7 +12,8 @@ From this repository:
 ./sim hq              # full Retina rendering and lighting effects
 ./sim example         # explicitly choose the example robot
 ./sim preview         # static CAD inspection, driving disabled
-./sim test            # build and run all nine native suites
+./sim controller      # check direct V5 Controller USB inputs
+./sim test            # build and run all ten native suites
 ./sim smoke           # automatic native rendering/motion/reset check
 ./sim audit /tmp/poses # five motor-driven lift/wrist pose captures
 ./sim bench --runs 3 --variant= --variant=--serial-physics
@@ -33,18 +34,14 @@ The default balanced graphics setting keeps every CAD triangle, reduces framebuf
 | O | Follow → overhead → orbit → follow, continuously |
 | F, C, mouse | Recenter follow, field orbit, drag/scroll to look/zoom |
 | F1, Tab | Open controls; switch robot and field/camera pages |
-| F2, F3, F4, V | Keyboard/gamepad detection, lighting, telemetry, collision proxies |
+| F2, F3, F4, V | Keyboard/controller detection, lighting, telemetry, collision proxies |
 | P/Space, N, R, B | Pause/resume, paused step, reset, brake/coast |
 | 1–4, 5–8 | Insert finite practice match loads; raise/lower Loaders |
 | M, comma | Choose Pin/Cup; flip next load |
 
-1516X defaults to automatic gamepad detection; held keyboard input takes priority. A compatible GLFW gamepad uses R1/R2 for the lift, L1/L2 for wrist presets, L1+L2 for +10°, and Y/B for both intakes. A real V5 Controller uses the [Brain USB bridge](docs/V5_CONTROLLER.md):
+1516X automatically detects a real **V5 Controller connected directly to the Mac by micro USB**. Turn the Controller on and run `./sim`; the HUD shows **V5 USB connected**. No Brain or firmware upload is needed. Use `./sim controller` for an input-only connection check. Held keyboard input takes priority; F2 selects keyboard-only or automatic input.
 
-```sh
-./sim --v5-port /dev/cu.usbmodemYOUR_USER_PORT
-```
-
-The bridge includes controller-only PROS firmware, validated serial framing and a disconnect watchdog. Hardware verification is pending; do not confuse the Brain User port with other serial ports.
+Controller controls are R1/R2 lift, L1 parallel wrist, L2 perpendicular, L1+L2 +10° match-loading, Y/B both intakes, left stick translation and right X rotation. X toggles brake/coast; A recenters the camera. All twelve physical buttons and the left-forward/right-right stick directions were verified with a connected V5 Controller on this Mac. See [Controller setup](docs/V5_CONTROLLER.md) for troubleshooting and the optional Brain serial bridge. Compatible GLFW gamepads remain supported.
 
 ## Robot and field behavior
 

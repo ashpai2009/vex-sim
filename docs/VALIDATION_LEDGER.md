@@ -15,7 +15,7 @@ Tested physical code/profile revision: `f133304` (paired CAD rail contacts and p
 | Profile | `robots/1516X/robot.json`, full Override field, 2 physics workers |
 | CAD pack | ignored `local-assets/articulated-v3`, 70 batches, 776 components, 23 colors, 1,847,127 triangles |
 
-The source STEP and generated meshes remain local/ignored. Hardware inputs have not been verified with a connected V5 Controller/Brain. V5 bridge parser/PTY checks and the earlier local team-SDK firmware syntax check passed; no hardware firmware was uploaded.
+The source STEP and generated meshes remain local/ignored. Direct V5 Controller USB inputs have since been verified as recorded below. The optional Brain/radio input path remains unverified. V5 bridge parser/PTY checks and the earlier local team-SDK firmware syntax check passed; no hardware firmware was uploaded.
 
 ## Final automated evidence
 
@@ -79,4 +79,13 @@ Reproduce with `./sim bench --runs 3 --variant= --variant=--serial-physics`. His
 
 ## Remaining limits
 
-Real mass/COM/inertia, material/impact behavior, plastic/rubber flexibility, motor firmware response, loaded guiding/seating and ejection, cascade ratio/travel and rear chain ratio need measured calibration. The lower chassis proxies remain broad and complete Goal approach/four-pair placement is unverified. Official scoring/match phases/Skills layout, Toggle seating physics, real V5 hardware/latency, exact EKF/sensor delay, bot configuration UI and team-code editor remain future work. Public guides and the ignored local Claude plan distinguish implemented model behavior from these open tasks.
+Real mass/COM/inertia, material/impact behavior, plastic/rubber flexibility, motor firmware response, loaded guiding/seating and ejection, cascade ratio/travel and rear chain ratio need measured calibration. The lower chassis proxies remain broad and complete Goal approach/four-pair placement is unverified. Official scoring/match phases/Skills layout, Toggle seating physics, Brain/radio verification, direct USB reconnect acceptance/input latency, exact EKF/sensor delay, bot configuration UI and team-code editor remain future work. Public guides and the ignored local Claude plan distinguish implemented model behavior from these open tasks.
+
+## Direct V5 USB follow-up — September 18
+
+- `177ad25`: input-only macOS HID reader, timestamp watchdog and decoder tests. `e0a8266`: all twelve button mappings verified using ordered physical presses; no Brain was connected or firmware uploaded.
+- Connected hardware descriptor: VEX Robotics V5 Controller, VID/PID 2888:0503, joystick usage 1:4, eight-byte report ID 1. Centered axes read 127; left-forward decreases the left Y byte, and right-right increases right X.
+- Native HID checker: 14,997 accepted reports over 120 seconds, approximately 125 Hz. Live X/A and Up/Down/Left/Right reports matched physical presses; first probe confirmed L1/L2/R1/R2/Y/B. Physical unplug/reconnect transitions were not observed in the recorded run.
+- Ten native suites pass (33.52 s); the expanded final USB mapping suite separately passes after adding the last six mappings. Physics/profile geometry is unchanged.
+- Full-CAD minimum-window smoke passes with direct USB active: 1.05668 m force-driven motion, pause/step/reset and rendered **V5 USB connected**. The added help row initially exceeded MuJoCo's 500-character overlay limit; help was compacted and visually rechecked before integration was committed.
+- Receiver reconnection/watchdog are automated checks. Physical reconnect recovery, sustained interactive Controller driving and input-to-render latency remain acceptance work. Hidden smoke timing during this input/debugging pass is not a new performance benchmark.

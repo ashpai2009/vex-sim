@@ -1,6 +1,6 @@
 # Validation workflow
 
-The current build is tested on Intel macOS with Apple Clang 15, CMake 3.15.5, MuJoCo 3.4.0 and GLFW 3.4. Apple Silicon execution and physical V5 hardware have not been verified locally. See [validation ledger](VALIDATION_LEDGER.md) for revision-specific evidence and timings.
+The current build is tested on Intel macOS with Apple Clang 15, CMake 3.15.5, MuJoCo 3.4.0 and GLFW 3.4. Apple Silicon execution and Brain/radio input remain unverified; direct V5 Controller USB inputs were verified on this Intel Mac. See [validation ledger](VALIDATION_LEDGER.md) for revision-specific evidence and timings.
 
 ## Native regression suites
 
@@ -52,7 +52,7 @@ The staged full-field cycle moves one existing loose Pin to the intake before co
 
 The timestep helper removes private render-only meshes, preserves the 100 Hz controller and checks the same full-field cycle at 2/1/0.5 ms. It rejects nonfinite traces and >20 mm /2° chassis or carry differences. The pose audit drives lower/middle/full-parallel/full-match-load/lower states and checks intermediate deployment before capturing native framebuffers.
 
-Smoke verifies rendering, force-driven displacement, pause, step and reset. `--controls` also exercises the minimum 760×560 window; HQ smoke checks Retina layout. Smoke runs are hidden unless `--show-smoke` is supplied. The framebuffer is `/private/tmp/vex-sim-smoke.ppm`, captured from the application itself. Human keyboard/controller feel and input-to-motion latency still need hardware/user validation.
+Smoke verifies rendering, force-driven displacement, pause, step and reset. `--controls` also exercises the minimum 760×560 window; HQ smoke checks Retina layout. Smoke runs are hidden unless `--show-smoke` is supplied. The framebuffer is `/private/tmp/vex-sim-smoke.ppm`, captured from the application itself. Direct V5 USB input discovery and all twelve physical button mappings were verified; human driving feel, physical reconnect recovery and input-to-motion latency still need acceptance checks.
 
 ## Performance and accuracy limits
 
@@ -63,3 +63,7 @@ Smoke verifies rendering, force-driven displacement, pause, step and reset. `--c
 Run sequentially on an otherwise idle host. The helper reports repeated warm frame/graphics/physics/copy median ranges and p95; it rejects failed routes or too few frames. Hidden automated timing does not guarantee visible-window FPS, GPU time or input latency. Balanced and HQ share full geometry and physical cadence; graphics effects/Retina can be expensive on this host.
 
 Official scoring/Skills/match phases, a complete drive-to-Goal placement route, tighter lower-frame proxies, calibrated motors/materials, flexible plastic/rubber and real sensor/controller timing remain incomplete. `pickup` is a simple heuristic planner and can be blocked by a Cup/Goal cluster; it is not proof that all starting Pins are accessible to its route. Independent real-robot validation is the next accuracy gate, described in [calibration](CALIBRATION.md).
+
+## Direct V5 Controller USB checks
+
+Run `./sim controller 60` without a Brain or private CAD. Check stick values, L1/L2/R1/R2/Y/B and X/A/D-pad, then unplug/reconnect. The `v5-usb` native suite validates the report decoder, command mappings, timestamp ordering, unchanged-report heartbeat, disconnect and 200 ms watchdog. The default `./sim` smoke HUD was visually checked with **V5 USB connected** at 760×560; direct input is discovered automatically, while `--v5-port` explicitly selects the older Brain serial bridge. Actual input-to-render latency is not inferred from report rate.

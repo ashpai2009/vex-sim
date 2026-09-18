@@ -24,9 +24,11 @@ P/Space pauses, N steps while paused, R resets and Esc exits. V shows collision 
 
 ## Actual V5 controller
 
-A real V5 Controller is not a standard GLFW USB gamepad. The implemented path is paired Controller → V5 Brain radio → Brain USB User port. The [bridge guide](V5_CONTROLLER.md) includes controller-only PROS firmware, build/upload instructions and serial framing. Launch with `./sim --v5-port /dev/cu.usbmodemYOUR_USER_PORT`. Invalid, disconnected or stale frames neutralize commands within 200 ms. No physical controller/Brain has been verified on this host.
+Connect the powered-on V5 Controller directly to the Mac with a micro-USB data cable and run `./sim`. The native HID reader discovers it automatically; the HUD shows **V5 USB connected**. No Brain, firmware upload or serial port is required. Run `./sim controller` for a live input-only check. See the [Controller guide](V5_CONTROLLER.md) for macOS troubleshooting and verification evidence. All twelve physical buttons were verified on the connected Controller.
 
-For ordinary GLFW gamepads the profile includes X brake, A recenter, Back reset and Start pause. Serial bridge input currently maps drive and mechanism controls; serial edge shortcuts remain future work. Controller USB alone needs a separate documented UserFifo adapter.
+Direct V5 input uses the same profile bindings and command shaping as keyboard/gamepad driving. X toggles brake/coast and A recenters the camera. F2 selects keyboard-only/automatic input. Disconnect and 200 ms report timeout neutralize Controller requests; the lift/wrist hold their selected positions. Hotplug discovery is implemented; physical reconnect and end-to-end latency remain acceptance checks.
+
+The optional paired Controller → Brain radio → Brain USB User port bridge remains available with `./sim --v5-port /dev/cu.usbmodemYOUR_USER_PORT`. Brain/radio hardware verification remains pending. USB and serial V5 paths now support profile-bound edge shortcuts; ordinary GLFW gamepads also provide Back reset and Start pause.
 
 ## Ports, gearing and CAD
 
