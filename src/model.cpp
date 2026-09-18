@@ -151,17 +151,19 @@ std::string make_model(const Config& c) {
     // real sliding body tied to the carriage joint, so the mechanism telescopes
     // instead of the whole assembly sliding as one block.
     const int stages=std::max(0,l.channels-1);
-    // Stage bodies exist to be seen; the equality already transfers their load to
-    // the carriage joint, so they stay light enough not to disturb its feedforward.
-    const double stage_mass=.002;
+    // Stage equality transfers the actual intermediate mass and gravity load.
+    const double stage_mass=l.stage_mass_kg;
     for(int i=1;i<=stages;++i){
       const double height=l.size_m[2]*(1.6-.12*i);
+      const auto size=l.stage_size_m==std::array<double,3>{}?std::array<double,3>{.09,.036,height}:l.stage_size_m;
+      const auto center=l.stage_com_offset_m;
       x << "<body name='lift_stage" << i << "' pos='" << l.position_m[0] << ' ' << l.position_m[1] << ' '
         << l.position_m[2]-l.size_m[2]/2 << "'>"
         << "<joint name='lift_stage" << i << "_slide' type='slide' axis='0 0 1' range='-0.001 " << l.travel_m
         << "' limited='true'/>"
-        << "<inertial pos='0 0 0' mass='" << stage_mass << "' diaginertia='"
-        << stage_mass*height*height/12 << ' ' << stage_mass*height*height/12 << ' ' << stage_mass*.001 << "'/>";
+        << "<inertial pos='"<<center[0]<<' '<<center[1]<<' '<<center[2]<<"' mass='" << stage_mass << "' diaginertia='"
+        << stage_mass*(size[1]*size[1]+size[2]*size[2])/12 << ' ' << stage_mass*(size[0]*size[0]+size[2]*size[2])/12
+        << ' ' << stage_mass*(size[0]*size[0]+size[1]*size[1])/12 << "'/>";
       x << mesh_geoms(c,"lift_stage"+std::to_string(i));
       for(int side=-1;side<=1;side+=2)
         if(!cad_robot && !has_mesh(c,"lift_stage"+std::to_string(i)))
@@ -172,13 +174,14 @@ std::string make_model(const Config& c) {
       x << "</body>";
     }
     const double mass=l.carriage_mass_kg-(c.claw.enabled?c.claw.mass_kg:0)-stage_mass*stages;
+    const auto inertia_size=l.inertia_size_m==std::array<double,3>{}?l.size_m:l.inertia_size_m;
     x << "<body name='lift' pos='" << l.position_m[0] << ' ' << l.position_m[1] << ' ' << l.position_m[2] << "'>"
       << "<joint name='lift_slide' type='slide' axis='0 0 1' range='0 " << l.travel_m
       << "' damping='" << l.damping_n_s_m << "' limited='true'/>"
-      << "<inertial pos='0 0 0' mass='" << std::max(.05,mass) << "' diaginertia='"
-      << mass*(l.size_m[1]*l.size_m[1]+l.size_m[2]*l.size_m[2])/12 << ' '
-      << mass*(l.size_m[0]*l.size_m[0]+l.size_m[2]*l.size_m[2])/12 << ' '
-      << mass*(l.size_m[0]*l.size_m[0]+l.size_m[1]*l.size_m[1])/12 << "'/>"
+      << "<inertial pos='"<<l.com_offset_m[0]<<' '<<l.com_offset_m[1]<<' '<<l.com_offset_m[2]<<"' mass='" << mass << "' diaginertia='"
+      << mass*(inertia_size[1]*inertia_size[1]+inertia_size[2]*inertia_size[2])/12 << ' '
+      << mass*(inertia_size[0]*inertia_size[0]+inertia_size[2]*inertia_size[2])/12 << ' '
+      << mass*(inertia_size[0]*inertia_size[0]+inertia_size[1]*inertia_size[1])/12 << "'/>"
       << (has_mesh(c,"lift")?mesh_geoms(c,"lift")
           :"<geom name='lift_carriage' type='box' size='"+format(l.size_m[0]/2)+" "+format(l.size_m[1]/2)+" "
            +format(l.size_m[2]/2)+"' rgba='.62 .64 .68 1' material='aluminum' contype='4' conaffinity='5' mass='0' group='"+(cad_robot?"3":"1")+"'/>");

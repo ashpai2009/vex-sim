@@ -385,7 +385,9 @@ void Simulation::apply_mechanisms(const Command& command) {
   const double speed = data_->qvel[lift_dof_];
   const double voltage = std::clamp(command.lift, -1.0, 1.0) * config_.supply_voltage_v;
   // Gravity feedforward holds station at zero command, as a V5 lift program does.
-  const double hold = lift.carriage_mass_kg * config_.gravity_m_s2 / (leverage * lift.efficiency);
+  double gravity_mass=lift.carriage_mass_kg;
+  for(int i=1;i<lift.channels;++i)gravity_mass-=lift.stage_mass_kg*(1-double(i)/lift.channels);
+  const double hold = gravity_mass * config_.gravity_m_s2 / (leverage * lift.efficiency);
   const double stall = cartridge_stall(lift.cartridge_rpm);
   const double height = data_->qpos[lift_qpos_];
   double command_v = voltage;

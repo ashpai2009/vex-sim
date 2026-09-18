@@ -59,6 +59,8 @@ struct LiftConfig {
   // neutrally stable, so the carriage also holds the height it was left at.
   double hold_kp_v_per_m{31}, hold_kd_v_per_m_s{15};
   std::array<double,3> position_m{0, -.02, .06}, size_m{.09, .09, .12};
+  double stage_mass_kg{.002}; // Per intermediate pair, included in carriage mass.
+  std::array<double,3> stage_size_m{}, stage_com_offset_m{}, inertia_size_m{}, com_offset_m{};
   int channels{4};                       // Cascade sections, drawn as nested rails.
 };
 // A claw that rotates between pointing at the floor and pointing away from the

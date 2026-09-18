@@ -145,6 +145,13 @@ void Config::validate() const {
       throw std::runtime_error("lift.cartridge_rpm must be 100, 200 or 600");
     if(lift.efficiency<=0||lift.efficiency>1)throw std::runtime_error("lift.efficiency must be in (0, 1]");
     if(lift.travel_m>2)throw std::runtime_error("lift.travel_m must be at most 2 m");
+    if(!std::isfinite(lift.stage_mass_kg)||lift.stage_mass_kg<=0||
+       lift.carriage_mass_kg-(claw.enabled?claw.mass_kg:0)-lift.stage_mass_kg*(lift.channels-1)<.05)
+      throw std::runtime_error("lift stage mass must leave positive final carriage mass");
+    for(const auto& extent:{lift.stage_size_m,lift.inertia_size_m})if(extent!=std::array<double,3>{})
+      for(double v:extent)if(!std::isfinite(v)||v<=0||v>1)throw std::runtime_error("lift inertia extents must be positive, finite and at most 1 m");
+    for(const auto& center:{lift.stage_com_offset_m,lift.com_offset_m})
+      for(double v:center)if(!std::isfinite(v)||std::abs(v)>1)throw std::runtime_error("lift COM offsets must be finite and within +/-1 m");
     if(lift.channels<1||lift.channels>8)throw std::runtime_error("lift.channels must be 1..8");
     for(double gain:{lift.hold_kp_v_per_m,lift.hold_kd_v_per_m_s})
       if(!std::isfinite(gain)||gain<0||gain>1000)throw std::runtime_error("lift hold gains must be finite and in [0, 1000]");
@@ -187,7 +194,7 @@ void Config::validate() const {
     if(claw.length_m>.6||claw.width_m>.6)throw std::runtime_error("claw size must be at most 0.6 m");
     for(double value:claw.position_m)if(!std::isfinite(value)||std::abs(value)>2)throw std::runtime_error("claw.position_m must be finite and within +/-2 m");
     if(!lift.enabled)throw std::runtime_error("wrist requires an enabled lift body");
-    if(lift.carriage_mass_kg-claw.mass_kg-.002*(lift.channels-1)<.05)throw std::runtime_error("carriage mass must include wrist and lift stages with positive remaining mass");
+    if(lift.carriage_mass_kg-claw.mass_kg-lift.stage_mass_kg*(lift.channels-1)<.05)throw std::runtime_error("carriage mass must include wrist and lift stages with positive remaining mass");
     if(claw.mass_kg>=mass_kg)throw std::runtime_error("claw mass must be part of the robot mass");
     // A claw that sweeps below the floor jams against it, quietly holding the
     // robot up and corrupting every mechanism force, so it is rejected outright.
@@ -406,6 +413,11 @@ Config load_config(const std::filesystem::path& path) {
         lift.motors=v.value("motors",lift.motors);lift.cartridge_rpm=v.value("cartridge_rpm",lift.cartridge_rpm);
         lift.gear_ratio=v.value("gear_ratio",lift.gear_ratio);lift.spool_radius_m=v.value("spool_radius_m",lift.spool_radius_m);
         lift.stage_multiplier=v.value("stage_multiplier",lift.stage_multiplier);lift.travel_m=v.value("travel_m",lift.travel_m);
+        lift.stage_mass_kg=v.value("stage_mass_kg",lift.stage_mass_kg);
+        if(v.contains("stage_size_m"))lift.stage_size_m=v.at("stage_size_m").get<std::array<double,3>>();
+        if(v.contains("stage_com_offset_m"))lift.stage_com_offset_m=v.at("stage_com_offset_m").get<std::array<double,3>>();
+        if(v.contains("inertia_size_m"))lift.inertia_size_m=v.at("inertia_size_m").get<std::array<double,3>>();
+        if(v.contains("com_offset_m"))lift.com_offset_m=v.at("com_offset_m").get<std::array<double,3>>();
         lift.carriage_mass_kg=v.value("carriage_mass_kg",lift.carriage_mass_kg);lift.efficiency=v.value("efficiency",lift.efficiency);
         lift.damping_n_s_m=v.value("damping_n_s_m",lift.damping_n_s_m);lift.channels=v.value("channels",lift.channels);
         lift.hold_kp_v_per_m=v.value("hold_kp_v_per_m",lift.hold_kp_v_per_m);

@@ -150,7 +150,29 @@
         0.1,
         0.14
       ],
-      "_channels_note": "Three paired rails: fixed 209/306, intermediate 134/144, final 160/438. Equal cascade deployment is provisional. At 640 mm final travel the intermediate rises 320 mm, retaining at least 27 mm fixed/middle engagement and 37 mm middle/final engagement in the source CAD."
+      "_channels_note": "Three paired rails: fixed 209/306, intermediate 134/144, final 160/438. Equal cascade deployment is provisional. At 640 mm final travel the intermediate rises 320 mm, retaining at least 27 mm fixed/middle engagement and 37 mm middle/final engagement in the source CAD.",
+      "stage_mass_kg": 0.25,
+      "stage_size_m": [
+        0.262536472,
+        0.0254000204,
+        0.3683000408
+      ],
+      "stage_com_offset_m": [
+        0,
+        0.085391015,
+        0.182391102
+      ],
+      "inertia_size_m": [
+        0.301743792,
+        0.1079424082,
+        0.3556000666
+      ],
+      "com_offset_m": [
+        -0.020037399,
+        0.140632216,
+        0.117678538
+      ],
+      "_inertia_note": "CAD group bounding extents/centres replace a small zero-centred carriage cube. Uniform box inertia and 0.25 kg intermediate pair are provisional mass-distribution estimates, not measurements. Intermediate mass is included in the 2 kg moving assembly and its half-speed deployment is included in motor gravity feedforward."
     },
     "claw": {
       "enabled": true,
@@ -376,7 +398,9 @@
     "cup.mass_kg",
     "rollers.geometry",
     "rollers.toggle_chain_ratio",
-    "rollers.toggle_chain_polarity"
+    "rollers.toggle_chain_polarity",
+    "lift.stage_mass_kg",
+    "lift.mass_distribution"
   ],
   "_visuals": "All 776 robot components and 1,847,127 triangles are preserved. Explicit reviewed body assignments live in articulation.json; source STEP and generated meshes stay local. Rebuild via tools/articulate-1516x.py.",
   "visual_meshes": [

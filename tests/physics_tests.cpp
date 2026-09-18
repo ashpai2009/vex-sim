@@ -81,6 +81,20 @@ int main(int argc, char** argv) {
       require(sim.state().mechanisms.lift_height_m < .05, "a down command returns the lift to its stop");
       std::cout << "  lift free speed " << free_speed << " m/s, travel " << config.lift.travel_m << " m\n";
     });
+    test("structural cascade mass is conserved and holds at half-speed deployment", [&] {
+      auto c=base;c.lift.enabled=true;c.lift.channels=2;c.lift.stage_mass_kg=.25;
+      c.lift.stage_size_m={.263,.0254,.3683};c.lift.stage_com_offset_m={0,.085,.182};
+      c.lift.inertia_size_m={.30,.108,.356};c.lift.com_offset_m={0,.14,.118};
+      Simulation sim(c);const auto* m=sim.model();const int stage=mj_name2id(m,mjOBJ_BODY,"lift_stage1");
+      require(std::abs(m->body_mass[stage]-.25)<1e-9,"the rail pair has structural mass");
+      double mass=0;for(int i=1;i<m->nbody;++i)mass+=m->body_mass[i];
+      require(std::abs(mass-c.mass_kg)<1e-9,"rail mass is redistributed, never added to the configured total");
+      run(sim,{},.3);run(sim,{0,0,0,1},.7);const double height=sim.state().mechanisms.lift_height_m;
+      run(sim,{},2);
+      const int joint=mj_name2id(m,mjOBJ_JOINT,"lift_stage1_slide");
+      require(std::abs(sim.data()->qpos[m->jnt_qposadr[joint]]-sim.state().mechanisms.lift_height_m/2)<.002,"the intermediate pair remains engaged at half deployment");
+      require(std::abs(height-sim.state().mechanisms.lift_height_m)<.02,"gravity compensation holds the actual stage load");
+    });
     test("claw rotates between the floor and the far side", [&] {
       auto config = base;
       config.lift.enabled = true;
