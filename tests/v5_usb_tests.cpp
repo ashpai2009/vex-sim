@@ -13,10 +13,10 @@ int main(){try {
   require(f.sticks==std::array<int,4>{-127,127,127,-127},"USB stick positions convert to VEX polarity and range");
   Controls c;c.wrist_presets=true;c.coupled_intakes=true;
   require(v5_axis(f,c.forward)==1&&v5_axis(f,c.strafe)==-1&&v5_axis(f,c.turn)==1,"USB stick mapping preserves driver profile inversions");
-  const std::array<unsigned,6> bits{4,6,5,7,2,0};
-  const std::array<V5Button,6> buttons{V5Button::L1,V5Button::L2,V5Button::R1,V5Button::R2,V5Button::Y,V5Button::B};
-  for(size_t i=0;i<bits.size();++i){packet[1]=1u<<bits[i];r.consume(packet,2+i*.01);f=r.state(2+i*.01);require(f.buttons==(1u<<static_cast<unsigned>(buttons[i])),"each observed hardware button maps independently");}
-  packet[1]=0x54;r.consume(packet,3);auto m=mechanism_command(c,v5_mechanisms(r.state(3),c));
+  const std::array<unsigned,12> bits{4,6,5,7,2,0,3,1,12,13,14,15};
+  const std::array<V5Button,12> buttons{V5Button::L1,V5Button::L2,V5Button::R1,V5Button::R2,V5Button::Y,V5Button::B,V5Button::X,V5Button::A,V5Button::Up,V5Button::Down,V5Button::Left,V5Button::Right};
+  for(size_t i=0;i<bits.size();++i){packet[1]=(1u<<bits[i])&255;packet[2]=(1u<<bits[i])>>8;r.consume(packet,2+i*.01);f=r.state(2+i*.01);require(f.buttons==(1u<<static_cast<unsigned>(buttons[i])),"each observed hardware button maps independently");}
+  packet[2]=0;packet[1]=0x54;r.consume(packet,3);auto m=mechanism_command(c,v5_mechanisms(r.state(3),c));
   require(m.wrist_pose==WristPose::MatchLoading&&m.intake==1&&m.gripper==1,"simultaneous L1/L2/Y selects match-loading and both intakes");
   packet[1]=0xa1;r.consume(packet,3.01);m=mechanism_command(c,v5_mechanisms(r.state(3.01),c));
   require(m.lift==0&&m.intake==-1&&m.gripper==-1,"opposing lift commands cancel and B ejects both rollers");

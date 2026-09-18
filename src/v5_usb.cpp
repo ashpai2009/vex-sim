@@ -15,10 +15,11 @@ bool V5UsbReceiver::consume(std::span<const std::uint8_t> bytes,double arrived_a
   V5Frame frame;frame.connected=true;frame.sequence=static_cast<std::uint32_t>(++reports_);
   frame.sticks={int(bytes[3])-127,127-int(bytes[4]),int(bytes[5])-127,127-int(bytes[6])};
   const unsigned raw=bytes[1]|(unsigned(bytes[2])<<8);
-  // Required robot buttons verified against the connected Controller on macOS.
+  // All twelve physical buttons verified against the connected Controller on macOS.
   auto map=[&](unsigned bit,V5Button button){if(raw&(1u<<bit))frame.buttons|=1u<<static_cast<unsigned>(button);};
   map(4,V5Button::L1);map(6,V5Button::L2);map(5,V5Button::R1);map(7,V5Button::R2);
-  map(2,V5Button::Y);map(0,V5Button::B);
+  map(2,V5Button::Y);map(0,V5Button::B);map(3,V5Button::X);map(1,V5Button::A);
+  map(12,V5Button::Up);map(13,V5Button::Down);map(14,V5Button::Left);map(15,V5Button::Right);
   const int hat=bytes[7];
   auto direction=[&](bool down,V5Button button){if(down)frame.buttons|=1u<<static_cast<unsigned>(button);};
   direction(hat==7||hat==0||hat==1,V5Button::Up);
