@@ -80,6 +80,28 @@ std::string cup_visual_mesh(const std::string& name,bool upper){
      <<n+i<<' '<<n+j<<' '<<3*n+j<<' '<<n+i<<' '<<3*n+j<<' '<<3*n+i<<' ';}
   s<<"'/>";return s.str();
 }
+// Batched visual inlays on the full pedestal casing. Approximate molded
+// hexagonal/circular accents from GoalSpecs, rather than separate draw calls.
+std::string pedestal_inlays(const std::string& name,double height){
+  using V=std::array<double,3>;std::vector<V> vertices;std::vector<std::array<int,3>> faces;
+  auto strip=[&](double x0,double z0,double x1,double z1,int side){
+    const double length=std::hypot(x1-x0,z1-z0),dx=-(z1-z0)*.00045/length,dz=(x1-x0)*.00045/length;
+    const double a=side*pi/2;const int base=static_cast<int>(vertices.size());
+    for(auto p:std::array<V,4>{{{x0+dx,-.0714,z0+dz},{x0-dx,-.0714,z0-dz},
+      {x1-dx,-.0714,z1-dz},{x1+dx,-.0714,z1+dz}}})
+      vertices.push_back({p[0]*std::cos(a)-p[1]*std::sin(a),p[0]*std::sin(a)+p[1]*std::cos(a),p[2]});
+    faces.push_back({base,base+1,base+2});faces.push_back({base,base+2,base+3});
+  };
+  for(int side=0;side<4;++side)for(int motif=0;motif<(height>.1?3:1);++motif){
+    const double x=motif==1?-.046:motif==2?.046:0,z=motif==0?.027:height-.043;
+    for(int n:{6,28}){const double radius=n==6?.013:.024;
+      for(int i=0;i<n;++i){const double a=2*pi*i/n,b=2*pi*(i+1)/n;
+        strip(x+radius*std::cos(a),z+radius*std::sin(a),x+radius*std::cos(b),z+radius*std::sin(b),side);}}
+  }
+  auto out=stream();out<<"<mesh name='"<<name<<"' inertia='shell' vertex='";
+  for(const auto& v:vertices)out<<v[0]<<' '<<v[1]<<' '<<v[2]<<' ';
+  out<<"' face='";for(const auto& f:faces)out<<f[0]<<' '<<f[1]<<' '<<f[2]<<' ';out<<"'/>";return out.str();
+}
 std::string geom(const std::string& mesh_name,const std::string& rgba,const std::string& extra=""){
   return "<geom type='mesh' mesh='"+mesh_name+"' rgba='"+rgba+"' contype='16' conaffinity='31' mass='0' group='1' "+extra+"/>";
 }
@@ -131,6 +153,7 @@ std::string override_assets(){
     s<<cup_visual_mesh("ov_cup_visual"+std::to_string(half),half!=0);
     (void)sign;
   }
+  s<<pedestal_inlays("ov_goal_inlays_low",.064)<<pedestal_inlays("ov_goal_inlays_high",.1402);
   for(int i=0;i<8;++i)s<<mesh("ov_goal_"+std::to_string(i),.07712,.04806,0,.0825,8,i,.03005/std::cos(pi/8),.03005/std::cos(pi/8));
   for(int i=0;i<3;++i){
     // Thin sides of a 660.2 mm long triangular rotary bar, axis along X.
@@ -194,9 +217,11 @@ std::string override_structure(const Structure& structure){
   if(structure.shape=="override_goal"){
     const double raised=structure.size_m[2]-.0825;
     if(raised>0){
-      for(int i=0;i<4;++i){const double a=pi/4+pi*i/2;
-        s<<box(.05*std::cos(a),.05*std::sin(a),raised/2,.018,.018,raised/2,".095 .10 .11 1");}
-      s<<box(0,0,.003,.07125,.07125,.003,".095 .10 .11 1");
+      // GoalSpecs shows a full 142.5 mm casing, not four narrow open posts.
+      s<<box(0,0,raised/2,.07125,.07125,raised/2,".095 .10 .11 1");
+      if(std::abs(raised-.064)<1e-6 || std::abs(raised-.1402)<1e-6)
+        s<<"<geom type='mesh' mesh='ov_goal_inlays_"<<(raised>.1?"high":"low")
+         <<"' rgba='.51 .45 .12 1' contype='0' conaffinity='0' mass='0' group='2'/>";
     }
     auto offset=stream();offset<<"pos='0 0 "<<raised<<"'";
     for(int i=0;i<8;++i)s<<geom("ov_goal_"+std::to_string(i),rgba,offset.str());
@@ -206,9 +231,13 @@ std::string override_structure(const Structure& structure){
       s<<"<geom type='sphere' pos='"<<.063*std::cos(a)<<' '<<.063*std::sin(a)<<' '<<raised+.012
         <<"' size='.002' rgba='.7 .72 .74 1' contype='0' conaffinity='0' mass='0' group='2'/>";
     }
-    s<<box(0,-.055,raised+.0378,.014,.001,.014,".85 .86 .88 1",false);
-    s<<box(0,-.057,raised+.0378,.009,.001,.009,".015 .015 .015 1",false);
-    s<<box(.003,-.059,raised+.0408,.003,.001,.003,".85 .86 .88 1",false);
+    // Mount the visual marker flush with the sloped face, outside the shell.
+    // It is a placeholder pattern, not a valid machine-readable AprilTag.
+    const double slope=(.07125-.0444)/.0825,marker_y=-.07125+slope*.0378-.0014;
+    s<<"<body pos='0 "<<marker_y<<' '<<raised+.0378<<"' euler='"<<-std::atan(slope)<<" 0 0'>"
+     <<box(0,0,0,.016,.001,.016,".85 .86 .88 1",false)
+     <<box(0,-.0012,0,.010,.0003,.010,".015 .015 .015 1",false)
+     <<box(.003,-.0016,.003,.003,.0002,.003,".85 .86 .88 1",false)<<"</body>";
   }else{
     // Open acrylic chute: walls leave an 86 mm throat and a bottom exit.
     for(int side:{-1,1})s<<box(side*.0455,0,.22375,.0025,.0475,.14125,".70 .82 .88 .25");

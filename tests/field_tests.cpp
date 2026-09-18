@@ -406,6 +406,15 @@ int main(int argc, char** argv) {
       std::cout<<"  Pin max tilt: 3 rad/s "<<std::acos(gentle)*180/pi<<" deg, 8 rad/s "
         <<std::acos(firm)*180/pi<<" deg, 12 rad/s topples\n";
     });
+    test("raised Goal has a full pedestal casing instead of open post gaps", [&] {
+      const std::string field=R"({"schema_version":1,"game":"Override",
+        "structures":[{"name":"middle","shape":"override_goal","position_m":[0.8,0.8,0],"size_m":[0.1425,0.1425,0.2227]}]})";
+      Simulation sim(load_config(write_profile(field,"")));mjtNum origin[3]{.8,.6,.07},direction[3]{0,1,0};
+      mjtByte groups[6]{0,1,0,0,0,0};int hit=-1;
+      const double distance=mj_ray(sim.model(),sim.data(),origin,direction,groups,1,-1,&hit);
+      require(hit>=0&&sim.model()->geom_bodyid[hit]==mj_name2id(sim.model(),mjOBJ_BODY,"middle"),"centerline strikes the pedestal wall");
+      require(std::abs(distance-(.2-.07125))<1e-6,"pedestal matches the Goal's full 142.5 mm footprint");
+    });
     test("four Pin/Cup pairs settle into the middle Goal without welds", [&] {
       std::ostringstream field;
       field<<R"({"schema_version":1,"game":"Override","piece_types":{
