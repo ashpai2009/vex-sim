@@ -52,5 +52,5 @@ if __name__=='__main__':
     p.add_argument('source',type=Path);p.add_argument('inventory',type=Path);p.add_argument('mapping',type=Path);p.add_argument('profile',type=Path)
     args=p.parse_args();boxes=generate(args.source,args.inventory,args.mapping)
     profile=json.loads(args.profile.read_text());profile['collision_boxes']=boxes
-    profile['_collision_boxes_note']='CAD member envelopes replace two solid side slabs. Horizontal box axes follow source part transforms; hollow channel cross-sections, bolt holes and detailed motor housings remain simplified. No robot dimensions or claw reach were extended.'
+    profile['_collision_boxes_note']='CAD member envelopes replace two solid side slabs. Horizontal box axes follow source part transforms; hollow channel cross-sections, bolt holes and detailed motor housings remain simplified. Original source member dimensions are preserved; the separately configured wrist mount extension is not part of these chassis boxes.'
     args.profile.write_text(json.dumps(profile,indent=2)+'\n');print(f'{len(boxes)} structural contact boxes')

@@ -6,7 +6,7 @@ The simulator uses measured CAD/drawing geometry with provisional dynamics. Nati
 
 Units are meters, kilograms, seconds, radians, newtons and N·m. At zero heading, +X is right, +Y forward and +Z up; positive yaw is counterclockwise. External drivetrain ratio is motor-output revolutions per wheel revolution. Reduction divides wheel speed and multiplies torque.
 
-MuJoCo 3.4.0 integrates the free chassis, four wheels, moving lift stages, wrist, eight rollers, Pins/Cups and articulated field elements. The profile runs 2 ms physics and 10 ms control with implicit-fast integration. Override contacts use an elliptic solver with 40 iterations and 1e−6 tolerance; generic profiles retain their stricter defaults. Rendering quality changes no timestep, geometry or controller cadence. Stepping and drawing use separate data snapshots and an immutable shared model.
+MuJoCo 3.4.0 integrates the free chassis, four wheels, moving lift stages, wrist, eight rollers, Pins/Cups and articulated field elements. The profile runs 2 ms physics and 10 ms control with implicit-fast integration. Override contacts use an elliptic solver with 40 iterations and 1e−6 tolerance; generic profiles retain their stricter defaults. Rendering quality changes no timestep, geometry or controller cadence. The main thread prepares an owning render scene before the persistent physics worker starts. Drawing reads that scene and the immutable shared model; all live simulation reads and mutations wait for the worker. No full solver-data snapshot is copied per frame.
 
 Settled Override pieces may sleep at the unchanged 0.005 m/s tolerance. Reserves initialize asleep; insertion and impacts wake them. The robot remains awake. Contact settling, wake and reset are tested. Simulation does not skip time to conceal a backlog.
 
@@ -26,7 +26,7 @@ The four small wrist wheels belong to two shafts: wheels on one shaft rotate tog
 
 ## Intake, claw and release
 
-Floor intake can spin in any pose. Transfer assistance applies to lying, end-first Pins only with lift ≤8 mm and wrist within 6° of perpendicular. Its narrow corridor excludes broad-side and upright Pins and Cups. Loaded transport approaches a bounded surface speed with capped force, equal chassis reaction and source shaft load. This approximates belt/flexwheel contact.
+Floor intake can spin in any pose. Transfer assistance applies to lying, end-first Pins only with lift ≤8 mm and wrist within 6° of perpendicular. Its narrow corridor excludes broad-side and upright Pins and Cups. Loaded transport approaches a bounded surface speed with capped force, equal chassis reaction and source shaft load. This approximates belt/flexwheel contact. Incoming pressure supports a floor-fed Pin at an estimated guide height derived from the floor shaft plane minus half the Pin flange radius. Total feed force remains capped, with equal chassis reaction and rigid chassis contacts active. This prevents dragging the tip into the rear channel web; the guide path is not measured real contact geometry.
 
 Claw capture has one Pin slot and one Cup slot. A second object must satisfy radial, axial and orientation checks for nesting. Each remains a free body; contact between the pair and with the field stays active. A mass-scaled spring/damper supplies retention, capped by a shared 60 N estimated pressure budget. Angular resistance uses the actual roller span and a capped torque budget. Equal and opposite reaction loads the robot. Strong external displacement can strip a piece free.
 
@@ -52,4 +52,4 @@ Sources: [MuJoCo computation](https://mujoco.readthedocs.io/en/stable/computatio
 
 The 1516X practice profile adds a provisional 50 mm forward wrist mount extension on visible supports. The source CAD is unchanged. CAD member contacts alone improve the blocked release center from 87 mm short to 36 mm short; the extension permits centered Goal placement. Set `mechanisms.claw.reach_extension_m` to zero to retain source-CAD mount reach. Loaded scoring reach and added support mass must be measured before predicting the real robot.
 
-A Cup or pair can hit the fixed upper tower brace if lifted horizontally through it. The staged full-travel fixture raises roughly 100 mm, presents the wrist parallel, then extends the lift. It verifies the full travel instead of ignoring the brace contacts.
+A horizontal Pin, Cup or pair can hit the fixed upper tower brace if lifted horizontally through it. The staged full-travel fixtures raise roughly 100 mm, presents the wrist parallel, then extends the lift. It verifies the full travel instead of ignoring the brace contacts.

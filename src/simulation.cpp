@@ -547,6 +547,20 @@ void Simulation::apply_grip(const Command& command) {
       const double magnitude=claw.feed_force_n*std::clamp(surface_rate-transport/claw.feed_speed_m_s,-1.,1.);
       if(source>=0)data_->qfrc_applied[roller_dof_[source]]-=sign*magnitude*lever;
       mjtNum force[3]{-claw.floor_intake_direction*chassis[1]*magnitude,-claw.floor_intake_direction*chassis[4]*magnitude,0};
+      // Intake pressure also supports the Pin above the bottom chassis rails.
+      // A purely horizontal belt dragged its narrow tip into the rear channel
+      // web. Estimate the compliant guide height from the intake shaft plane;
+      // retain rigid chassis contacts and limit total pressure to the same
+      // feed budget. This guiding path still needs real loaded measurements.
+      const auto* type=config_.field.find_type(config_.field.pieces[candidate].type);
+      const double guide_height=floor_mouth[2]-type->radius_m/2;
+      if(rollers && surface_rate>0 && guide_height>position[2]){
+        const double vertical=piece_velocity[5]-robot_velocity[5]-spin[2];
+        force[2]=std::clamp(model_->body_mass[piece_body_[candidate]]*
+          (400*(guide_height-position[2])-40*vertical+9.81),0.,claw.feed_force_n/2);
+        const double norm=mju_norm3(force);
+        if(norm>claw.feed_force_n)mju_scl3(force,force,claw.feed_force_n/norm);
+      }
       mj_applyFT(model_.get(),data_.get(),force,nullptr,position,piece_body_[candidate],data_->qfrc_applied);
       for(auto& f:force)f=-f;
       mj_applyFT(model_.get(),data_.get(),force,nullptr,position,chassis_,data_->qfrc_applied);

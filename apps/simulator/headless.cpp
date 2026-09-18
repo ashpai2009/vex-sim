@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
     vexsim::Simulation sim(config);
     std::ofstream csv;
     if (argc > 4) { csv.open(argv[4]); if (!csv) throw std::runtime_error("Could not open CSV output"); vexsim::csv_header(csv); vexsim::csv_row(csv, sim.state()); }
-    double grabbed_at = -1,carried_height=0;bool presented_upright=false;int carried_pin=-1;
+    double grabbed_at = -1,carried_height=0,parallel_at=-1;bool presented_upright=false;int carried_pin=-1,pickup_phase=0;
     // Both scripted routes now steer at a Pin instead of driving blind along +Y.
     // The starting layout puts a Cup with a Pin nested in it straight ahead, and a
     // Cup is twice the width of the 86 mm intake throat, so driving straight just
@@ -155,10 +155,21 @@ int main(int argc, char** argv) {
           else drive = drive_at(now_state, target);
         } else {
           if (grabbed_at < 0) grabbed_at = now;
+          // Clear the bottom hardware, rotate before the fixed tower brace,
+          // then raise the upright payload. Solid CAD braces remain active.
           drive.intake = 1;
-          if (now - grabbed_at < 2.2) drive.lift = 1;
-          else if (now - grabbed_at < 3.4) drive.wrist_pose=vexsim::WristPose::Parallel;
-          else drive.intake = -1;
+          if(pickup_phase==0){
+            drive.lift=1;
+            if(now_state.mechanisms.lift_height_m>=.095)pickup_phase=1;
+          }else{
+            drive.wrist_pose=vexsim::WristPose::Parallel;
+            if(pickup_phase==1 && std::abs(now_state.mechanisms.claw_angle_deg)<2){pickup_phase=2;parallel_at=now;}
+            if(pickup_phase==2){
+              if(now-parallel_at<2.2)drive.lift=1;
+              else pickup_phase=3;
+            }
+            if(pickup_phase==3)drive.intake=-1;
+          }
         }
       }
       if (route) {

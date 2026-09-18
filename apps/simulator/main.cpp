@@ -340,7 +340,7 @@ int main(int argc,char** argv){
     }
     // Data ownership while a physics task is outstanding: the task is the only
     // writer of live mjData and of Simulation's own step state. The main thread
-    // reads only the snapshot plus the State copied before the launch, and the
+    // reads only the prepared scene plus State copied before the launch, and the
     // few live members step() never writes (brake, piece_active). Everything that
     // mutates the simulation - key callbacks, reset, Loader insertion, single
     // step - runs after finish_physics(), so at most one task exists at a time.

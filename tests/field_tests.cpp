@@ -217,8 +217,46 @@ int main(int argc, char** argv) {
           const int g=mj_name2id(m,mjOBJ_GEOM,name);require(g>=0,"paired moving rail collision exists");
           require(std::abs(m->geom_pos[3*g])>.10&&m->geom_size[3*g]<.008,"rail contact leaves the central transfer corridor open");
         }
+        const int wrist=mj_name2id(m,mjOBJ_BODY,"claw"),carriage=mj_name2id(m,mjOBJ_BODY,"lift");
+        require(m->body_parentid[wrist]==carriage&&std::abs(m->body_pos[3*wrist+1]-base.claw.position_m[1]-base.claw.reach_extension_m)<1e-9,"the entire wrist moves forward on its carriage mount");
+        for(const auto&r:base.rollers)if(r.parent=="claw"){
+          const int b=mj_name2id(m,mjOBJ_BODY,r.name.c_str());
+          require(m->body_parentid[b]==wrist&&std::abs(m->body_pos[3*b+1]-r.position_m[1])<1e-9,"all wrist shafts keep their relative positions on the extended mount");}
+        for(const char*name:{"wrist_mount_extension-1","wrist_mount_extension1"}){
+          const int g=mj_name2id(m,mjOBJ_GEOM,name);require(g>=0&&m->geom_bodyid[g]==carriage,"visible support belongs to final lift stage");
+          require(m->geom_pos[3*g+1]-m->geom_size[3*g+1]<=base.claw.position_m[1]&&m->geom_pos[3*g+1]+m->geom_size[3*g+1]>=base.claw.position_m[1]+base.claw.reach_extension_m,"support bridges source mount and new wrist hinge");}
         auto invalid=base;invalid.lift.stage_collision_boxes[0].size_m[1]=-1;bool rejected=false;
         try{invalid.validate();}catch(...){rejected=true;}require(rejected,"negative moving rail extent is rejected");
+      }
+      {
+        auto c=base;int pin=-1;
+        for(size_t i=0;i<c.field.pieces.size();++i){auto& p=c.field.pieces[i];
+          if(p.type=="pin"&&!p.match_load&&p.roll_deg==90){pin=int(i);break;}}
+        require(pin>=0,"existing loose Pin for intake clearance regression");
+        auto& p=c.field.pieces[pin];p.position_m={c.start_x_m,c.start_y_m+.29*c.claw.floor_intake_direction,0};
+        p.heading_deg=0;p.roll_deg=90;
+        Simulation sim(c);const int body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(pin)).c_str());
+        int phase=0;double captured=-1,parallel=-1,peak=0;bool upright=false;
+        for(int i=0;i<4000;++i){Command input;const auto state=sim.state();
+          if(i>=125){input.intake=1;
+            if(captured<0){input.wrist_pose=WristPose::Perpendicular;
+              if(sim.held_pin()==pin)captured=state.time_s;
+            }else if(phase==0){input.lift=1;if(state.mechanisms.lift_height_m>=.095)phase=1;
+            }else{input.wrist_pose=WristPose::Parallel;
+              if(phase==1&&std::abs(state.mechanisms.claw_angle_deg)<2){phase=2;parallel=state.time_s;}
+              if(phase==2){if(state.time_s-parallel<2.2)input.lift=1;else phase=3;}
+              if(phase==3)input.intake=-1;
+            }}
+          sim.step(input);
+          if(captured>=0&&phase<3)require(sim.held_pin()==pin,"Pin remains carried while clearing rigid rear channel and tower brace");
+          if(sim.held_pin()==pin){peak=std::max(peak,sim.data()->xpos[3*body+2]);
+            upright|=std::abs(sim.data()->xmat[9*body+8])>.95;}
+        }
+        const int site=mj_name2id(sim.model(),mjOBJ_SITE,"claw_grip");
+        require(captured>=0&&captured<2&&peak>.8&&upright,"full-field end-first pickup reaches full scoring pose");
+        require(sim.held_pin()<0&&mju_dist3(sim.data()->xpos+3*body,sim.data()->site_xpos+3*site)>.2,"floor-fed Pin physically exits after B");
+        for(int i=0;i<mjNWARNING;++i)require(!sim.data()->warning[i].number,"intake cycle has no solver warnings");
+        std::cout<<"  floor-fed Pin capture="<<captured<<"s peak="<<peak<<"m\n";
       }
       for(bool nested:{false,true}){
         auto c=base;c.claw.start_angle_deg=-90;
