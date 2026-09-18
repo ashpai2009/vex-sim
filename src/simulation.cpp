@@ -512,7 +512,7 @@ void Simulation::apply_grip(const Command& command) {
       mj_applyFT(model_.get(),data_.get(),force,nullptr,position,chassis_,data_->qfrc_applied);
     }
   }
-  if(gripper>0)for(int slot=0;slot<2;++slot) {
+  if(gripper>0)for(int slot:{1,0}) {
     if(held_[slot].index>=0)continue;
     double closest=claw.intake_reach_m;int candidate=-1;
     for(size_t i=0;i<piece_body_.size();++i) {
@@ -561,8 +561,15 @@ void Simulation::apply_grip(const Command& command) {
         held.offset[2]=claw.aperture_frame.position_m[2]-type->height_m/2-.005-local[2];
       }
       if(held_[1-slot].index>=0) {
-        const auto* p=data_->xpos+3*piece_body_[candidate];mjtNum delta[3]{p[0]-grip[0],p[1]-grip[1],p[2]-grip[2]};
-        mju_mulMatTVec(held.offset.data(),wrist,delta,3,3);
+        // Both members use one retention frame. Measuring the second member
+        // from the grip site lost their nesting when the first member seated.
+        const auto& other=held_[1-slot];
+        const auto* p=data_->xpos+3*piece_body_[candidate];
+        const auto* at=data_->xpos+3*piece_body_[other.index];
+        mjtNum delta[3],relative[3];mju_sub3(delta,p,at);
+        mju_mulMatTVec(relative,wrist,delta,3,3);
+        for(int a=0;a<3;++a)held.offset[a]=other.offset[a]+relative[a];
+        held.follows_slot=1-slot;
       }
       mjtNum inverse[4];mju_negQuat(inverse,data_->xquat+4*claw_body_);
       mju_mulQuat(held.relative_quat.data(),inverse,data_->xquat+4*piece_body_[candidate]);
@@ -578,22 +585,35 @@ void Simulation::apply_grip(const Command& command) {
   }
   mechanisms_.held=(held_[0].index>=0)+(held_[1].index>=0);
   mjtNum grip_velocity[6]{};mj_objectVelocity(model_.get(),data_.get(),mjOBJ_SITE,grip_site_,grip_velocity,0);
-  for(auto& held:held_) {
-    if(held.index<0)continue;
-    const int index=held.index,body=piece_body_[index];const auto* position=data_->xpos+3*body;
+  auto seating_target=[&](HeldPiece& held) {
     auto local_target=held.offset;
+    const int body=piece_body_[held.index];const auto* position=data_->xpos+3*body;
     if(held.seating){
       mjtNum delta[3],local[3];mju_sub3(delta,position,data_->xpos+3*claw_body_);
       mju_mulMatTVec(local,wrist,delta,3,3);
       const auto* pin=data_->xmat+9*body;
       const double aligned=std::abs(pin[2]*wrist[2]+pin[5]*wrist[5]+pin[8]*wrist[8]);
-      const auto* type=config_.field.find_type(config_.field.pieces[index].type);
+      const auto* type=config_.field.find_type(config_.field.pieces[held.index].type);
       const double lateral=std::hypot(local[0]-claw.aperture_frame.position_m[0],local[1]-claw.aperture_frame.position_m[1]);
       if(lateral<.008 && aligned>.98)held.seating=false;
       else {mjtNum grip_delta[3],grip_local[3];mju_sub3(grip_delta,grip,data_->xpos+3*claw_body_);
         mju_mulMatTVec(grip_local,wrist,grip_delta,3,3);
         local_target[2]=claw.aperture_frame.position_m[2]-type->height_m/2-.005-grip_local[2];}
     }
+    return local_target;
+  };
+  std::array<std::array<mjtNum,3>,2> local_targets{};
+  for(int slot=0;slot<2;++slot)if(held_[slot].index>=0)local_targets[slot]=seating_target(held_[slot]);
+  for(int slot=0;slot<2;++slot){const auto& held=held_[slot];
+    if(held.index<0||held.follows_slot<0)continue;
+    const int leader=held.follows_slot;
+    if(held_[leader].index<0){release_piece();break;}
+    for(int a=0;a<3;++a)local_targets[slot][a]=local_targets[leader][a]+held.offset[a]-held_[leader].offset[a];
+  }
+  for(int slot=0;slot<2;++slot) {
+    auto& held=held_[slot];if(held.index<0)continue;
+    const int index=held.index,body=piece_body_[index];const auto* position=data_->xpos+3*body;
+    const auto& local_target=local_targets[slot];
     // Compliance guides the flange up on the intake face before the narrow
     // end enters the opening. All movement still comes from bounded forces.
     mjtNum offset[3],target[3];mju_mulMatVec(offset,wrist,local_target.data(),3,3);
@@ -604,7 +624,7 @@ void Simulation::apply_grip(const Command& command) {
     mjtNum force[3];
     for(int a=0;a<3;++a)force[a]=mass*omega*omega*(target[a]-position[a])-2*mass*omega*(velocity[3+a]-grip_velocity[3+a]-offset_velocity[a]);
     const double magnitude=mju_norm3(force),limit=claw.hold_force_n/std::max(1,mechanisms_.held);
-    if(magnitude>3*limit){held={};continue;}
+    if(magnitude>3*limit){release_piece();break;}
     if(magnitude>limit)mju_scl3(force,force,limit/magnitude);
     mjtNum desired[4],inverse[4],error[4],rotation_error[3],torque[3];
     mju_mulQuat(desired,data_->xquat+4*claw_body_,held.relative_quat.data());

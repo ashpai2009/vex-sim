@@ -243,11 +243,25 @@ int main(int argc, char** argv) {
         require(sim.held_cup()==cup,"direct claw capture retains Cup");
         if(nested)require(sim.held_pin()==pin,"nested Pin occupies the other slot");
         const int body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(cup)).c_str());
+        const int pin_body=nested?mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(pin)).c_str()):-1;
+        auto check_pair=[&] {
+          if(!nested)return;
+          const auto* cup_at=sim.data()->xpos+3*body;
+          const auto* pin_at=sim.data()->xpos+3*pin_body;
+          const auto* axis=sim.data()->xmat+9*body;
+          mjtNum delta[3];mju_sub3(delta,pin_at,cup_at);
+          const double axial=delta[0]*axis[2]+delta[1]*axis[5]+delta[2]*axis[8];
+          const double radial=std::sqrt(std::max(0.,mju_dot3(delta,delta)-axial*axial));
+          require(radial<.015&&std::abs(std::abs(axial)-.09)<.015,"nested payload retains its coaxial spacing while carried");
+          const auto* pin_axis=sim.data()->xmat+9*pin_body;
+          require(std::abs(axis[2]*pin_axis[2]+axis[5]*pin_axis[5]+axis[8]*pin_axis[8])>.97,"both carried members share their orientation");
+        };
+        check_pair();
         const double before=sim.data()->xpos[3*body+2];input.lift=1;
-        for(int i=0;i<1000;++i)sim.step(input);
+        for(int i=0;i<1000;++i){sim.step(input);if(i%100==99)check_pair();}
         require(sim.held_cup()==cup&&sim.state().mechanisms.lift_height_m>.60&&sim.data()->xpos[3*body+2]>before+.1,"Cup reaches full carriage travel with render-only meshes omitted");
         input.lift=0;input.wrist_pose=WristPose::MatchLoading;
-        for(int i=0;i<500;++i)sim.step(input);
+        for(int i=0;i<500;++i){sim.step(input);if(i%100==99)check_pair();}
         require(sim.held_cup()==cup&&std::abs(sim.data()->xmat[9*body+8])>.9,"Cup stays aligned through match-loading wrist pose");
         if(nested)require(sim.held_pin()==pin,"both members stay carried through the wrist sweep");
         input.intake=-1;input.wrist_pose=WristPose::Parallel;

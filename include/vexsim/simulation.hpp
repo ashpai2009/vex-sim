@@ -120,6 +120,7 @@ class Simulation {
     std::array<mjtNum,3> offset{};
     std::array<mjtNum,4> relative_quat{1,0,0,0};
     bool seating{}; // Floor-fed flange must rise clear before entering the rim.
+    int follows_slot{-1}; // A nested member shares the first member's seating path.
   };
   std::array<HeldPiece,2> held_{}; // One Pin and one Cup; both remain free bodies.
   bool is_held(int index) const { return held_[0].index==index || held_[1].index==index; }
