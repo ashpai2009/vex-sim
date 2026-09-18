@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <algorithm>
 #include <chrono>
 #include <future>
 #include <memory>
@@ -33,8 +34,6 @@ int gamepad_button(const std::string& name){
   if(name=="y")return GLFW_GAMEPAD_BUTTON_Y;
   if(name=="l1")return GLFW_GAMEPAD_BUTTON_LEFT_BUMPER;
   if(name=="r1")return GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER;
-  if(name=="l2")return GLFW_GAMEPAD_BUTTON_LEFT_THUMB;
-  if(name=="r2")return GLFW_GAMEPAD_BUTTON_RIGHT_THUMB;
   if(name=="start")return GLFW_GAMEPAD_BUTTON_START;
   if(name=="back")return GLFW_GAMEPAD_BUTTON_BACK;
   if(name=="up")return GLFW_GAMEPAD_BUTTON_DPAD_UP;
@@ -54,7 +53,7 @@ struct App {
   bool keyboard_only{}, load_cups{}, flipped_load{};
   bool paused{}, single_step{}, reset_requested{}, third_person{true}, collision_shapes{};
   // Driver skills: the clock starts on the first driver input and stops the robot at zero.
-  bool skills{}, skills_running{}, skills_done{};
+  bool skills{}, skills_running{}, skills_done{}, show_help{};
   double skills_remaining_s{}, best_score{};
   double mouse_x{}, mouse_y{}, accumulator{}, lag_s{}, fps{};
   vexsim::DriverInput driver;
@@ -73,6 +72,7 @@ struct App {
     if(key>=GLFW_KEY_5&&key<=GLFW_KEY_8){sim.toggle_loader(key-GLFW_KEY_5);return;}
     if(key==GLFW_KEY_M){load_cups=!load_cups;return;}
     if(key==GLFW_KEY_COMMA){flipped_load=!flipped_load;return;}
+    if(key==GLFW_KEY_F1){show_help=!show_help;return;}
     if(key==GLFW_KEY_F3){effects=!effects;return;}
     if(key==GLFW_KEY_F2){keyboard_only=!keyboard_only;pad=-1;previous_pad={};return;}
     if(sim.config().cad_preview && (key==GLFW_KEY_P || key==GLFW_KEY_SPACE || key==GLFW_KEY_N || key==GLFW_KEY_B || key==GLFW_KEY_V))return;
@@ -104,15 +104,16 @@ struct App {
     auto held=[&](size_t i){return glfwGetKey(window,sim.config().drive_keys[i])==GLFW_PRESS ? 1.0 : 0.0;};
     return {held(0)-held(1),held(2)-held(3),held(4)-held(5)};
   }
-  std::array<double,3> keyboard_mechanisms(GLFWwindow* window) const {
+  std::array<double,4> keyboard_mechanisms(GLFWwindow* window) const {
     auto held=[&](size_t i){return glfwGetKey(window,sim.config().mechanism_keys[i])==GLFW_PRESS ? 1.0 : 0.0;};
-    return {held(0)-held(1),held(2)-held(3),held(4)-held(5)};
+    return {held(0)-held(1),held(2)-held(3),held(4)-held(5),held(6)-held(7)};
   }
   vexsim::Command input(GLFWwindow* window,double dt){
     if(pad>=0&&!glfwJoystickIsGamepad(pad))pad=-1;
     if(pad<0&&!keyboard_only)find_pad();
     std::array<double,3> axes=keyboard_axes(window);
-    std::array<double,3> mechanisms=keyboard_mechanisms(window);
+    std::array<bool,8> buttons{};
+    for(size_t i=0;i<buttons.size();++i) buttons[i]=glfwGetKey(window,sim.config().mechanism_keys[i])==GLFW_PRESS;
     if(pad>=0){
       GLFWgamepadstate state{};
       if(glfwGetGamepadState(pad,&state)){
@@ -133,17 +134,23 @@ struct App {
         previous_pad=state;
         axes=vexsim::select_driver_axes(axes,{read(controls.forward),read(controls.strafe),read(controls.turn)});
         auto down=[&](const std::string& name){
+          if(name=="l2")return state.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER]>.3;
+          if(name=="r2")return state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER]>.3;
           const int index=gamepad_button(name);
-          return index>=0&&state.buttons[index]==GLFW_PRESS ? 1.0 : 0.0;
+          return index>=0&&state.buttons[index]==GLFW_PRESS;
         };
-        mechanisms=vexsim::select_driver_axes(mechanisms,{down(controls.lift_up)-down(controls.lift_down),
-                    down(controls.claw_up)-down(controls.claw_down),
-                    down(controls.intake)-down(controls.eject)});
+        const std::array<bool,8> pad_buttons{down(controls.lift_up),down(controls.lift_down),
+          down(controls.claw_up),down(controls.claw_down),down(controls.intake),down(controls.eject),
+          down(controls.grip),down(controls.release)};
+        for(size_t i=0;i<buttons.size();i+=2)
+          if(!buttons[i]&&!buttons[i+1]){buttons[i]=pad_buttons[i];buttons[i+1]=pad_buttons[i+1];}
       } else pad=-1;
     }
     auto command=driver.shape(axes[0],axes[1],axes[2],sim.state(),dt);
-    command.toggle_roller=(glfwGetKey(window,GLFW_KEY_T)==GLFW_PRESS?1.:0.)-(glfwGetKey(window,GLFW_KEY_Y)==GLFW_PRESS?1.:0.);
-    command.lift=mechanisms[0];command.claw=mechanisms[1];command.intake=mechanisms[2];
+    const auto m=vexsim::mechanism_command(sim.config().controls,{buttons[0],buttons[1],buttons[2],buttons[3],
+      buttons[4],buttons[5],buttons[6],buttons[7]});
+    command.lift=m.lift;command.claw=m.claw;command.wrist_pose=m.wrist_pose;
+    command.intake=m.intake;command.gripper=m.gripper;command.toggle_roller=m.toggle_roller;
     return command;
   }
 };
@@ -183,14 +190,15 @@ struct Resources {
 }
 int main(int argc,char** argv){
   try {
-    if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--smoke|--smoke-field|--skills] [--high-quality] [--serial-physics]");
-    bool smoke_field=false,smoke=false,skills_mode=false,high_quality=false,serial_physics=false;
+    if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--smoke|--smoke-field|--skills] [--high-quality] [--serial-physics] [--show-smoke]");
+    bool smoke_field=false,smoke=false,skills_mode=false,high_quality=false,serial_physics=false,show_smoke=false;
     for(int i=2;i<argc;++i){const std::string arg=argv[i];
       if(arg=="--smoke")smoke=true;
       else if(arg=="--smoke-field"){smoke=true;smoke_field=true;}
       else if(arg=="--skills")skills_mode=true;
       else if(arg=="--high-quality")high_quality=true;
       else if(arg=="--serial-physics")serial_physics=true;
+      else if(arg=="--show-smoke")show_smoke=true;
       else throw std::runtime_error("Unknown option: "+arg);
     }
     vexsim::Simulation sim(vexsim::load_config(argv[1]));App a(sim);Resources r;a.effects=high_quality;
@@ -200,13 +208,18 @@ int main(int argc,char** argv){
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,2);glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,1);
     // Balanced mode keeps every CAD component, but avoids quadrupling pixels on Retina.
     glfwWindowHint(GLFW_SAMPLES,high_quality?4:0);
+    // Smoke and benchmark runs are automated checks, not something to watch. They
+    // render offscreen so they never steal focus from whatever you are doing, and
+    // still read back their framebuffer. --show-smoke opens the window to watch one.
+    glfwWindowHint(GLFW_VISIBLE,(smoke&&!show_smoke)?GLFW_FALSE:GLFW_TRUE);
 #ifdef __APPLE__
     glfwWindowHint(GLFW_COCOA_RETINA_FRAMEBUFFER,high_quality?GLFW_TRUE:GLFW_FALSE);
 #endif
     const auto title="VEX V5 Simulator — "+sim.config().name;
     r.window=glfwCreateWindow(1200,800,title.c_str(),nullptr,nullptr);
     if(!r.window)throw std::runtime_error("Could not create OpenGL window");
-    glfwFocusWindow(r.window);glfwMakeContextCurrent(r.window);glfwSwapInterval(1);glfwSetWindowUserPointer(r.window,&a);
+    if(!smoke||show_smoke)glfwFocusWindow(r.window);
+    glfwMakeContextCurrent(r.window);glfwSwapInterval(1);glfwSetWindowUserPointer(r.window,&a);
     glfwSetKeyCallback(r.window,key_callback);glfwSetCursorPosCallback(r.window,cursor_callback);glfwSetScrollCallback(r.window,scroll_callback);
     mjv_makeScene(sim.model(),&r.scene,5000);mjr_makeContext(sim.model(),&r.context,mjFONTSCALE_150);
     std::cout<<"INFO: MuJoCo "<<mj_versionString()<<" | "<<sim.config().name<<'\n';
@@ -243,7 +256,14 @@ int main(int argc,char** argv){
     std::unique_ptr<mjData,decltype(&mj_deleteData)> render_snapshot(mj_makeData(sim.model()),mj_deleteData);
     if(!render_snapshot)throw std::runtime_error("Could not allocate render snapshot");
     struct PhysicsFrame {double remainder,seconds;};
-    double physics_total=0,render_total=0,swap_total=0,copy_total=0;int measured_frames=0;
+    // Per-frame samples, not just running means: a mean hides the stalls a driver
+    // actually feels. The first frames are excluded because they carry one-time
+    // texture upload, shader compilation and page-in costs.
+    struct FrameSample {double frame,physics,render,swap,copy,scene,graphics{};};
+    std::vector<FrameSample> samples;samples.reserve(4096);
+    constexpr int warmup_frames=30;
+    double physics_total=0,render_total=0,swap_total=0,copy_total=0,scene_total=0;int measured_frames=0;
+    double frame_physics=0,frame_render=0,frame_swap=0,frame_copy=0,frame_scene=0;
     double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false;
     while(!glfwWindowShouldClose(r.window)){
       const double now=glfwGetTime(),elapsed=now-previous;previous=now;glfwPollEvents();
@@ -274,7 +294,8 @@ int main(int argc,char** argv){
       // so the overlap is never credited with time it actually spends copying.
       const double copy_start=glfwGetTime();
       mj_copyData(render_snapshot.get(),sim.model(),sim.data());
-      copy_total+=glfwGetTime()-copy_start;
+      frame_copy=glfwGetTime()-copy_start;copy_total+=frame_copy;
+      frame_physics=frame_render=frame_swap=0;
       const bool paused=a.paused,single=a.single_step;a.single_step=false;
       const double remaining=a.accumulator;
       // Timing uses steady_clock rather than glfwGetTime: GLFW's clock is shared
@@ -294,7 +315,7 @@ int main(int argc,char** argv){
       auto finish_physics=[&]{
         if(!physics.valid())return;
         const auto result=physics.get();
-        a.accumulator=result.remainder;a.lag_s=result.remainder;physics_total+=result.seconds;
+        a.accumulator=result.remainder;a.lag_s=result.remainder;physics_total+=result.seconds;frame_physics+=result.seconds;
       };
       // Serial comparison mode keeps the same snapshot cost and the same one-frame
       // render latency, so a measurement isolates overlap rather than both changes.
@@ -304,17 +325,59 @@ int main(int argc,char** argv){
       if(width>0&&height>0){
         const double render_start=glfwGetTime();
         r.scene.flags[mjRND_SHADOW]=a.effects;r.scene.flags[mjRND_REFLECTION]=a.effects;
+        // Scene update walks every visible geom on the CPU; render submits the
+        // result. They are charged apart because they are fixed by different
+        // things: geom count against triangle count and driver submission.
         mjv_updateScene(sim.model(),render_snapshot.get(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
+        const double submit_start=glfwGetTime();frame_scene=submit_start-render_start;scene_total+=frame_scene;
         mjrRect viewport{0,0,width,height};mjr_render(viewport,&r.scene,&r.context);
         char telemetry[1024],motors[1024],footer[512];
         std::snprintf(telemetry,sizeof(telemetry),"GROUND TRUTH\nX       % .3f m\nY       % .3f m\nHeading % .1f deg\nSpeed    %.3f m/s\nYaw rate % .1f deg/s\nTime     %.3f s\n%s | %s\n%s",s.x_m,s.y_m,s.heading_rad*180/vexsim::pi,
           std::hypot(s.vx_m_s,s.vy_m_s),s.yaw_rate_rad_s*180/vexsim::pi,s.time_s,a.paused?"PAUSED":"RUNNING",sim.brake()?"BRAKE":"COAST",provisional.c_str());
         if(sim.config().cad_preview)std::snprintf(telemetry,sizeof(telemetry),"%s\nCAD VISUAL PREVIEW\nPhysics disabled\nMass / joints / drivetrain unmapped",sim.config().name.c_str());
         mjr_overlay(mjFONT_NORMAL,mjGRID_TOPRIGHT,viewport,telemetry,nullptr,&r.context);
+        if(s.odometry.enabled&&!sim.config().cad_preview){
+          // What the robot's own code believes, beside what is true. The gap is
+          // the drift a driver would have to correct for in a real match.
+          char estimate[320];
+          std::snprintf(estimate,sizeof(estimate),
+            "ROBOT ESTIMATE (odometry)\nX       % .3f m\nY       % .3f m\nHeading % .1f deg\nError    %.3f m%s",
+            s.odometry.x_m+sim.config().start_x_m,s.odometry.y_m+sim.config().start_y_m,
+            s.odometry.heading_deg,s.odometry.error_m,
+            s.imu.calibrating?"\nIMU CALIBRATING":"");
+          mjr_overlay(mjFONT_NORMAL,mjGRID_RIGHT,viewport,estimate,nullptr,&r.context);
+        }
         std::snprintf(motors,sizeof(motors),"WHEELS   RPM      V     N\nFL %7.1f %6.2f %5.1f\nFR %7.1f %6.2f %5.1f\nRL %7.1f %6.2f %5.1f\nRR %7.1f %6.2f %5.1f",s.wheels[0].speed_rad_s*60/(2*vexsim::pi),s.wheels[0].voltage_v,s.wheels[0].load_n,
           s.wheels[1].speed_rad_s*60/(2*vexsim::pi),s.wheels[1].voltage_v,s.wheels[1].load_n,s.wheels[2].speed_rad_s*60/(2*vexsim::pi),s.wheels[2].voltage_v,s.wheels[2].load_n,
           s.wheels[3].speed_rad_s*60/(2*vexsim::pi),s.wheels[3].voltage_v,s.wheels[3].load_n);
-        if(!sim.config().cad_preview)mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,viewport,motors,nullptr,&r.context);
+        if(!sim.config().cad_preview&&!a.show_help)mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,viewport,motors,nullptr,&r.context);
+        if(a.show_help){
+          // Built from the loaded profile, so it lists the bindings actually in
+          // force rather than a copy that can drift from them.
+          const auto& drive=sim.config().drive_keys;const auto& mech=sim.config().mechanism_keys;
+          char help[1400];
+          std::snprintf(help,sizeof(help),
+            "CONTROLS   (F1 closes)\n"
+            "\nDRIVE      %c/%c forward   %c/%c strafe   %c/%c turn\n"
+            "MECHANISM  %c/%c lift   %c/%c claw rotate   %c/%c floor intake   %c/%c gripper\n""           claw: -90 intake   0 score   +10 match load\n"
+            "\nMATCH LOADS\n"
+            "  1-4  drop into loader        5-8  raise / lower loader\n"
+            "  M    load %s              ,    %s piece\n"
+            "\nVIEW\n"
+            "  O    cycle chase / overhead / orbit    F  third person\n"
+            "  C    free orbit                       V  collision proxies\n"
+            "  F3   shadows and reflections\n"
+            "\nSIMULATION\n"
+            "  P    pause      N  single step        R  reset\n"
+            "  B    brake / coast                    Esc quit\n"
+            "  F2   input: %s\n"
+            "\nMOUSE  left drag orbit   right drag pan   scroll zoom",
+            drive[0],drive[1],drive[2],drive[3],drive[4],drive[5],
+            mech[0],mech[1],mech[2],mech[3],mech[4],mech[5],mech[6],mech[7],
+            a.load_cups?"CUP":"PIN",a.flipped_load?"flip":"upright",
+            a.keyboard_only?"keyboard":"gamepad");
+          mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,viewport,help,nullptr,&r.context);
+        }
         if(!sim.config().cad_preview&&(sim.config().lift.enabled||sim.config().has_field)){
           char mechanisms[512];
           const auto& m=s.mechanisms;
@@ -326,7 +389,7 @@ int main(int argc,char** argv){
           mjr_overlay(mjFONT_NORMAL,mjGRID_BOTTOMRIGHT,viewport,mechanisms,nullptr,&r.context);
         }
         std::snprintf(footer,sizeof(footer),"Drive: %c/%c forward  %c/%c strafe  %c/%c turn\nP pause | N step | R reset | B brake | O cycle POV | C orbit | F third person | V supports\nCamera %s | Physics %.0f Hz | control %.0f Hz | FPS %.0f | backlog %.3f s",sim.config().drive_keys[0],sim.config().drive_keys[1],sim.config().drive_keys[2],sim.config().drive_keys[3],sim.config().drive_keys[4],sim.config().drive_keys[5],a.third_person?"THIRD PERSON":a.view==App::View::Overhead?"OVERHEAD":"ORBIT",1/sim.config().timestep_s,1/sim.config().control_period_s,a.fps,a.lag_s);
-        if(sim.config().cad_preview)std::snprintf(footer,sizeof(footer),"Left drag: orbit robot | Scroll: zoom | F: third person / recenter | C: field orbit | Esc: quit\nCamera %s | FPS %.0f | Static CAD assembly",a.third_person?"THIRD PERSON":a.view==App::View::Overhead?"OVERHEAD":"ORBIT",a.fps);
+        if(sim.config().cad_preview)std::snprintf(footer,sizeof(footer),"F1 all controls | Left drag: orbit | Scroll: zoom | F: third person | C: field orbit | Esc: quit\nCamera %s | FPS %.0f | Static CAD assembly",a.third_person?"THIRD PERSON":a.view==App::View::Overhead?"OVERHEAD":"ORBIT",a.fps);
         mjr_overlay(mjFONT_NORMAL,mjGRID_BOTTOMLEFT,viewport,footer,nullptr,&r.context);
         char input_status[512];
         std::snprintf(input_status,sizeof(input_status),"INPUT: %s | F2 input | F3 effects\nWindow %s | command F %.2f S %.2f T %.2f%s",
@@ -346,7 +409,7 @@ int main(int argc,char** argv){
             a.skills_done?"   RUN OVER (R to reset)":a.skills_running?"":"   waiting for first input");
           mjr_overlay(mjFONT_BIG,mjGRID_TOP,viewport,clock,nullptr,&r.context);
         }
-        render_total+=glfwGetTime()-render_start;++measured_frames;
+        frame_render=glfwGetTime()-render_start;render_total+=frame_render;++measured_frames;
         // Every smoke assertion below reads live simulation state or drives the
         // keyboard, so the physics task is joined before any of them run.
         if(smoke&&(s.time_s>=6||sim.config().cad_preview))finish_physics();
@@ -360,9 +423,25 @@ int main(int argc,char** argv){
           if(std::hypot(s.x_m-sim.config().start_x_m,s.y_m-sim.config().start_y_m)<.05)throw std::runtime_error("drive smoke failure: robot did not move");
           save_frame(r.context,width,height,"/private/tmp/vex-sim-smoke.ppm");
           std::cout<<"Smoke displacement="<<std::hypot(s.x_m-sim.config().start_x_m,s.y_m-sim.config().start_y_m)<<"m FPS="<<a.fps<<" backlog="<<a.lag_s<<"s\n";
-    if(smoke){for(int timer:{mjTIMER_STEP,mjTIMER_POSITION,mjTIMER_VELOCITY,mjTIMER_CONSTRAINT,mjTIMER_POS_COLLISION,mjTIMER_POS_MAKE}){
-      const auto& t=sim.data()->timer[timer];if(t.number)std::cout<<"MuJoCo timer "<<timer<<" avg="<<t.duration*1000/t.number<<"ms\n";
-    }}
+          // Named MuJoCo phases, so a physics cost can be attributed rather than
+          // guessed at. These are per-step averages over the whole run.
+          const std::pair<const char*,int> phases[]{
+            {"step",mjTIMER_STEP},{"position",mjTIMER_POSITION},{"velocity",mjTIMER_VELOCITY},
+            {"constraint solve",mjTIMER_CONSTRAINT},{"collision",mjTIMER_POS_COLLISION},
+            {"broadphase",mjTIMER_COL_BROAD},{"narrowphase",mjTIMER_COL_NARROW},
+            {"make constraints",mjTIMER_POS_MAKE},{"project constraints",mjTIMER_POS_PROJECT},
+            {"inertia",mjTIMER_POS_INERTIA},{"kinematics",mjTIMER_POS_KINEMATICS},{"advance",mjTIMER_ADVANCE}};
+          std::cout<<"MuJoCo per-step phases (ms)\n";
+          for(const auto& [label,index]:phases){
+            const auto& t=sim.data()->timer[index];
+            if(t.number)std::cout<<"  "<<label<<"="<<t.duration*1000/t.number<<"\n";
+          }
+          std::cout<<"  contacts="<<sim.data()->ncon<<" awake trees="<<sim.data()->ntree_awake
+            <<" of "<<sim.model()->ntree<<"\n";
+          const bool before_help=a.show_help;a.key(GLFW_KEY_F1);
+          if(a.show_help==before_help)throw std::runtime_error("F1 help toggle failure");
+          a.key(GLFW_KEY_F1);
+          if(a.show_help!=before_help)throw std::runtime_error("F1 help did not close");
           const bool before_effects=a.effects;a.key(GLFW_KEY_F3);
           if(a.effects==before_effects)throw std::runtime_error("F3 effects toggle failure");
           a.key(GLFW_KEY_F3);
@@ -387,17 +466,45 @@ int main(int argc,char** argv){
           if(sim.ticks()!=0)throw std::runtime_error("reset smoke failure");
           smoke_checked=true;glfwSetWindowShouldClose(r.window,1);
         }
-        const double swap_start=glfwGetTime();glfwSwapBuffers(r.window);swap_total+=glfwGetTime()-swap_start;
+        const double swap_start=glfwGetTime();glfwSwapBuffers(r.window);frame_swap=glfwGetTime()-swap_start;swap_total+=frame_swap;
       }
       finish_physics();
+      // Charged after the join so a frame's physics time is complete, and only
+      // once the one-time startup costs are behind us.
+      if(measured_frames>warmup_frames)
+        samples.push_back({glfwGetTime()-now,frame_physics,frame_render,frame_swap,frame_copy,frame_scene});
       ++frames;if(now-fps_start>=.5){a.fps=frames/(now-fps_start);frames=0;fps_start=now;}
       if(width==0||height==0)glfwWaitEventsTimeout(.01);
     }
     if(smoke&&!smoke_checked)throw std::runtime_error("Smoke window closed before completion");
     if(smoke&&measured_frames)std::cout<<"Frame timing (CPU + graphics submission/swap): physics="<<physics_total*1000/measured_frames
       <<"ms render="<<render_total*1000/measured_frames<<"ms swap="<<swap_total*1000/measured_frames<<"ms frames="<<measured_frames
-      <<" copy="<<copy_total*1000/measured_frames<<"ms quality="<<(high_quality?"high":"balanced")
+      <<" scene="<<scene_total*1000/measured_frames<<"ms copy="<<copy_total*1000/measured_frames<<"ms quality="<<(high_quality?"high":"balanced")
       <<" physics="<<(serial_physics?"serial":"overlapped")<<"\n";
+    if(smoke&&!samples.empty()){
+      auto quantile=[&](double FrameSample::*field,double fraction){
+        std::vector<double> values;values.reserve(samples.size());
+        for(const auto& sample:samples)values.push_back(sample.*field*1000);
+        const size_t index=std::min(values.size()-1,static_cast<size_t>(fraction*(values.size()-1)+.5));
+        std::nth_element(values.begin(),values.begin()+index,values.end());
+        return values[index];
+      };
+      std::cout<<"Scene submitted "<<r.scene.ngeom<<" geoms of "<<r.scene.maxgeom<<" max on the last frame\n";
+      std::cout<<"Warm frame percentiles over "<<samples.size()<<" frames after "<<warmup_frames<<" warmup frames (ms)\n";
+      // Render and swap are reported together as well as apart. The split between
+      // them is an artifact of where the driver blocks waiting for the GPU: removing
+      // geometry has been seen to move time from swap into render while their sum
+      // stays put, so only the sum is a meaningful measure of graphics cost.
+      for(auto& sample:samples)sample.graphics=sample.render+sample.swap;
+      const std::pair<const char*,double FrameSample::*> fields[]{
+        {"frame",&FrameSample::frame},{"physics",&FrameSample::physics},
+        {"graphics (render+swap)",&FrameSample::graphics},
+        {"  render",&FrameSample::render},{"  of which scene update",&FrameSample::scene},
+        {"  swap",&FrameSample::swap},{"copy",&FrameSample::copy}};
+      for(const auto& [name,field]:fields)
+        std::cout<<"  "<<name<<": median="<<quantile(field,.5)<<" p95="<<quantile(field,.95)
+          <<" p99="<<quantile(field,.99)<<" max="<<quantile(field,1.)<<"\n";
+    }
     if(smoke)std::cout<<(sim.config().cad_preview?"PASS: CAD preview render; physics controls disabled":"PASS: window/render, force-driven motion, pause/single-step/reset")<<"; framebuffer /private/tmp/vex-sim-smoke.ppm\n";
   }catch(const std::exception& e){std::cerr<<"ERROR: "<<e.what()<<'\n';return 1;}
 }

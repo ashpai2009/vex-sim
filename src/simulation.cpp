@@ -319,7 +319,8 @@ void Simulation::step(Command command) {
     // A reversed roller turns the other way for the same command, which is how a
     // pair facing each other across the claw pulls a piece in rather than out.
     const double sign=roller.reversed?-1.:1.;
-    const double input=sign*(roller.command=="toggle"?command.toggle_roller:command.intake);
+    const double input=sign*(roller.command=="toggle"?command.toggle_roller:
+      roller.command=="gripper"?command.gripper:command.intake);
     if(!std::isfinite(input))throw std::runtime_error("roller commands must be finite");
     const int dof=roller_dof_[i];
     data_->qfrc_applied[dof]+=geared_motor_torque(std::clamp(input,-1.,1.)*config_.supply_voltage_v,data_->qvel[dof],
@@ -379,17 +380,27 @@ void Simulation::apply_mechanisms(const Command& command) {
   if (claw_dof_ < 0) return;
   const auto& claw = config_.claw;
   const double claw_speed = data_->qvel[claw_dof_];
-  const double claw_voltage = std::clamp(command.claw, -1.0, 1.0) * config_.supply_voltage_v;
+  switch (command.wrist_pose) {
+    case WristPose::Perpendicular: claw_target_rad_=radians(-90); break;
+    case WristPose::Parallel: claw_target_rad_=0; break;
+    case WristPose::MatchLoading: claw_target_rad_=radians(10); break;
+    case WristPose::Keep: break;
+  }
+  claw_target_rad_=std::clamp(claw_target_rad_,radians(claw.min_angle_deg),radians(claw.max_angle_deg));
+  double claw_voltage = std::clamp(command.claw, -1.0, 1.0) * config_.supply_voltage_v;
   const double claw_stall = cartridge_stall(claw.cartridge_rpm);
   const double reduction = 1 / claw.gear_ratio;
-  double claw_torque = geared_motor_torque(claw_voltage, claw_speed * reduction, claw_stall,
-                                           claw.cartridge_rpm, claw.motors, claw.efficiency,
-                                           config_.supply_voltage_v) * reduction;
-  // The claw's own weight pulls it toward the floor; holding it out costs torque.
   const double angle = data_->qpos[claw_qpos_];
-  const double gravity_torque = claw.mass_kg * config_.gravity_m_s2 * claw.length_m / 2 * std::cos(angle);
-  if (std::abs(command.claw) < 1e-9) claw_torque += gravity_torque+std::clamp(4*(claw_target_rad_-angle)-.3*claw_speed,-claw_stall*reduction,claw_stall*reduction);
-  else claw_target_rad_=std::clamp(angle,radians(claw.min_angle_deg),radians(claw.max_angle_deg));
+  if (command.wrist_pose!=WristPose::Keep || std::abs(command.claw)<1e-9) {
+    const double gravity_torque=claw.mass_kg*config_.gravity_m_s2*claw.length_m/2*std::cos(angle);
+    const double desired=gravity_torque+4*(claw_target_rad_-angle)-.3*claw_speed;
+    const double available=claw_stall*claw.motors*claw.efficiency*reduction;
+    const double motor_free=claw.cartridge_rpm*2*pi/60;
+    claw_voltage=std::clamp(config_.supply_voltage_v*(desired/available+claw_speed*reduction/motor_free),
+      -config_.supply_voltage_v,config_.supply_voltage_v);
+  } else claw_target_rad_=std::clamp(angle,radians(claw.min_angle_deg),radians(claw.max_angle_deg));
+  const double claw_torque=geared_motor_torque(claw_voltage,claw_speed*reduction,claw_stall,
+    claw.cartridge_rpm,claw.motors,claw.efficiency,config_.supply_voltage_v)*reduction;
   data_->qfrc_applied[claw_dof_] += claw_torque;
   mechanisms_.claw_voltage_v = claw_voltage;
 }

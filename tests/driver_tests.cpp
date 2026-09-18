@@ -16,6 +16,21 @@ int main(int argc, char** argv) {
       try { body(); std::cout << "PASS " << name << '\n'; }
       catch (const std::exception& e) { ++failures; std::cerr << "FAIL " << name << ": " << e.what() << '\n'; }
     };
+    test("1516X controller presets and shared rollers", [&] {
+      Controls controls;controls.wrist_presets=true;controls.coupled_intakes=true;
+      MechanismButtons b;b.claw_up=true;
+      require(mechanism_command(controls,b).wrist_pose==WristPose::Parallel,"L1 selects parallel");
+      b.claw_down=true;
+      require(mechanism_command(controls,b).wrist_pose==WristPose::MatchLoading,"both selects match-loading");
+      b.claw_up=false;
+      require(mechanism_command(controls,b).wrist_pose==WristPose::Perpendicular,"L2 selects perpendicular");
+      b={};b.intake=true;auto c=mechanism_command(controls,b);
+      require(c.intake==1&&c.gripper==1&&c.toggle_roller==1,"Y drives all linked rollers inward");
+      b={};b.eject=true;c=mechanism_command(controls,b);
+      require(c.intake==-1&&c.gripper==-1&&c.toggle_roller==-1,"B reverses all linked rollers");
+      b.intake=true;b.lift_up=true;b.lift_down=true;c=mechanism_command(controls,b);
+      require(c.intake==0&&c.lift==0,"opposed motor requests stop while both wrist buttons remain a pose");
+    });
     test("joystick curve matches a V5 drive curve", [&] {
       DriveCurve curve{5. / 127, 1.01, 5. / 127};
       require(apply_curve(curve, 0) == 0 && apply_curve(curve, .03) == 0, "deadband rejects stick noise");

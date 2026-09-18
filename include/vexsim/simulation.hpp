@@ -11,6 +11,7 @@ namespace vexsim {
 constexpr double pi = 3.14159265358979323846;
 constexpr double radians(double degrees) { return degrees * pi / 180; }
 // Drive axes plus mechanism axes, all normalised to [-1,1] motor command.
+enum class WristPose { Keep, Perpendicular, Parallel, MatchLoading };
 struct Command {
   double forward{}, strafe{}, turn{};
   double lift{};    // +1 raises the carriage.
@@ -18,6 +19,7 @@ struct Command {
   double intake{};  // Floor intake: +1 pulls Pins toward the claw, -1 ejects.
   double gripper{}; // Claw gripper flexwheels, on their own button like the robot.
   double toggle_roller{};
+  WristPose wrist_pose{WristPose::Keep}; // A latched position request, never a jog.
 };
 struct WheelState {
   double voltage_v{}, position_rad{}, speed_rad_s{}, torque_nm{}, load_n{}, force_n{}, slip_m_s{};

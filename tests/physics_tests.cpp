@@ -99,6 +99,18 @@ int main(int argc, char** argv) {
       require(std::abs(lowered-config.claw.min_angle_deg) < 3, "a negative command points the claw at the floor");
       require(std::abs(lowered-raised) > 80, "the claw sweeps its full ninety degrees");
     });
+    test("wrist presets reach and retain all three physical poses", [&] {
+      auto c=base;c.lift.enabled=true;c.claw.enabled=true;c.claw.max_angle_deg=10;
+      Simulation sim(c);Command command;
+      for(const auto& [pose,target]:std::array<std::pair<WristPose,double>,4>{{
+          {WristPose::Parallel,0},{WristPose::MatchLoading,10},{WristPose::Perpendicular,-90},{WristPose::Parallel,0}}}) {
+        command.wrist_pose=pose;run(sim,command,2);
+        require(std::abs(sim.state().mechanisms.claw_angle_deg-target)<2,"preset reaches its absolute angle");
+        run(sim,{},.4);
+        require(std::abs(sim.state().mechanisms.claw_angle_deg-target)<2,"release retains selected angle");
+        require(std::abs(sim.state().mechanisms.claw_voltage_v)<=c.supply_voltage_v,"hold obeys voltage limits");
+      }
+    });
     test("explicit chassis collision proxies", [&] {
       auto same = base;
       same.collision_boxes = {{{base.width_m, base.length_m, base.height_m}, {0, 0, 0}}};

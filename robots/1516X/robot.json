@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "1516X \u2014 Override practice (uncalibrated)",
   "drivetrain_type": "x_drive",
-  "_ports": "From the linked HoloLib main.cpp at code_reference.commit. Verify actual wiring before hardware use. Toggle roller wiring is not defined in this program.",
+  "_ports": "Read from HoloLib branch ashmitBranch, which is the real robot; main is still the template with ports 3/2/4/1. Drive FL11 FR12 BL20 BR19 blue, IMU 18, lift 6 and reversed 7 blue, claw rotate reversed 9, gripper 10 green, floor intake 8 blue.",
   "motors": [
     {
       "name": "drive_fl",
@@ -27,7 +27,7 @@
     },
     {
       "name": "drive_br",
-      "port": 17,
+      "port": 19,
       "reversed": false,
       "cartridge_rpm": 600,
       "assignment": "wheel3"
@@ -68,7 +68,7 @@
       "assignment": "intake"
     }
   ],
-  "_sensors": "IMU port 18 in linked code; AI Vision is commented out. Sensor models are not implemented.",
+  "_sensors": "IMU on port 18, matching HoloLib main.cpp. Noise, drift and calibration time are zero until measured: a real V5 IMU drifts, and guessing a number would make autonomous look either better or worse than it is. See docs/MEASUREMENT_PROTOCOL.md.",
   "_drivetrain_geometry": "Derived from the team's STEP export by tools/map-assembly.py and cross-checked against HoloLib ChassisConfig (9.1 in x 10.25 in). Wheel positions are metres from the drivetrain centre; drive angles come from the CAD axle directions.",
   "wheels": [
     {
@@ -133,7 +133,7 @@
       "gear_ratio": 1.0,
       "spool_radius_m": 0.007112,
       "stage_multiplier": 1.0,
-      "channels": 4,
+      "channels": 2,
       "travel_m": 0.85,
       "carriage_mass_kg": 2.0,
       "efficiency": 0.8,
@@ -149,7 +149,8 @@
         0.12,
         0.1,
         0.14
-      ]
+      ],
+      "_channels_note": "CAD shows three vertical C-channel pairs: a 31-hole fixed tower on the chassis, then 29-hole and 28-hole nested stages. Two moving sections means channels 2, so lift_stage1 rises at half the carriage height. Which pair is fixed is inferred from the nesting order (longest and lowest is outermost) and has not been confirmed against the robot."
     },
     "claw": {
       "enabled": true,
@@ -158,53 +159,78 @@
       "gear_ratio": 0.2,
       "mass_kg": 0.8,
       "efficiency": 0.8,
-      "length_m": 0.15,
-      "width_m": 0.13,
-      "min_angle_deg": -40,
-      "max_angle_deg": 60,
-      "start_angle_deg": -40,
+      "length_m": 0.099,
+      "width_m": 0.15,
+      "min_angle_deg": -90,
+      "max_angle_deg": 10,
+      "start_angle_deg": -90,
       "position_m": [
-        0,
-        0.07743322342572265,
-        0.09086701116238471
+        0.0,
+        0.1694,
+        0.0138
       ],
-      "_position_note": "The claw pivot must sit outside the chassis collision box or the mechanism jams against its own frame. Measure the real standoff and update this.",
-      "intake_reach_m": 0.13,
+      "_position_note": "The claw axle is component 125, a 6 inch shaft at robot-frame (-0.0013, 0.1094, 0.1338) carrying both gripper flexwheels, two 16T sprockets and five collars. This field is relative to the lift body at (0, -0.06, 0.12), so 0.1694 forward and 0.0138 up puts the hinge on that shaft. The earlier 0.35 m standoff was a workaround for the solid chassis box blocking the intake throat, and put the claw 24 cm in front of the robot where no CAD exists. Length 0.099 and width 0.150 come from the claw plate, component 313, which spans x -0.0753..0.0751 and z 0.0432..0.1231: at the -90 degree start angle the modelled scoop lands on that plate to within 9 mm.",
+      "intake_reach_m": 0.09,
       "hold_force_n": 60,
       "capacity": 1,
-      "damping_nm_s": 0.35
+      "damping_nm_s": 0.35,
+      "_angle_note": "Team description of the Banshee Claw: perpendicular to the ground at start and for intake (-90), parallel to the ground when scoring (0), and 10 degrees above parallel for match loading (+10). A Pin enters the claw while it is perpendicular, then the claw rotates to parallel and the lift positions it to score. The earlier -40 to 60 range was an alignment guess and is superseded."
     }
   },
-  "_collision": "Box proxies only, never render meshes. The floor of the lowest box is 18 mm above the wheel contact plane; 21 low CAD components sit below it. See docs/BODY_MAPPING.md.",
+  "_collision": "Measured from the STEP export, not guessed. The intake throat is open: the two 1x1x9 angles that form it sit at x -0.0430 and +0.0430 in the robot frame, an 86.1 mm gap for an 80.3 mm Pin flange, and the corridor behind them is clear from the front bumper to the rear at z 0.005..0.140. A solid chassis box therefore made the intake physically impossible. The lower proxy is now two side rails leaving that throat open. The lift tower is two C-channel uprights at x +/-0.116, not a 300 mm cube: the old cube filled the entire volume the claw lifts a Pin through. The floor of the lowest box stays 18 mm above the wheel contact plane. See docs/BODY_MAPPING.md.",
   "collision_boxes": [
     {
       "size_m": [
-        0.409688,
+        0.1617,
         0.443816,
-        0.14338
+        0.1434
       ],
       "position_m": [
-        0.0,
-        -0.019401,
-        0.04831
+        -0.12395,
+        -0.0194,
+        0.0483
       ]
     },
     {
       "size_m": [
-        0.3,
-        0.3,
-        0.3045
+        0.1618,
+        0.443816,
+        0.1434
       ],
       "position_m": [
-        0.0,
-        -0.02,
-        0.27225
+        0.1239,
+        -0.0194,
+        0.0483
+      ]
+    },
+    {
+      "size_m": [
+        0.024,
+        0.32,
+        0.3044
+      ],
+      "position_m": [
+        -0.116,
+        -0.04,
+        0.2722
+      ]
+    },
+    {
+      "size_m": [
+        0.024,
+        0.32,
+        0.3044
+      ],
+      "position_m": [
+        0.116,
+        -0.04,
+        0.2722
       ]
     }
   ],
-  "_controls": "Keyboard by default; F2 enables controller detection. Robot-centric, heading correction off, matching linked driveControl. Keyboard always overrides active controller drive input.",
+  "_controls": "Set device to auto so a connected USB gamepad is picked up automatically; held keyboard keys still take priority over the sticks, and F2 switches modes at runtime. Paste your real driver mapping into robots/1516X/PASTE-CONTROLS-HERE.txt and it will be translated into this block.",
   "controls": {
-    "device": "keyboard",
+    "device": "auto",
     "field_centric": false,
     "movement_curve": {
       "deadband": 0.0394,
@@ -238,17 +264,22 @@
       "invert": false
     },
     "buttons": {
-      "brake": "x",
-      "reset": "back",
-      "pause": "start",
-      "recenter": "a",
       "lift_up": "r1",
       "lift_down": "r2",
       "claw_up": "l1",
       "claw_down": "l2",
-      "intake": "b",
-      "eject": "y"
-    }
+      "intake": "y",
+      "eject": "b",
+      "grip": "y",
+      "release": "b",
+      "brake": "x",
+      "reset": "back",
+      "pause": "start",
+      "recenter": "a"
+    },
+    "_source": "Team-confirmed mapping: R1/R2 lift, L1 parallel, L2 perpendicular, L1+L2 match-loading (+10 degrees). Y intakes floor and claw; B ejects both. Rear Toggle wheels share the floor intake drive.",
+    "wrist_presets": true,
+    "coupled_intakes": true
   },
   "field_file": "field.json",
   "start_x_m": 0.0,
@@ -293,7 +324,7 @@
   "visual_meshes": [
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-00-00.stl",
+      "file": "local-assets/lift-v1/chassis-00-00.stl",
       "rgba": [
         0.854993,
         0.026241,
@@ -313,7 +344,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-00-01.stl",
+      "file": "local-assets/lift-v1/chassis-00-01.stl",
       "rgba": [
         0.854993,
         0.026241,
@@ -333,7 +364,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-00-02.stl",
+      "file": "local-assets/lift-v1/chassis-00-02.stl",
       "rgba": [
         0.854993,
         0.026241,
@@ -353,7 +384,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-01-00.stl",
+      "file": "local-assets/lift-v1/chassis-01-00.stl",
       "rgba": [
         0.0185,
         0.021219,
@@ -373,7 +404,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-01-01.stl",
+      "file": "local-assets/lift-v1/chassis-01-01.stl",
       "rgba": [
         0.0185,
         0.021219,
@@ -393,7 +424,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-01-02.stl",
+      "file": "local-assets/lift-v1/chassis-01-02.stl",
       "rgba": [
         0.0185,
         0.021219,
@@ -413,7 +444,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-02-00.stl",
+      "file": "local-assets/lift-v1/chassis-02-00.stl",
       "rgba": [
         0.450786,
         0.450786,
@@ -433,7 +464,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-03-00.stl",
+      "file": "local-assets/lift-v1/chassis-03-00.stl",
       "rgba": [
         0.791298,
         0.791298,
@@ -453,7 +484,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-03-01.stl",
+      "file": "local-assets/lift-v1/chassis-03-01.stl",
       "rgba": [
         0.791298,
         0.791298,
@@ -473,7 +504,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-03-02.stl",
+      "file": "local-assets/lift-v1/chassis-03-02.stl",
       "rgba": [
         0.791298,
         0.791298,
@@ -492,8 +523,48 @@
       ]
     },
     {
+      "body": "lift",
+      "file": "local-assets/lift-v1/lift-03-00.stl",
+      "rgba": [
+        0.791298,
+        0.791298,
+        0.791298,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        0.058671458,
+        -0.134145742
+      ]
+    },
+    {
+      "body": "lift_stage1",
+      "file": "local-assets/lift-v1/lift_stage1-03-00.stl",
+      "rgba": [
+        0.791298,
+        0.791298,
+        0.791298,
+        1.0
+      ],
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "position_m": [
+        0.00173584,
+        0.058671458,
+        -0.064145742
+      ]
+    },
+    {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-04-00.stl",
+      "file": "local-assets/lift-v1/chassis-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -513,7 +584,7 @@
     },
     {
       "body": "wheel0",
-      "file": "local-assets/rollers-v1/wheel0-04-00.stl",
+      "file": "local-assets/lift-v1/wheel0-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -533,7 +604,7 @@
     },
     {
       "body": "wheel1",
-      "file": "local-assets/rollers-v1/wheel1-04-00.stl",
+      "file": "local-assets/lift-v1/wheel1-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -553,7 +624,7 @@
     },
     {
       "body": "wheel2",
-      "file": "local-assets/rollers-v1/wheel2-04-00.stl",
+      "file": "local-assets/lift-v1/wheel2-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -573,7 +644,7 @@
     },
     {
       "body": "wheel3",
-      "file": "local-assets/rollers-v1/wheel3-04-00.stl",
+      "file": "local-assets/lift-v1/wheel3-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -593,7 +664,7 @@
     },
     {
       "body": "floor_left",
-      "file": "local-assets/rollers-v1/floor_left-04-00.stl",
+      "file": "local-assets/lift-v1/floor_left-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -601,19 +672,19 @@
         1.0
       ],
       "rotation_deg": [
-        0,
-        0,
-        0
+        0.0,
+        0.0,
+        0.0
       ],
       "position_m": [
-        0.03746905965,
-        -0.11090709125,
-        -0.04650710105
+        0.00173584,
+        -0.001328542,
+        -0.014145742
       ]
     },
     {
       "body": "floor_right",
-      "file": "local-assets/rollers-v1/floor_right-04-00.stl",
+      "file": "local-assets/lift-v1/floor_right-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -621,19 +692,19 @@
         1.0
       ],
       "rotation_deg": [
-        0,
-        0,
-        0
+        0.0,
+        0.0,
+        0.0
       ],
       "position_m": [
-        -0.03365095165,
-        -0.1108685489,
-        -0.04650203975
+        0.00173584,
+        -0.001328542,
+        -0.014145742
       ]
     },
     {
       "body": "gripper_left",
-      "file": "local-assets/rollers-v1/gripper_left-04-00.stl",
+      "file": "local-assets/lift-v1/gripper_left-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -641,19 +712,19 @@
         1.0
       ],
       "rotation_deg": [
-        40,
-        0,
-        0
+        0.0,
+        0.0,
+        0.0
       ],
       "position_m": [
-        0.03716423085,
-        0.010263063606759937,
-        -0.18442959954244686
+        0.00173584,
+        -0.001328542,
+        -0.014145742
       ]
     },
     {
       "body": "gripper_right",
-      "file": "local-assets/rollers-v1/gripper_right-04-00.stl",
+      "file": "local-assets/lift-v1/gripper_right-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -661,19 +732,19 @@
         1.0
       ],
       "rotation_deg": [
-        40,
-        0,
-        0
+        0.0,
+        0.0,
+        0.0
       ],
       "position_m": [
-        -0.03268578055,
-        0.010263063606759937,
-        -0.18442959954244686
+        0.00173584,
+        -0.001328542,
+        -0.014145742
       ]
     },
     {
       "body": "toggle_left",
-      "file": "local-assets/rollers-v1/toggle_left-04-00.stl",
+      "file": "local-assets/lift-v1/toggle_left-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -681,19 +752,19 @@
         1.0
       ],
       "rotation_deg": [
-        0,
-        0,
-        0
+        0.0,
+        0.0,
+        0.0
       ],
       "position_m": [
-        0.0831867673,
-        0.18918044499999997,
-        -0.3201140845
+        0.00173584,
+        -0.001328542,
+        -0.014145742
       ]
     },
     {
       "body": "toggle_right",
-      "file": "local-assets/rollers-v1/toggle_right-04-00.stl",
+      "file": "local-assets/lift-v1/toggle_right-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -701,19 +772,19 @@
         1.0
       ],
       "rotation_deg": [
-        0,
-        0,
-        0
+        0.0,
+        0.0,
+        0.0
       ],
       "position_m": [
-        -0.0809832327,
-        0.1891804455,
-        -0.320114035
+        0.00173584,
+        -0.001328542,
+        -0.014145742
       ]
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-05-00.stl",
+      "file": "local-assets/lift-v1/chassis-05-00.stl",
       "rgba": [
         0.051269,
         0.051269,
@@ -733,7 +804,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-06-00.stl",
+      "file": "local-assets/lift-v1/chassis-06-00.stl",
       "rgba": [
         0.552011,
         0.760525,
@@ -753,7 +824,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-08-00.stl",
+      "file": "local-assets/lift-v1/chassis-08-00.stl",
       "rgba": [
         0.132868,
         0.132868,
@@ -773,7 +844,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-09-00.stl",
+      "file": "local-assets/lift-v1/chassis-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -793,7 +864,7 @@
     },
     {
       "body": "wheel0",
-      "file": "local-assets/rollers-v1/wheel0-09-00.stl",
+      "file": "local-assets/lift-v1/wheel0-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -813,7 +884,7 @@
     },
     {
       "body": "wheel1",
-      "file": "local-assets/rollers-v1/wheel1-09-00.stl",
+      "file": "local-assets/lift-v1/wheel1-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -833,7 +904,7 @@
     },
     {
       "body": "wheel2",
-      "file": "local-assets/rollers-v1/wheel2-09-00.stl",
+      "file": "local-assets/lift-v1/wheel2-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -853,7 +924,7 @@
     },
     {
       "body": "wheel3",
-      "file": "local-assets/rollers-v1/wheel3-09-00.stl",
+      "file": "local-assets/lift-v1/wheel3-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -873,7 +944,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-10-00.stl",
+      "file": "local-assets/lift-v1/chassis-10-00.stl",
       "rgba": [
         0.822786,
         0.822786,
@@ -893,7 +964,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-11-00.stl",
+      "file": "local-assets/lift-v1/chassis-11-00.stl",
       "rgba": [
         0.376262,
         0.376262,
@@ -913,7 +984,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-12-00.stl",
+      "file": "local-assets/lift-v1/chassis-12-00.stl",
       "rgba": [
         0.938686,
         0.242281,
@@ -933,7 +1004,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-13-00.stl",
+      "file": "local-assets/lift-v1/chassis-13-00.stl",
       "rgba": [
         0.955973,
         0.597202,
@@ -953,7 +1024,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-14-00.stl",
+      "file": "local-assets/lift-v1/chassis-14-00.stl",
       "rgba": [
         0.318547,
         0.318547,
@@ -973,7 +1044,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-15-00.stl",
+      "file": "local-assets/lift-v1/chassis-15-00.stl",
       "rgba": [
         0.376262,
         0.23074,
@@ -993,7 +1064,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-16-00.stl",
+      "file": "local-assets/lift-v1/chassis-16-00.stl",
       "rgba": [
         1.0,
         1.0,
@@ -1013,7 +1084,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-17-00.stl",
+      "file": "local-assets/lift-v1/chassis-17-00.stl",
       "rgba": [
         0.191202,
         0.102242,
@@ -1033,7 +1104,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-18-00.stl",
+      "file": "local-assets/lift-v1/chassis-18-00.stl",
       "rgba": [
         0.000607,
         0.208637,
@@ -1053,7 +1124,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-19-00.stl",
+      "file": "local-assets/lift-v1/chassis-19-00.stl",
       "rgba": [
         0.337164,
         0.62396,
@@ -1073,7 +1144,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-20-00.stl",
+      "file": "local-assets/lift-v1/chassis-20-00.stl",
       "rgba": [
         0.947307,
         0.036889,
@@ -1093,7 +1164,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-21-00.stl",
+      "file": "local-assets/lift-v1/chassis-21-00.stl",
       "rgba": [
         0.000607,
         0.000911,
@@ -1113,7 +1184,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-22-00.stl",
+      "file": "local-assets/lift-v1/chassis-22-00.stl",
       "rgba": [
         0.783538,
         0.462077,
@@ -1133,7 +1204,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/rollers-v1/chassis-23-00.stl",
+      "file": "local-assets/lift-v1/chassis-23-00.stl",
       "rgba": [
         1.0,
         0.0,
@@ -1187,7 +1258,8 @@
       "radius_m": 0.0254,
       "width_m": 0.012700013899999998,
       "mass_kg": 0.025,
-      "cartridge_rpm": 600
+      "cartridge_rpm": 600,
+      "reversed": true
     },
     {
       "name": "gripper_left",
@@ -1195,9 +1267,9 @@
       "parent": "claw",
       "command": "gripper",
       "position_m": [
-        -0.03542839085,
-        0.12,
-        0
+        -0.0355,
+        0.0,
+        0.0
       ],
       "radius_m": 0.0254,
       "width_m": 0.0127000811,
@@ -1210,14 +1282,15 @@
       "parent": "claw",
       "command": "gripper",
       "position_m": [
-        0.034421620550000004,
-        0.12,
-        0
+        0.0355,
+        0.0,
+        0.0
       ],
       "radius_m": 0.0254,
       "width_m": 0.0127000811,
       "mass_kg": 0.025,
-      "cartridge_rpm": 200
+      "cartridge_rpm": 200,
+      "reversed": true
     },
     {
       "name": "toggle_left",
@@ -1250,5 +1323,35 @@
       "cartridge_rpm": 600
     }
   ],
-  "_roller_polarity": "Linked code defines port +8 and applies negative voltage for intake; gripper +10 receives positive voltage. Simulator roller commands are semantic intake/eject in mechanically defined joint axes."
+  "_roller_polarity": "Linked code defines port +8 and applies negative voltage for intake; gripper +10 receives positive voltage. Simulator roller commands are semantic intake/eject in mechanically defined joint axes.",
+  "physics_threads": 2,
+  "_physics_threads": "Measured on this scene: two workers ran the pickup route 5.2% faster than one over five interleaved runs (median 4.147 s against 4.374 s), with four workers in between. The shipped default stays 1; this is a per-profile measured choice.",
+  "sensors": {
+    "imu": {
+      "enabled": true,
+      "port": 18,
+      "update_hz": 100,
+      "noise_deg": 0.0,
+      "drift_deg_per_s": 0.0,
+      "calibrate_s": 0.0,
+      "seed": 1
+    },
+    "odometry": {
+      "enabled": true,
+      "update_hz": 100,
+      "use_imu_heading": true
+    },
+    "_odometry_note": "Matches the team's EncoderEKFOdometry: encoder deltas through the X-drive kinematics matrix at 100 Hz, with the IMU supplying heading. The simulator integrates directly rather than running their EKF, so estimates agree on clean motion but not on their exact filter response under slip."
+  },
+  "_rollers": "gripper_left/right and floor_left/right are opposed pairs: the right wheel of each is reversed so the pair pulls a Pin in on a positive intake command and pushes it out on a negative one. Toggle rollers both run the same way because they press against a field bar rather than gripping. Which wheel is physically reversed on the real robot is an assumption. The gripper flexwheels sit on the claw's own pivot shaft in CAD, at x +/-0.0355 and zero offset from the hinge, so they spin in place rather than swinging with the claw.",
+  "mechanism_keys": [
+    "I",
+    "K",
+    "J",
+    "L",
+    "G",
+    "H",
+    "Z",
+    "X"
+  ]
 }

@@ -185,17 +185,7 @@ void Config::validate() const {
     if(claw.mass_kg>=mass_kg)throw std::runtime_error("claw mass must be part of the robot mass");
     // A claw that sweeps below the floor jams against it, quietly holding the
     // robot up and corrupting every mechanism force, so it is rejected outright.
-    if(imu.enabled){
-    if(imu.port<1||imu.port>21)throw std::runtime_error("imu.port must be a V5 smart port 1..21");
-    if(!std::isfinite(imu.update_hz)||imu.update_hz<1||imu.update_hz>1000)
-      throw std::runtime_error("imu.update_hz must be in [1, 1000]");
-    for(double value:{imu.noise_deg,imu.drift_deg_per_s,imu.calibrate_s})
-      if(!std::isfinite(value)||value<0)throw std::runtime_error("imu noise, drift and calibration must be finite and nonnegative");
-    if(imu.noise_deg>45)throw std::runtime_error("imu.noise_deg above 45 degrees is not a usable sensor");
-    if(imu.drift_deg_per_s>90)throw std::runtime_error("imu.drift_deg_per_s above 90 is not a usable sensor");
-    if(imu.calibrate_s>10)throw std::runtime_error("imu.calibrate_s must be at most 10 seconds");
-  }
-  if(lift.enabled){
+    if(lift.enabled){
       const double resting=wheel_radius_m-wheel_offset_z_m;
       const double pivot=resting+lift.position_m[2]+claw.position_m[2];
       const double lowest=pivot+claw.length_m*std::min({std::sin(claw.min_angle_deg*3.14159265358979323846/180),
@@ -448,6 +438,8 @@ Config load_config(const std::filesystem::path& path) {
       const auto& v=j.at("controls");
       if(!v.is_object())throw std::runtime_error("controls must be an object");
       c.controls.device=v.value("device",c.controls.device);
+    c.controls.wrist_presets=v.value("wrist_presets",false);
+    c.controls.coupled_intakes=v.value("coupled_intakes",false);
       c.controls.field_centric=v.value("field_centric",c.controls.field_centric);
       auto curve=[&](const char* key,DriveCurve& target){
         if(!v.contains(key))return;

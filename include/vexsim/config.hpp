@@ -44,7 +44,8 @@ struct Controls {
   // Gamepad buttons by name; empty leaves that action on the keyboard only.
   std::string brake, reset, pause, recenter;
   std::string lift_up{"r1"}, lift_down{"r2"}, claw_up{"l1"}, claw_down{"l2"};
-  std::string intake{"down"}, eject{"right"}, grip{"b"}, release{"y"};
+  std::string intake{"y"}, eject{"b"}, grip{"y"}, release{"b"};
+  bool wrist_presets{}, coupled_intakes{}; // 1516X: fixed poses and shared Y/B command.
 };
 // A cascade lift driven by a spool: motor -> gear_ratio -> spool -> cable, with
 // the cascade multiplying cable travel. One linear gearing constant covers the

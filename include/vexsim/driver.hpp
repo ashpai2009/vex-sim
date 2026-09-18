@@ -5,6 +5,10 @@
 #include "vexsim/simulation.hpp"
 
 namespace vexsim {
+struct MechanismButtons {
+  bool lift_up{}, lift_down{}, claw_up{}, claw_down{}, intake{}, eject{}, grip{}, release{};
+};
+Command mechanism_command(const Controls& controls, const MechanismButtons& buttons);
 // Joystick shaping, field-centric rotation and heading hold, kept in the core so
 // the desktop app, replays and future autonomous runners share one driver model.
 // A connected controller must never swallow an intentional keyboard command.

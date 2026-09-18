@@ -3,6 +3,20 @@
 #include <cmath>
 
 namespace vexsim {
+Command mechanism_command(const Controls& controls, const MechanismButtons& b) {
+  Command c;
+  c.lift = double(b.lift_up)-double(b.lift_down);
+  if (controls.wrist_presets) {
+    if (b.claw_up && b.claw_down) c.wrist_pose=WristPose::MatchLoading;
+    else if (b.claw_up) c.wrist_pose=WristPose::Parallel;
+    else if (b.claw_down) c.wrist_pose=WristPose::Perpendicular;
+  } else c.claw=double(b.claw_up)-double(b.claw_down);
+  c.intake=double(b.intake)-double(b.eject);
+  c.gripper=controls.coupled_intakes?c.intake:double(b.grip)-double(b.release);
+  c.toggle_roller=controls.coupled_intakes?c.intake:0;
+  return c;
+}
+
 double apply_curve(const DriveCurve& curve, double axis) {
   if (!std::isfinite(axis)) return 0;
   axis = std::clamp(axis, -1.0, 1.0);
