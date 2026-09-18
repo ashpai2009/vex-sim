@@ -86,6 +86,8 @@ struct RollerConfig {
   // Two flexwheels facing each other across a claw have to turn opposite ways to
   // draw a piece in between them; turning the same way would just spit it out.
   bool reversed{};
+  std::string linked_to; // Another roller hinge; no extra motor is attached.
+  double chain_ratio{1}; // Signed output/input angular ratio; provisional unless measured.
 };
 // A V5 inertial sensor. Its reading is deliberately separate from ground truth:
 // noise and drift are what make odometry a hard problem worth practising against.

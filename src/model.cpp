@@ -222,12 +222,16 @@ std::string make_model(const Config& c) {
   for (size_t i = 0; i < 4; ++i)
     x << "<pair geom1='floor' geom2='support" << i << "' condim='1' solref='" << c.contact_time_s << " 1'/>";
   x << "</contact>";
-  if(c.lift.enabled&&c.lift.channels>1){
+  const bool chain=std::any_of(c.rollers.begin(),c.rollers.end(),[](const auto& r){return !r.linked_to.empty();});
+  if((c.lift.enabled&&c.lift.channels>1)||chain){
     x << "<equality>";
-    const int stages=c.lift.channels-1;
+    const int stages=c.lift.enabled?c.lift.channels-1:0;
     for(int i=1;i<=stages;++i)
       x << "<joint name='lift_stage" << i << "_link' joint1='lift_stage" << i << "_slide' joint2='lift_slide'"
         << " polycoef='0 " << static_cast<double>(i)/(stages+1) << " 0 0 0'/>";
+    for(const auto& r:c.rollers)if(!r.linked_to.empty())
+      x << "<joint name='" << r.name << "_chain' joint1='" << r.name << "_hinge' joint2='" << r.linked_to
+        << "_hinge' polycoef='0 " << r.chain_ratio << " 0 0 0' solref='.004 1'/>";
     x << "</equality>";
   }
   x << "</mujoco>";

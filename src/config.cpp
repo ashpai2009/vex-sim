@@ -265,6 +265,17 @@ void Config::validate() const {
         throw std::runtime_error("motors on wheel"+std::to_string(i)+" disagree on reversed; they would fight each other");
     }
   }
+  for(const auto& roller:rollers) {
+    if(!std::isfinite(roller.chain_ratio)||std::abs(roller.chain_ratio)<.05||std::abs(roller.chain_ratio)>20)
+      throw std::runtime_error("roller chain_ratio magnitude must be in [0.05, 20]");
+    std::set<std::string> visited{roller.name};const RollerConfig* current=&roller;
+    while(!current->linked_to.empty()) {
+      const auto source=std::find_if(rollers.begin(),rollers.end(),[&](const auto& r){return r.name==current->linked_to;});
+      if(source==rollers.end())throw std::runtime_error("roller linked_to names a missing roller");
+      if(!visited.insert(source->name).second)throw std::runtime_error("roller chain contains a cycle");
+      current=&*source;
+    }
+  }
   if(odometry.enabled){
     if(!std::isfinite(odometry.update_hz)||odometry.update_hz<=0||odometry.update_hz>1000)
       throw std::runtime_error("sensors.odometry.update_hz must be in (0, 1000]");
@@ -418,7 +429,9 @@ Config load_config(const std::filesystem::path& path) {
       roller.command=entry.at("command").get<std::string>();roller.position_m=entry.at("position_m").get<std::array<double,3>>();
       roller.radius_m=entry.value("radius_m",roller.radius_m);roller.width_m=entry.value("width_m",roller.width_m);
       roller.mass_kg=entry.value("mass_kg",roller.mass_kg);roller.cartridge_rpm=entry.value("cartridge_rpm",roller.cartridge_rpm);
-        roller.reversed=entry.value("reversed",false);c.rollers.push_back(roller);
+        roller.reversed=entry.value("reversed",false);
+        roller.linked_to=entry.value("linked_to",std::string{});roller.chain_ratio=entry.value("chain_ratio",1.);
+        c.rollers.push_back(roller);
     }
     if(j.contains("motors")){
       const auto& entries=j.at("motors");

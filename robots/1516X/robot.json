@@ -323,7 +323,8 @@
     "pin.mass_kg",
     "cup.mass_kg",
     "rollers.geometry",
-    "toggle_roller_motor"
+    "rollers.toggle_chain_ratio",
+    "rollers.toggle_chain_polarity"
   ],
   "_visuals": "All 776 robot components and 1,847,127 triangles are preserved. Explicit reviewed body assignments live in articulation.json; source STEP and generated meshes stay local. Rebuild via tools/articulate-1516x.py.",
   "visual_meshes": [
@@ -1744,7 +1745,9 @@
       "width_m": 0.012700013899999998,
       "mass_kg": 0.025,
       "cartridge_rpm": 600,
-      "reversed": true
+      "reversed": true,
+      "linked_to": "floor_left",
+      "chain_ratio": -1
     },
     {
       "name": "gripper_left",
@@ -1775,7 +1778,9 @@
       "width_m": 0.0127000811,
       "mass_kg": 0.025,
       "cartridge_rpm": 200,
-      "reversed": true
+      "reversed": true,
+      "linked_to": "gripper_left",
+      "chain_ratio": -1
     },
     {
       "name": "toggle_left",
@@ -1790,7 +1795,9 @@
       "radius_m": 0.0508,
       "width_m": 0.0254000308,
       "mass_kg": 0.025,
-      "cartridge_rpm": 600
+      "cartridge_rpm": 600,
+      "linked_to": "floor_left",
+      "chain_ratio": 1
     },
     {
       "name": "toggle_right",
@@ -1805,10 +1812,12 @@
       "radius_m": 0.0508,
       "width_m": 0.0254000308,
       "mass_kg": 0.025,
-      "cartridge_rpm": 600
+      "cartridge_rpm": 600,
+      "linked_to": "toggle_left",
+      "chain_ratio": 1
     }
   ],
-  "_roller_polarity": "Linked code defines port +8 and applies negative voltage for intake; gripper +10 receives positive voltage. Simulator roller commands are semantic intake/eject in mechanically defined joint axes.",
+  "_roller_polarity": "Floor and gripper opposed pairs have signed -1 couplings. Rear Toggle wheels are chained to the floor intake; rear/floor ratio +1 is explicitly a provisional placeholder pending the team measurement, adjustable through chain_ratio. Only floor_left and gripper_left receive modeled motor torque.",
   "physics_threads": 2,
   "_physics_threads": "Measured on this scene: two workers ran the pickup route 5.2% faster than one over five interleaved runs (median 4.147 s against 4.374 s), with four workers in between. The shipped default stays 1; this is a per-profile measured choice.",
   "sensors": {

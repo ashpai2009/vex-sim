@@ -340,6 +340,7 @@ void Simulation::step(Command command) {
   for(size_t i=0;i<loader_dof_.size();++i){const int d=loader_dof_[i],q=loader_qpos_[i];
     data_->qfrc_applied[d]+=std::clamp(.3*config_.gravity_m_s2+180*(loader_target_[i]-data_->qpos[q])-14*data_->qvel[d],-30.,30.);}
   for(size_t i=0;i<roller_dof_.size();++i){const auto& roller=config_.rollers[i];
+    if(!roller.linked_to.empty())continue; // Chain constraints transfer this load to the source motor.
     // A reversed roller turns the other way for the same command, which is how a
     // pair facing each other across the claw pulls a piece in rather than out.
     const double sign=roller.reversed?-1.:1.;
@@ -348,7 +349,8 @@ void Simulation::step(Command command) {
     if(!std::isfinite(input))throw std::runtime_error("roller commands must be finite");
     const int dof=roller_dof_[i];
     data_->qfrc_applied[dof]+=geared_motor_torque(std::clamp(input,-1.,1.)*config_.supply_voltage_v,data_->qvel[dof],
-      cartridge_stall(roller.cartridge_rpm),roller.cartridge_rpm,1,.85,config_.supply_voltage_v)*.5;
+      cartridge_stall(roller.cartridge_rpm),roller.cartridge_rpm,1,.85,config_.supply_voltage_v)*
+      (config_.controls.coupled_intakes?1.:.5);
   }
   // Each custom phase is charged separately; the clock calls cost tens of
   // nanoseconds against a step measured in milliseconds.

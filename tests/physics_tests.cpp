@@ -111,6 +111,19 @@ int main(int argc, char** argv) {
         require(std::abs(sim.state().mechanisms.claw_voltage_v)<=c.supply_voltage_v,"hold obeys voltage limits");
       }
     });
+    test("linked Toggle rollers backdrive the floor motor through the chain", [&] {
+      auto c=base;c.controls.coupled_intakes=true;
+      c.rollers.push_back({"floor_left","chassis","intake",{-.03,.2,.1},.0254,.0127,.025,600});
+      RollerConfig rear{"toggle_left","chassis","toggle",{-.08,-.2,.3},.0508,.0254,.025,600};
+      rear.linked_to="floor_left";rear.chain_ratio=2;c.rollers.push_back(rear);
+      Simulation sim(c);Command cmd;cmd.intake=1;run(sim,cmd,.3);
+      const auto* m=sim.model();const auto* d=sim.data();
+      const int front=m->jnt_dofadr[mj_name2id(m,mjOBJ_JOINT,"floor_left_hinge")];
+      const int back=m->jnt_dofadr[mj_name2id(m,mjOBJ_JOINT,"toggle_left_hinge")];
+      require(std::abs(d->qvel[back]-2*d->qvel[front])<.5,"configured ratio links physical angular speeds");
+      require(std::abs(d->qfrc_applied[back])<1e-12,"rear roller has no independent fictional motor torque");
+      require(std::abs(d->qvel[front])>1,"Y spins the linked drivetrain");
+    });
     test("explicit chassis collision proxies", [&] {
       auto same = base;
       same.collision_boxes = {{{base.width_m, base.length_m, base.height_m}, {0, 0, 0}}};
