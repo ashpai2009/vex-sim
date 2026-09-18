@@ -9,9 +9,11 @@ ids=[i for b in audit['bodies'] for i in b['components']]
 assert len(ids)==len(set(ids))==776
 bodies={b['name']:b for b in audit['bodies']}
 assert {134,144}.issubset(bodies['lift_stage1']['components'])
+assert {447}.issubset(bodies['gripper_lower_left']['components'])
+assert {375}.issubset(bodies['gripper_lower_right']['components'])
 assert {160,438}.issubset(bodies['lift']['components'])
 assert {209,306}.issubset(bodies['chassis']['components'])
-assert {267,295,313,125}.issubset(bodies['claw']['components'])
+assert {267,295,313,125,22,98,361}.issubset(bodies['claw']['components'])
 offset=audit['cad_to_chassis_m'];lift=profile['mechanisms']['lift'];claw=profile['mechanisms']['claw']
 def rot(p,angle):
  c,s=math.cos(math.radians(angle)),math.sin(math.radians(angle))

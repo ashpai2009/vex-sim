@@ -13,7 +13,7 @@ import struct
 
 
 BODIES = ('chassis', 'wheel0', 'wheel1', 'wheel2', 'wheel3', 'lift', 'claw',
-          'lift_stage1', 'lift_stage2', 'lift_stage3', 'lift_stage4', 'lift_stage5', 'floor_left', 'floor_right', 'gripper_left', 'gripper_right', 'toggle_left', 'toggle_right', 'field')
+          'lift_stage1', 'lift_stage2', 'lift_stage3', 'lift_stage4', 'lift_stage5', 'floor_left', 'floor_right', 'gripper_left', 'gripper_right', 'gripper_lower_left', 'gripper_lower_right', 'toggle_left', 'toggle_right', 'field')
 
 
 def body_assignment(path, excluded):

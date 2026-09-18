@@ -125,6 +125,20 @@ int main(int argc, char** argv) {
         require(std::abs(sim.state().mechanisms.claw_voltage_v)<=c.supply_voltage_v,"hold obeys voltage limits");
       }
     });
+    test("the two claw shafts counter-rotate while each shaft pair turns together", [&] {
+      auto c=base;c.lift.enabled=true;c.claw.enabled=true;c.controls.coupled_intakes=true;
+      c.rollers={
+        {"gripper_left","claw","gripper",{-.035,.038,.013},.0254,.0127,.025,200},
+        {"gripper_right","claw","gripper",{.035,.038,.013},.0254,.0127,.025,200},
+        {"gripper_lower_left","claw","gripper",{-.035,.139,.013},.0254,.0127,.025,200},
+        {"gripper_lower_right","claw","gripper",{.035,.139,.013},.0254,.0127,.025,200}};
+      for(int i=1;i<4;++i){c.rollers[i].linked_to="gripper_left";c.rollers[i].chain_ratio=i==1?1:-1;}
+      Simulation sim(c);Command cmd;cmd.intake=1;run(sim,cmd,.5);const auto* m=sim.model();
+      std::array<double,4> speed{};
+      for(int i=0;i<4;++i){const int j=mj_name2id(m,mjOBJ_JOINT,(c.rollers[i].name+"_hinge").c_str());speed[i]=sim.data()->qvel[m->jnt_dofadr[j]];}
+      require(speed[0]>1&&speed[2]<-1,"upper and lower shafts feed from opposite sides of the Pin");
+      require(std::abs(speed[0]-speed[1])<.5&&std::abs(speed[2]-speed[3])<.5,"each shaft's two wheels remain synchronized");
+    });
     test("linked Toggle rollers backdrive the floor motor through the chain", [&] {
       auto c=base;c.controls.coupled_intakes=true;
       c.rollers.push_back({"floor_left","chassis","intake",{-.03,.2,.1},.0254,.0127,.025,600});

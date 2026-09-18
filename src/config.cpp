@@ -171,6 +171,8 @@ void Config::validate() const {
       throw std::runtime_error("claw.cartridge_rpm must be 100, 200 or 600");
     if(!std::isfinite(claw.feed_reach_m)||claw.feed_reach_m<0||claw.feed_reach_m>1)
       throw std::runtime_error("claw.feed_reach_m must be finite and in [0, 1] m");
+    if(!std::isfinite(claw.feed_speed_m_s)||claw.feed_speed_m_s<=0||claw.feed_speed_m_s>5)
+      throw std::runtime_error("claw.feed_speed_m_s must be finite and in (0, 5] m/s");
     if(!std::isfinite(claw.feed_force_n)||claw.feed_force_n<0||claw.feed_force_n>200)
       throw std::runtime_error("claw.feed_force_n must be finite and in [0, 200] N");
     if(claw.feed_reach_m>0&&claw.feed_reach_m<claw.intake_reach_m)
@@ -185,6 +187,7 @@ void Config::validate() const {
     if(!std::isfinite(claw.start_angle_deg)||claw.start_angle_deg<claw.min_angle_deg||claw.start_angle_deg>claw.max_angle_deg)
       throw std::runtime_error("claw.start_angle_deg must lie inside the claw angle range");
     for(double value:claw.grip_position_m)if(!std::isfinite(value)||std::abs(value)>.6)throw std::runtime_error("claw.grip_position_m must be finite and within +/-0.6 m");
+    if(claw.floor_intake_direction!=1&&claw.floor_intake_direction!=-1)throw std::runtime_error("floor_intake_direction must be +1 or -1");
     if(claw.collision_boxes.size()>16)throw std::runtime_error("claw.collision_boxes supports at most 16 proxies");
     for(const auto& box:claw.collision_boxes)for(size_t axis=0;axis<3;++axis)
       if(!std::isfinite(box.size_m[axis])||box.size_m[axis]<=0||box.size_m[axis]>.6||
@@ -207,12 +210,12 @@ void Config::validate() const {
         throw std::runtime_error("the claw sweeps below the floor at its lowest angle; raise mechanisms.claw.position_m or shorten it");
     }
   }
-  if(rollers.size()>6)throw std::runtime_error("at most six flex rollers are supported");
+  if(rollers.size()>10)throw std::runtime_error("at most ten mechanism rollers are supported");
   std::set<std::string> roller_names;
   double chassis_roller_mass=0,claw_roller_mass=0;
   for(const auto& roller:rollers){
     if(roller.name.empty()||!roller_names.insert(roller.name).second)throw std::runtime_error("roller names must be unique");
-    static const std::set<std::string> allowed{"floor_left","floor_right","gripper_left","gripper_right","toggle_left","toggle_right"};
+    static const std::set<std::string> allowed{"floor_left","floor_right","gripper_left","gripper_right","gripper_lower_left","gripper_lower_right","toggle_left","toggle_right"};
     if(!allowed.count(roller.name))throw std::runtime_error("unsupported flex roller body name");
     if(roller.parent!="chassis"&&roller.parent!="claw")throw std::runtime_error("roller parent must be chassis or claw");
     if(roller.parent=="claw"&&!claw.enabled)throw std::runtime_error("wrist rollers require a claw");
@@ -435,8 +438,10 @@ Config load_config(const std::filesystem::path& path) {
         claw.start_angle_deg=v.value("start_angle_deg",claw.min_angle_deg);
         claw.intake_reach_m=v.value("intake_reach_m",claw.intake_reach_m);
         claw.feed_reach_m=v.value("feed_reach_m",claw.feed_reach_m);
+        claw.feed_speed_m_s=v.value("feed_speed_m_s",claw.feed_speed_m_s);
         claw.feed_force_n=v.value("feed_force_n",claw.feed_force_n);claw.hold_force_n=v.value("hold_force_n",claw.hold_force_n);
         claw.capacity=v.value("capacity",claw.capacity);
+        claw.floor_intake_direction=v.value("floor_intake_direction",1);
         if(v.contains("collision_boxes")){
           const auto& boxes=v.at("collision_boxes");
           if(!boxes.is_array()||boxes.size()>16)throw std::runtime_error("claw.collision_boxes must be an array of at most 16 proxies");

@@ -81,7 +81,8 @@ struct ClawConfig {
   // The floor intake draws Pins horizontally into a claw that is pointing at the
   // ground; the claw does not reach out for them. feed_reach_m is how far in
   // front of the grip the rollers can still drag a Pin, and feed_force_n how hard.
-  double feed_reach_m{.28}, feed_force_n{6};
+  double feed_reach_m{.28}, feed_force_n{6}, feed_speed_m_s{.5};
+  int floor_intake_direction{1}; // Outward chassis Y direction; actual floor intake is rear-facing.
   int capacity{1};
   std::vector<CollisionBox> collision_boxes; // Wrist-local open frame proxies.
 };

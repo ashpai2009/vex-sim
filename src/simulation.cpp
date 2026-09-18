@@ -458,19 +458,40 @@ void Simulation::apply_grip(const Command& command) {
   auto floor_corridor=[&](int body) {
     const auto* p=data_->xpos+3*body;mjtNum delta[3]{p[0]-floor_mouth[0],p[1]-floor_mouth[1],p[2]-floor_mouth[2]};
     const double side=delta[0]*chassis[0]+delta[1]*chassis[3]+delta[2]*chassis[6];
-    const double ahead=delta[0]*chassis[1]+delta[1]*chassis[4]+delta[2]*chassis[7];
-    return std::abs(side)<.035 && ahead>=-.11 && ahead<=std::min(claw.feed_reach_m,.12) && p[2]<.10;
+    const double ahead=claw.floor_intake_direction*(delta[0]*chassis[1]+delta[1]*chassis[4]+delta[2]*chassis[7]);
+    const double transfer=std::max(.11,-claw.floor_intake_direction*((grip[0]-floor_mouth[0])*chassis[1]+(grip[1]-floor_mouth[1])*chassis[4]));
+    return std::abs(side)<.035 && ahead>=-transfer-.015 && ahead<=std::min(claw.feed_reach_m,.12) && p[2]<.10;
   };
   // Roller contact assistance models compliant flexwheel pressure only within
   // their reachable corridor. Equal reaction loads the robot; no qpos is changed.
-  if(command.intake>0 && floor_ready && held_[0].index<0) {
+  if(std::abs(command.intake)>0 && floor_ready && held_[0].index<0) {
+    int candidate=-1;double closest=1e9;
     for(size_t i=0;i<piece_body_.size();++i) {
       const auto* type=config_.field.find_type(config_.field.pieces[i].type);
       if(!piece_active_[i] || type->shape!="override_pin" || !pin_aligned(piece_body_[i]) || !floor_corridor(piece_body_[i]))continue;
-      const auto* position=data_->xpos+3*piece_body_[i];
-      const double magnitude=std::clamp(command.intake,0.,1.)*claw.feed_force_n;
-      mjtNum force[3]{-chassis[1]*magnitude,-chassis[4]*magnitude,0};
-      mj_applyFT(model_.get(),data_.get(),force,nullptr,position,piece_body_[i],data_->qfrc_applied);
+      const auto* p=data_->xpos+3*piece_body_[i];const double range=std::hypot(p[0]-grip[0],p[1]-grip[1]);
+      if(range<closest){closest=range;candidate=static_cast<int>(i);}
+    }
+    if(candidate>=0){
+      const auto* position=data_->xpos+3*piece_body_[candidate];
+      // Belt traction approaches its commanded surface speed; a constant pull
+      // would accelerate a light Pin far beyond the intake motor's free speed.
+      mjtNum piece_velocity[6]{},robot_velocity[6]{};
+      mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,piece_body_[candidate],piece_velocity,0);
+      mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,chassis_,robot_velocity,0);
+      mjtNum offset[3],spin[3];mju_sub3(offset,position,data_->xipos+3*chassis_);mju_cross(spin,robot_velocity,offset);
+      const double transport=-claw.floor_intake_direction*((piece_velocity[3]-robot_velocity[3]-spin[0])*chassis[1]+
+        (piece_velocity[4]-robot_velocity[4]-spin[1])*chassis[4]);
+      int source=-1;double surface_rate=command.intake,lever=0,sign=1;
+      for(size_t r=0;r<config_.rollers.size();++r)if(config_.rollers[r].command=="intake"&&config_.rollers[r].linked_to.empty()){
+        source=int(r);const auto& roller=config_.rollers[r];sign=roller.reversed?-1:1;
+        const double free=roller.cartridge_rpm*2*pi/60;
+        surface_rate=sign*data_->qvel[roller_dof_[r]]/free;lever=claw.feed_speed_m_s/free;break;
+      }
+      const double magnitude=claw.feed_force_n*std::clamp(surface_rate-transport/claw.feed_speed_m_s,-1.,1.);
+      if(source>=0)data_->qfrc_applied[roller_dof_[source]]-=sign*magnitude*lever;
+      mjtNum force[3]{-claw.floor_intake_direction*chassis[1]*magnitude,-claw.floor_intake_direction*chassis[4]*magnitude,0};
+      mj_applyFT(model_.get(),data_.get(),force,nullptr,position,piece_body_[candidate],data_->qfrc_applied);
       for(auto& f:force)f=-f;
       mj_applyFT(model_.get(),data_.get(),force,nullptr,position,chassis_,data_->qfrc_applied);
     }
