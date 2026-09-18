@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <iostream>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 int main(int argc, char** argv) {
   try {
@@ -35,6 +36,11 @@ int main(int argc, char** argv) {
     rejects([](auto& v) { v.physics_threads=0; });
     rejects([](auto& v) { v.physics_threads=9; });
     { auto threaded=c;threaded.physics_threads=4;threaded.validate(); }
+    rejects([](auto& v) { v.sleep_tolerance=0; });
+    rejects([](auto& v) { v.sleep_tolerance=-1; });
+    rejects([](auto& v) { v.sleep_tolerance=.2; });
+    rejects([](auto& v) { v.sleep_tolerance=std::numeric_limits<double>::quiet_NaN(); });
+    { auto drowsy=c;drowsy.sleep_tolerance=.02;drowsy.validate(); }
     rejects([](auto& v) { v.height_m = 0.3; });  // Default proxy reaches below the wheels.
     rejects([](auto& v) { v.provisional.assign(33, "mass_kg"); });
     rejects([](auto& v) { v.provisional = {""}; });
@@ -50,6 +56,15 @@ int main(int argc, char** argv) {
       if(error.find(expected)==std::string::npos || error.find(temp.string())==std::string::npos)
         throw std::runtime_error("configuration error must include filename and reason: "+expected);
     };
+    // The compiled-model cache is the difference between a one-second and a
+    // twenty-second launch, so a typo in the field must fail loudly, not silently
+    // turn it off.
+    if(!c.model_cache)throw std::runtime_error("the model cache defaults on");
+    {
+      std::ifstream source(argv[1]); std::ostringstream text; text << source.rdbuf();
+      const auto body=text.str();
+      reject_file(body.substr(0,body.rfind('}'))+",\"model_cache\":\"yes\"}", "model_cache must be a boolean");
+    }
     reject_file("{broken", "parse_error");
     reject_file("{\"schema_version\":2}", "schema_version");
     reject_file("{\"schema_version\":1.5}", "integer 1");

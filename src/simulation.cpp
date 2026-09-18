@@ -2,14 +2,53 @@
 #include "vexsim/model.hpp"
 #include "vexsim/visuals.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iomanip>
 #include <fstream>
 #include <locale>
 #include <sstream>
 #include <stdexcept>
+#include <cstdint>
+#include <unistd.h>
+#include <cstdlib>
+#include <filesystem>
+#include <vector>
 
 namespace vexsim {
+namespace {
+// Compiling this robot's 944k mesh vertices costs MuJoCo about 19 s on an i7-7820HQ,
+// every single launch, and the result is a pure function of the generated XML and
+// the mesh bytes. It is cached as MuJoCo's own binary model, which loads in 0.6 s.
+// The key covers the XML, each mesh file's path, size and modification time, and
+// the MuJoCo version, so any change to any of them recompiles instead.
+std::uint64_t fold(std::uint64_t hash, const void* bytes, size_t count) {
+  const auto* data = static_cast<const unsigned char*>(bytes);
+  for (size_t i = 0; i < count; ++i) { hash ^= data[i]; hash *= 0x100000001b3ull; }
+  return hash;
+}
+std::uint64_t fold(std::uint64_t hash, const std::string& text) { return fold(hash, text.data(), text.size()); }
+std::filesystem::path model_cache_directory() {
+  std::error_code ignored;
+  if (const char* home = std::getenv("HOME")) {
+    const auto caches = std::filesystem::path(home)/"Library"/"Caches"/"vex-sim";
+    std::filesystem::create_directories(caches, ignored);
+    if (std::filesystem::is_directory(caches, ignored)) return caches;
+  }
+  return std::filesystem::temp_directory_path(ignored);
+}
+// An entry is as large as the compiled meshes (393 MB for this robot), so only
+// the current model and one predecessor are kept.
+void prune_model_cache(const std::filesystem::path& directory, const std::filesystem::path& keep) {
+  std::error_code ignored;
+  std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> entries;
+  for (const auto& entry : std::filesystem::directory_iterator(directory, ignored))
+    if (entry.path().extension() == ".mjb" && entry.path() != keep)
+      entries.push_back({entry.last_write_time(ignored), entry.path()});
+  std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b){ return a.first > b.first; });
+  for (size_t i = 1; i < entries.size(); ++i) std::filesystem::remove(entries[i].second, ignored);
+}
+}
 std::array<double, 4> mix_drive(const Config& c, Command command) {
   for (double v : {command.forward, command.strafe, command.turn})
     if (!std::isfinite(v)) throw std::runtime_error("drive commands must be finite");
@@ -73,7 +112,30 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
     mj_deleteVFS(&vfs); throw std::runtime_error("Could not allocate generated model");
   }
   char error[2048]{};
-  try{
+  std::filesystem::path cached;
+  if (config_.model_cache && !config_.visual_meshes.empty()) {
+    std::error_code ignored;
+    std::uint64_t key = fold(0xcbf29ce484222325ull, xml);
+    key = fold(key, std::string(mj_versionString()));
+    for (const auto& mesh : config_.visual_meshes) {
+      key = fold(key, mesh.file.string());
+      const auto size = static_cast<std::uint64_t>(std::filesystem::file_size(mesh.file, ignored));
+      key = fold(key, &size, sizeof(size));
+      const auto written = std::filesystem::last_write_time(mesh.file, ignored).time_since_epoch().count();
+      key = fold(key, &written, sizeof(written));
+    }
+    std::ostringstream name; name.imbue(std::locale::classic());
+    name << "model-" << std::hex << key << '-' << std::dec << xml.size() << ".mjb";
+    cached = model_cache_directory()/name.str();
+    if (std::filesystem::exists(cached, ignored)) {
+      model_.reset(mj_loadModel(cached.string().c_str(), nullptr));
+      // A truncated or foreign file must never become the robot: fall through
+      // to a full compile instead, and replace the entry.
+      if (model_ && mj_name2id(model_.get(), mjOBJ_BODY, "chassis") < 0) model_.reset();
+      if (!model_) std::filesystem::remove(cached, ignored);
+    }
+  }
+  if (!model_) try{
     for(size_t i=0;i<config_.visual_meshes.size();++i){
       const auto& mesh=config_.visual_meshes[i];
       std::ifstream input(mesh.file,std::ios::binary|std::ios::ate);
@@ -86,6 +148,20 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
     model_.reset(mj_loadXML("robot.xml", &vfs, error, sizeof(error)));
   }catch(...){mj_deleteVFS(&vfs);throw;}
   mj_deleteVFS(&vfs);
+  if (model_ && !cached.empty() && !std::filesystem::exists(cached)) {
+    std::error_code ignored;
+    // Best effort: a read-only or full cache directory must not stop a run.
+    // Per-process, so two simulators warming the same cache cannot truncate
+    // each other's half-written file.
+    const auto partial = std::filesystem::path(cached)
+      .replace_extension("." + std::to_string(static_cast<long long>(::getpid())) + ".partial");
+    mj_saveModel(model_.get(), partial.string().c_str(), nullptr, 0);
+    if (std::filesystem::file_size(partial, ignored) > 0 && !ignored) {
+      std::filesystem::rename(partial, cached, ignored);
+      if (ignored) std::filesystem::remove(partial, ignored);
+      else prune_model_cache(cached.parent_path(), cached);
+    } else std::filesystem::remove(partial, ignored);
+  }
   if (!model_) {
     std::string message=std::string("Could not compile robot MJCF: ")+error;
     for(size_t i=0;i<config_.visual_meshes.size();++i)message+="\n"+mesh_vfs_name(config_.visual_meshes[i],i)+" -> "+config_.visual_meshes[i].file.string();
@@ -145,10 +221,14 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
 }
 void Simulation::reset() {
   mj_resetData(model_.get(), data_.get());
-  ticks_ = 0; wheels_ = {}; loads_ = {}; voltages_ = {}; brake_ = config_.brake; mechanisms_ = {}; lift_target_m_ = 0;
+  ticks_ = 0; wheels_ = {}; loads_ = {}; voltages_ = {}; brake_ = config_.brake; mechanisms_ = {}; lift_target_m_ = 0; profile_ = {};
   if (claw_qpos_ >= 0) data_->qpos[claw_qpos_] = radians(config_.claw.start_angle_deg);
   claw_target_rad_=radians(config_.claw.start_angle_deg);
-  held_piece_=-1;field_state_={};std::fill(zone_counts_.begin(),zone_counts_.end(),0);
+  release_piece();field_state_={};std::fill(zone_counts_.begin(),zone_counts_.end(),0);
+  true_rotation_deg_=imu_reading_deg_=imu_sampled_deg_=0;imu_ticks_=0;
+  odometry_ticks_=0;odometry_state_={};odometry_state_.enabled=config_.odometry.enabled;odometry_heading_deg_=0;
+  encoder_previous_rad_={};encoder_tare_rad_={};
+  imu_random_=config_.imu.seed;imu_state_={};previous_heading_rad_=radians(config_.start_heading_deg);
   for(size_t i=0;i<piece_active_.size();++i)piece_active_[i]=!config_.field.pieces[i].match_load;
   std::fill(loader_target_.begin(),loader_target_.end(),0);
   if(thread_pool_ && !data_->threadpool)mju_bindThreadPool(data_.get(),thread_pool_.get());
@@ -221,7 +301,9 @@ void Simulation::step(Command command) {
     // A reversed drive motor drives its corner backwards, exactly as miswiring would.
     for (size_t i = 0; i < 4; ++i) voltages_[i] *= config_.supply_voltage_v*config_.wheel_sign[i];
   }
+  const auto step1_start=std::chrono::steady_clock::now();
   mj_step1(model_.get(), data_.get());
+  profile_.collision_s+=std::chrono::duration<double>(std::chrono::steady_clock::now()-step1_start).count();
   mju_zero(data_->qfrc_applied, model_->nv);
   for (size_t i = 0; i < 4; ++i) {
     wheels_[i] = {};
@@ -234,24 +316,36 @@ void Simulation::step(Command command) {
   for(size_t i=0;i<loader_dof_.size();++i){const int d=loader_dof_[i],q=loader_qpos_[i];
     data_->qfrc_applied[d]+=std::clamp(.3*config_.gravity_m_s2+180*(loader_target_[i]-data_->qpos[q])-14*data_->qvel[d],-30.,30.);}
   for(size_t i=0;i<roller_dof_.size();++i){const auto& roller=config_.rollers[i];
-    const double input=roller.command=="toggle"?command.toggle_roller:command.intake;
+    // A reversed roller turns the other way for the same command, which is how a
+    // pair facing each other across the claw pulls a piece in rather than out.
+    const double sign=roller.reversed?-1.:1.;
+    const double input=sign*(roller.command=="toggle"?command.toggle_roller:command.intake);
     if(!std::isfinite(input))throw std::runtime_error("roller commands must be finite");
     const int dof=roller_dof_[i];
     data_->qfrc_applied[dof]+=geared_motor_torque(std::clamp(input,-1.,1.)*config_.supply_voltage_v,data_->qvel[dof],
       cartridge_stall(roller.cartridge_rpm),roller.cartridge_rpm,1,.85,config_.supply_voltage_v)*.5;
   }
+  // Each custom phase is charged separately; the clock calls cost tens of
+  // nanoseconds against a step measured in milliseconds.
+  const auto mark=[]{return std::chrono::steady_clock::now();};
+  const auto since=[](auto start){return std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();};
+  auto phase=mark();
   apply_mechanisms(command);
+  profile_.mechanism_s+=since(phase);phase=mark();
   apply_grip(command);
+  profile_.grip_s+=since(phase);phase=mark();
   apply_contacts();
+  profile_.traction_s+=since(phase);phase=mark();
   mj_step2(model_.get(), data_.get());
+  profile_.mujoco_s+=since(phase);
   capture_loads();
-  ++ticks_;
+  ++ticks_;++profile_.steps;
   // Rendering needs current poses, not a second collision detection and force solve.
   // Contacts/loads retain the completed physics step; step1 refreshes them next tick.
   mj_kinematics(model_.get(), data_.get());
   mj_comPos(model_.get(), data_.get());
   mj_camlight(model_.get(), data_.get());
-  update_score();
+  {const auto start=mark();update_imu();update_odometry();update_score();profile_.score_s+=since(start);}
   for (int i = 0; i < model_->nq; ++i)
     if (!std::isfinite(data_->qpos[i])) throw std::runtime_error("Non-finite physics state; check profile/timestep");
   for (int i = 0; i < mjNWARNING; ++i)
@@ -299,12 +393,23 @@ void Simulation::apply_mechanisms(const Command& command) {
   data_->qfrc_applied[claw_dof_] += claw_torque;
   mechanisms_.claw_voltage_v = claw_voltage;
 }
+// While the claw holds a Pin the two are one object, so the Pin stops colliding
+// with the jaws. Only the claw's own bit is cleared: the Pin still hits the
+// field, the walls, the chassis and every other piece.
+void Simulation::set_claw_contact(int index, bool enabled) {
+  if (index < 0 || index >= static_cast<int>(piece_body_.size())) return;
+  const int body = piece_body_[index];
+  for (int g = model_->body_geomadr[body]; g < model_->body_geomadr[body] + model_->body_geomnum[body]; ++g)
+    if (enabled) model_->geom_conaffinity[g] |= claw_contact_bit;
+    else model_->geom_conaffinity[g] &= ~claw_contact_bit;
+}
+void Simulation::release_piece() { if (held_piece_ >= 0) set_claw_contact(held_piece_, true); held_piece_ = -1; }
 void Simulation::apply_grip(const Command& command) {
   if (grip_site_ < 0 || piece_body_.empty()) return;
   const auto& claw = config_.claw;
   const auto* grip = data_->site_xpos + 3 * grip_site_;
   mechanisms_.intake_command = command.intake;
-  if (command.intake < -1e-9) held_piece_ = -1;            // Reversing the intake ejects.
+  if (command.intake < -1e-9) release_piece();             // Reversing the intake ejects.
   if (held_piece_ < 0 && command.intake > 1e-9) {
     // A running intake picks up the nearest piece inside the claw's reach.
     double best = claw.intake_reach_m;
@@ -318,6 +423,24 @@ void Simulation::apply_grip(const Command& command) {
       if (distance < best) { best = distance; held_piece_ = static_cast<int>(i); }
     }
   }
+  // Nothing held yet: the floor rollers drag loose Pins in toward the claw
+  // rather than the claw reaching out, which is how the real intake feeds it.
+  if (held_piece_ < 0 && command.intake > 1e-9 && claw.feed_reach_m > 0) {
+    for (size_t i = 0; i < piece_body_.size(); ++i) {
+      if (!piece_active_[i] || static_cast<int>(i) == held_piece_) continue;
+      const auto& type = config_.field.pieces[i].type;
+      if (type != "pin" && config_.field.find_type(type)->shape != "override_pin") continue;
+      const auto* position = data_->xpos + 3 * piece_body_[i];
+      const double dx = grip[0]-position[0], dy = grip[1]-position[1];
+      const double reach = std::hypot(dx, dy);
+      if (reach > claw.feed_reach_m || reach < 1e-6) continue;
+      // Horizontal only: the rollers drag a Pin along the tiles, they do not lift it.
+      const double scale = command.intake * claw.feed_force_n / reach;
+      mjtNum pull[3]{dx*scale, dy*scale, 0};
+      mj_applyFT(model_.get(), data_.get(), pull, nullptr, position, piece_body_[i], data_->qfrc_applied);
+    }
+  }
+  if (held_piece_ >= 0) set_claw_contact(held_piece_, false);
   mechanisms_.held = held_piece_ >= 0 ? 1 : 0;
   if (held_piece_ < 0) return;
   // The piece is pulled to the claw by a capped spring-damper, so its weight
@@ -328,18 +451,23 @@ void Simulation::apply_grip(const Command& command) {
   const double omega = 45;
   const double stiffness = mass * omega * omega, damping = 2 * mass * omega;
   const auto* position = data_->xpos + 3 * body;
-  mj_jac(model_.get(), data_.get(), jacobian_.data(), nullptr, position, body);
+  // The grip point moves with the claw, so the damper acts on the velocity of
+  // the Pin relative to it. Damping the Pin's absolute velocity instead makes
+  // the pair non-passive once the claw is rotating, and the reaction applied to
+  // the claw then feeds that energy straight back.
+  mjtNum grip_velocity[6]{};
+  mj_objectVelocity(model_.get(), data_.get(), mjOBJ_SITE, grip_site_, grip_velocity, 0);
   mjtNum force[3]{};
   double magnitude = 0;
   for (int axis = 0; axis < 3; ++axis) {
-    const double velocity = data_->qvel[piece_dof_[index] + axis];
+    const double velocity = data_->qvel[piece_dof_[index] + axis] - grip_velocity[3 + axis];
     force[axis] = stiffness * (grip[axis] - position[axis]) - damping * velocity;
     magnitude += force[axis] * force[axis];
   }
   magnitude = std::sqrt(magnitude);
   if (magnitude > claw.hold_force_n) {
     for (auto& value : force) value *= claw.hold_force_n / magnitude;
-    if (magnitude > 3 * claw.hold_force_n) { held_piece_ = -1; mechanisms_.held = 0; return; }
+    if (magnitude > 3 * claw.hold_force_n) { release_piece(); mechanisms_.held = 0; return; }
   }
   mj_applyFT(model_.get(), data_.get(), force, nullptr, position, body, data_->qfrc_applied);
   const mjtNum reaction[3]{-force[0], -force[1], -force[2]};
@@ -377,6 +505,90 @@ bool Simulation::introduce_match_load(int loader,bool cup,bool flipped){
     mj_forward(model_.get(),data_.get());return true;
   }
   return false;
+}
+void Simulation::update_imu() {
+  const auto& imu = config_.imu;
+  if (!imu.enabled) return;
+  // Truth first, accumulated continuously so multiple turns do not wrap away.
+  const auto* q = data_->qpos + chassis_qpos_ + 3;
+  const double heading = std::atan2(2*(q[0]*q[3]+q[1]*q[2]), 1-2*(q[2]*q[2]+q[3]*q[3]));
+  const auto* rotation = data_->xmat + 9*chassis_;
+  const double yaw_rate = rotation[6]*data_->qvel[chassis_dof_+3]
+    + rotation[7]*data_->qvel[chassis_dof_+4] + rotation[8]*data_->qvel[chassis_dof_+5];
+  double delta = heading - previous_heading_rad_;
+  while (delta > pi) delta -= 2 * pi;
+  while (delta < -pi) delta += 2 * pi;
+  previous_heading_rad_ = heading;
+  // A V5 heading runs clockwise from the field's forward axis, the opposite sense
+  // to the simulator's counterclockwise maths heading, so the delta is negated.
+  true_rotation_deg_ -= delta * 180 / pi;
+  const double elapsed = static_cast<double>(ticks_) * config_.timestep_s;
+  if (elapsed < imu.calibrate_s) {
+    imu_state_ = {0, 0, 0, true};
+    imu_reading_deg_ = true_rotation_deg_;   // Calibration zeroes the reference.
+    return;
+  }
+  // Drift is a constant bias on rate, which is what a real IMU mostly suffers.
+  imu_reading_deg_ = true_rotation_deg_ + imu.drift_deg_per_s * (elapsed - imu.calibrate_s);
+  const auto period = static_cast<std::uint64_t>(
+    std::max<long long>(1, std::llround(1 / (imu.update_hz * config_.timestep_s))));
+  if (imu_ticks_ % period == 0) {
+    double noise = 0;
+    if (imu.noise_deg > 0) {
+      // A small deterministic generator: the same seed must give the same run.
+      imu_random_ = imu_random_ * 1664525u + 1013904223u;
+      const double first = ((imu_random_ >> 8) & 0xFFFFFF) / 16777216.0;
+      imu_random_ = imu_random_ * 1664525u + 1013904223u;
+      const double second = ((imu_random_ >> 8) & 0xFFFFFF) / 16777216.0;
+      noise = std::sqrt(-2 * std::log(std::max(first, 1e-12))) * std::cos(2 * pi * second) * imu.noise_deg;
+    }
+    imu_sampled_deg_ = imu_reading_deg_ + noise;
+  }
+  ++imu_ticks_;
+  const double wrapped = std::fmod(std::fmod(imu_sampled_deg_, 360.0) + 360.0, 360.0);
+  imu_state_ = {imu_sampled_deg_, wrapped, -yaw_rate * 180 / pi, false};
+}
+void Simulation::update_odometry() {
+  const auto& odometry = config_.odometry;
+  odometry_state_.enabled = odometry.enabled;
+  if (!odometry.enabled) return;
+  const auto period = static_cast<std::uint64_t>(
+    std::max<long long>(1, std::llround(1 / (odometry.update_hz * config_.timestep_s))));
+  if (odometry_ticks_++ % period) return;
+  const double dt = static_cast<double>(period) * config_.timestep_s;
+  // Encoder deltas in metres of wheel-surface travel, exactly what the team's
+  // odometry derives from motor degrees through wheel diameter and gear ratio.
+  std::array<double,4> travel{};
+  for (size_t i = 0; i < 4; ++i) {
+    const double position = data_->qpos[qpos_[i]];
+    travel[i] = (position - encoder_previous_rad_[i]) * config_.wheel_radius_m;
+    encoder_previous_rad_[i] = position;
+  }
+  // The team's X-drive kinematics matrix, wheel order front-left, front-right,
+  // rear-left, rear-right: strafe differences one way, forward the sum.
+  const double diagonal = std::sqrt(.5);          // sin and cos of the 45 degree mount.
+  const double local_x = (travel[0] - travel[1] - travel[2] + travel[3]) / (4 * diagonal);
+  const double local_y = (travel[0] + travel[1] + travel[2] + travel[3]) / (4 * diagonal);
+  if (odometry.use_imu_heading && config_.imu.enabled) {
+    // Their EKF lets the IMU dominate heading, so the estimate inherits its drift.
+    odometry_heading_deg_ = imu_state_.rotation_deg;
+  } else {
+    const double radius = (config_.width_m + config_.length_m) / 2;
+    const double turn = (travel[0] - travel[1] + travel[2] - travel[3]) / (4 * diagonal * radius);
+    odometry_heading_deg_ -= turn * 180 / pi;     // Clockwise, like a V5 heading.
+  }
+  // Back to the simulator's counterclockwise maths frame to integrate.
+  const double heading = -odometry_heading_deg_ * pi / 180;
+  const double sine = std::sin(heading), cosine = std::cos(heading);
+  const double world_x = local_x * cosine - local_y * sine;
+  const double world_y = local_x * sine + local_y * cosine;
+  odometry_state_.x_m += world_x;
+  odometry_state_.y_m += world_y;
+  odometry_state_.heading_deg = std::fmod(std::fmod(odometry_heading_deg_, 360.) + 360., 360.);
+  odometry_state_.vx_m_s = world_x / dt;
+  odometry_state_.vy_m_s = world_y / dt;
+  odometry_state_.error_m = std::hypot(odometry_state_.x_m - (data_->qpos[chassis_qpos_] - config_.start_x_m),
+                                       odometry_state_.y_m - (data_->qpos[chassis_qpos_+1] - config_.start_y_m));
 }
 void Simulation::update_score() {
   if (!config_.has_field) return;
@@ -416,6 +628,8 @@ State Simulation::state() const {
   s.wheels = wheels_;
   s.mechanisms = mechanisms_;
   s.field = field_state_;
+  s.imu = imu_state_;
+  s.odometry = odometry_state_;
   if (lift_dof_ >= 0) {
     s.mechanisms.lift_height_m = data_->qpos[lift_qpos_];
     s.mechanisms.lift_speed_m_s = data_->qvel[lift_dof_];
@@ -424,7 +638,14 @@ State Simulation::state() const {
     s.mechanisms.claw_angle_deg = data_->qpos[claw_qpos_] * 180 / pi;
     s.mechanisms.claw_speed_deg_s = data_->qvel[claw_dof_] * 180 / pi;
   }
-  for (size_t i = 0; i < 4; ++i) { s.wheels[i].position_rad = data_->qpos[qpos_[i]]; s.wheels[i].speed_rad_s = data_->qvel[dof_[i]]; }
+  for (size_t i = 0; i < 4; ++i) {
+    s.wheels[i].position_rad = data_->qpos[qpos_[i]];
+    s.wheels[i].speed_rad_s = data_->qvel[dof_[i]];
+    // What a V5 program reads: motor-shaft degrees past the external reduction,
+    // continuous rather than wrapped, and offset by whatever was tared away.
+    s.wheels[i].encoder_deg = (data_->qpos[qpos_[i]] - encoder_tare_rad_[i]) * config_.external_ratio * 180 / pi;
+    s.wheels[i].encoder_rpm = data_->qvel[dof_[i]] * config_.external_ratio * 60 / (2 * pi);
+  }
   return s;
 }
 void csv_header(std::ostream& out) {
@@ -433,7 +654,9 @@ void csv_header(std::ostream& out) {
       << ",points_red,points_blue,pieces_scored";
   for (int i = 0; i < 4; ++i) for (const char* field : {"voltage_v","position_rad","speed_rad_s","torque_nm","load_n","force_n","slip_m_s"})
     out << ",wheel" << i << '_' << field;
-  out << '\n';
+  // Sensor readings last, and kept clearly distinct from the ground-truth columns
+  // at the front: these are what the robot's own code would see.
+  out << ",imu_rotation_deg,imu_heading_deg,imu_yaw_rate_deg_s,imu_calibrating\n";
 }
 void csv_row(std::ostream& out, const State& s) {
   out << std::setprecision(12) << s.time_s << ',' << s.x_m << ',' << s.y_m << ',' << s.z_m << ',' << s.heading_rad
@@ -443,6 +666,7 @@ void csv_row(std::ostream& out, const State& s) {
     << ',' << s.mechanisms.held << ',' << s.field.points_red << ',' << s.field.points_blue << ',' << s.field.scored;
   for (const auto& w : s.wheels) out << ',' << w.voltage_v << ',' << w.position_rad << ',' << w.speed_rad_s << ','
     << w.torque_nm << ',' << w.load_n << ',' << w.force_n << ',' << w.slip_m_s;
-  out << '\n';
+  out << ',' << s.imu.rotation_deg << ',' << s.imu.heading_deg << ',' << s.imu.yaw_rate_deg_s
+    << ',' << (s.imu.calibrating ? 1 : 0) << '\n';
 }
 }

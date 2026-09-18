@@ -43,7 +43,8 @@ struct Controls {
   AxisBinding forward{"left_y", true}, strafe{"left_x"}, turn{"right_x"};
   // Gamepad buttons by name; empty leaves that action on the keyboard only.
   std::string brake, reset, pause, recenter;
-  std::string lift_up{"r1"}, lift_down{"r2"}, claw_up{"up"}, claw_down{"down"}, intake{"a"}, eject{"x"};
+  std::string lift_up{"r1"}, lift_down{"r2"}, claw_up{"l1"}, claw_down{"l2"};
+  std::string intake{"down"}, eject{"right"}, grip{"b"}, release{"y"};
 };
 // A cascade lift driven by a spool: motor -> gear_ratio -> spool -> cable, with
 // the cascade multiplying cable travel. One linear gearing constant covers the
@@ -70,12 +71,37 @@ struct ClawConfig {
   double start_angle_deg{-90};                  // Stowed at the floor by default.
   std::array<double,3> position_m{0, .14, 0};
   double intake_reach_m{.09}, hold_force_n{60};
+  // The floor intake draws Pins horizontally into a claw that is pointing at the
+  // ground; the claw does not reach out for them. feed_reach_m is how far in
+  // front of the grip the rollers can still drag a Pin, and feed_force_n how hard.
+  double feed_reach_m{.28}, feed_force_n{6};
   int capacity{1};
 };
 struct RollerConfig {
   std::string name, parent{"chassis"}, command{"intake"};
   std::array<double,3> position_m{};
   double radius_m{.0254}, width_m{.0127}, mass_kg{.025}, cartridge_rpm{600};
+  // Two flexwheels facing each other across a claw have to turn opposite ways to
+  // draw a piece in between them; turning the same way would just spit it out.
+  bool reversed{};
+};
+// A V5 inertial sensor. Its reading is deliberately separate from ground truth:
+// noise and drift are what make odometry a hard problem worth practising against.
+struct ImuConfig {
+  bool enabled{};
+  int port{};
+  double update_hz{100};            // The V5 IMU is polled, not continuous.
+  double noise_deg{};               // Standard deviation of per-sample angle noise.
+  double drift_deg_per_s{};         // Constant yaw bias, the dominant real error.
+  double calibrate_s{};             // Seconds after reset during which it reads zero.
+  unsigned seed{1};                 // Fixed so a run repeats exactly.
+};
+// Wheel odometry, as the team's EncoderEKFOdometry computes it: encoder deltas
+// through an X-drive kinematics matrix, with the IMU supplying heading.
+struct OdometryConfig {
+  bool enabled{};
+  double update_hz{100};       // The team's odometry task runs at 100 Hz.
+  bool use_imu_heading{true};  // Their EKF lets the IMU dominate heading.
 };
 struct CollisionBox {
   std::array<double,3> size_m{}, position_m{};
@@ -101,6 +127,8 @@ struct Config {
   std::vector<VisualMesh> visual_meshes;
   // Explicit chassis proxies; empty means one box from width/length/height at the body origin.
   std::vector<CollisionBox> collision_boxes;
+  ImuConfig imu;
+  OdometryConfig odometry;
   LiftConfig lift;
   ClawConfig claw;
   std::vector<RollerConfig> rollers;
@@ -122,11 +150,18 @@ struct Config {
   double start_x_m{}, start_y_m{}, start_z_m{}, start_heading_deg{};
   std::array<WheelConfig, 4> wheels{};
   std::array<int, 6> drive_keys{}; // forward, reverse, right, left, CCW, CW
-  // lift up/down, claw up/down, intake, eject.
-  std::array<int, 6> mechanism_keys{'I','K','J','L','G','H'};
+  // lift up/down, claw up/down, intake, eject, grip, release.
+  std::array<int, 8> mechanism_keys{'I','K','J','L','G','H','Z','X'};
   double input_scale{};
   bool brake{};
   int physics_threads{1}; // Small contact islands can be slower with a worker pool.
+  // MuJoCo recompiles every CAD mesh on each launch, which costs 19 s on this
+  // robot. The compiled model is cached under ~/Library/Caches/vex-sim keyed by
+  // the generated XML and the mesh files; set this false to always recompile.
+  bool model_cache{true};
+  // MuJoCo sleep velocity threshold for game pieces. Higher settles more pieces
+  // sooner and cuts solver work; too high freezes a piece that is still moving.
+  double sleep_tolerance{.005};
   int control_ticks() const;
   void validate() const;
 };

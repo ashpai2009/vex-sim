@@ -15,15 +15,34 @@ struct Command {
   double forward{}, strafe{}, turn{};
   double lift{};    // +1 raises the carriage.
   double claw{};    // +1 rotates the claw away from the floor.
-  double intake{};  // +1 intakes, -1 ejects.
+  double intake{};  // Floor intake: +1 pulls Pins toward the claw, -1 ejects.
+  double gripper{}; // Claw gripper flexwheels, on their own button like the robot.
   double toggle_roller{};
 };
-struct WheelState { double voltage_v{}, position_rad{}, speed_rad_s{}, torque_nm{}, load_n{}, force_n{}, slip_m_s{}; };
+struct WheelState {
+  double voltage_v{}, position_rad{}, speed_rad_s{}, torque_nm{}, load_n{}, force_n{}, slip_m_s{};
+  // What a V5 program reads: motor-shaft degrees and RPM, continuous, tareable.
+  double encoder_deg{}, encoder_rpm{};
+};
 struct MechanismState {
   double lift_height_m{}, lift_speed_m_s{}, lift_voltage_v{}, lift_force_n{};
   double claw_angle_deg{}, claw_speed_deg_s{}, claw_voltage_v{};
   double intake_command{};
   int held{};
+};
+// What the robot's own code would read, as opposed to where the robot truly is.
+struct ImuState {
+  double rotation_deg{};      // Continuous and unwrapped, as PROS get_rotation is.
+  double heading_deg{};       // The same value wrapped into [0, 360).
+  double yaw_rate_deg_s{};
+  bool calibrating{};
+};
+// The robot's own estimate of where it is, which is not where it is. It drifts
+// whenever a wheel slips, which is the point of simulating it separately.
+struct OdometryState {
+  bool enabled{};
+  double x_m{}, y_m{}, heading_deg{}, vx_m_s{}, vy_m_s{};
+  double error_m{};            // Distance from ground truth, for practice feedback.
 };
 struct FieldState {
   double points_red{}, points_blue{}, points_total{};
@@ -34,6 +53,8 @@ struct State {
   std::array<WheelState, 4> wheels{};
   MechanismState mechanisms{};
   FieldState field{};
+  ImuState imu{};
+  OdometryState odometry{};
 };
 std::array<double, 4> mix_drive(const Config& config, Command command);
 // Linear gearing of a spool lift: motor radians per metre of carriage travel.
@@ -53,7 +74,13 @@ class Simulation {
   const mjData* data() const { return data_.get(); }
   // MuJoCo visualization updates derived data; renderer never changes qpos/qvel.
   mjData* render_data() { return data_.get(); }
+  // Per-step cost of the simulator's own physics, separate from MuJoCo's phases,
+  // so traction and scoring work can be attributed instead of guessed at.
+  struct StepProfile {double traction_s{},grip_s{},score_s{},mechanism_s{},mujoco_s{},collision_s{};std::uint64_t steps{};};
   std::uint64_t ticks() const { return ticks_; }
+  const StepProfile& step_profile() const { return profile_; }
+  // Zero the encoders where they stand, as a V5 program's tare does.
+  void tare_encoders() { for (size_t i = 0; i < 4; ++i) encoder_tare_rad_[i] = data_->qpos[qpos_[i]]; }
   // Pieces currently inside each scoring zone, in field definition order.
   const std::vector<int>& zone_counts() const { return zone_counts_; }
   bool introduce_match_load(int loader, bool cup, bool flipped=false);
@@ -69,10 +96,25 @@ class Simulation {
   int lift_dof_{-1}, lift_qpos_{-1}, claw_dof_{-1}, claw_qpos_{-1}, claw_body_{-1}, grip_site_{-1};
   MechanismState mechanisms_{};
   double lift_target_m_{}, claw_target_rad_{};
+  // Continuous truth, the sensor's own accumulated reading, and its sample clock.
+  double true_rotation_deg_{}, previous_heading_rad_{}, imu_reading_deg_{}, imu_sampled_deg_{};
+  std::uint64_t imu_ticks_{}, odometry_ticks_{};
+  std::array<double,4> encoder_previous_rad_{}, encoder_tare_rad_{};
+  OdometryState odometry_state_{};
+  double odometry_heading_deg_{};
+  void update_odometry();
+  std::uint32_t imu_random_{};
+  ImuState imu_state_{};
+  void update_imu();
+  StepProfile profile_{};
   std::vector<int> roller_dof_;
   std::vector<int> piece_body_, piece_qpos_, piece_dof_;
   std::vector<int> zone_counts_;
   int held_piece_{-1};
+  // Mirrors the claw's own collision bit in model.cpp.
+  static constexpr int claw_contact_bit = 8;
+  void set_claw_contact(int index, bool enabled);
+  void release_piece();
   std::vector<bool> piece_active_;
   std::vector<int> loader_body_, loader_dof_, loader_qpos_;
   std::vector<double> loader_target_;

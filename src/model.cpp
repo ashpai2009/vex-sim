@@ -38,6 +38,14 @@ static std::string mesh_geoms(const Config& c,const std::string& body){
   }
   return out.str();
 }
+// Bit 8 belongs to the claw and whatever it grips with, and nothing else uses
+// it. A Pin the claw is holding drops that bit so it stops colliding with the
+// jaws it is being squeezed by, without becoming transparent to the field, the
+// chassis or the other pieces. The real gripper is a pair of flexwheels that
+// deform around a Pin; rigid cylinders cannot, and a captured Pin held at the
+// grip point otherwise sits 1-3 cm inside them, which the solver cannot resolve.
+static constexpr const char* claw_contype = "8";
+static constexpr const char* claw_conaffinity = "5";
 static std::string flex_rollers(const Config& c,const std::string& parent){
   std::ostringstream x;x.imbue(std::locale::classic());x<<std::setprecision(17);
   for(const auto& r:c.rollers)if(r.parent==parent){
@@ -46,7 +54,8 @@ static std::string flex_rollers(const Config& c,const std::string& parent){
      <<"<inertial pos='0 0 0' mass='"<<r.mass_kg<<"' diaginertia='"<<r.mass_kg*r.radius_m*r.radius_m/2<<' '
      <<r.mass_kg*(3*r.radius_m*r.radius_m+r.width_m*r.width_m)/12<<' '<<r.mass_kg*(3*r.radius_m*r.radius_m+r.width_m*r.width_m)/12<<"'/>"
      <<"<geom name='"<<r.name<<"_contact' type='cylinder' size='"<<r.radius_m<<' '<<r.width_m/2
-     <<"' quat='.70710678118 0 .70710678118 0' rgba='.82 .85 .80 1' friction='1.4 .005 .0001' contype='4' conaffinity='17' mass='0' group='3'/>";
+     <<"' quat='.70710678118 0 .70710678118 0' rgba='.82 .85 .80 1' friction='1.4 .005 .0001' contype='"
+     <<(parent=="claw"?claw_contype:"4")<<"' conaffinity='"<<(parent=="claw"?claw_conaffinity:"17")<<"' mass='0' group='3'/>";
     if(has_mesh(c,r.name))x<<mesh_geoms(c,r.name);
     else{
       x<<"<geom type='cylinder' size='"<<r.radius_m<<' '<<r.width_m/2<<"' quat='.70710678118 0 .70710678118 0' rgba='.86 .88 .79 1' contype='0' conaffinity='0' mass='0' group='2'/>";
@@ -68,7 +77,7 @@ std::string make_model(const Config& c) {
     << "<visual><global fovy='50'/><quality shadowsize='2048' numslices='40' numstacks='12' numquads='8'/>"
     << "<headlight ambient='.25 .25 .28' diffuse='.22 .22 .24' specular='.25 .25 .25'/></visual>"
     << "<option timestep='" << c.timestep_s << "' gravity='0 0 " << -c.gravity_m_s2
-    << (c.has_field&&c.field.game=="Override"?"' sleep_tolerance='.005":"") << "' integrator='implicitfast' cone='elliptic' iterations='"<<(c.has_field&&c.field.game=="Override"?40:100)<<"' tolerance='"<<(c.has_field&&c.field.game=="Override"?"1e-6":"1e-10")<<"'>"<<(c.has_field&&c.field.game=="Override"?"<flag sleep='enable'/>":"")<<"</option>"
+    << (c.has_field&&c.field.game=="Override"?"' sleep_tolerance='"+format(c.sleep_tolerance):"") << "' integrator='implicitfast' cone='elliptic' iterations='"<<(c.has_field&&c.field.game=="Override"?40:100)<<"' tolerance='"<<(c.has_field&&c.field.game=="Override"?"1e-6":"1e-10")<<"'>"<<(c.has_field&&c.field.game=="Override"?"<flag sleep='enable'/>":"")<<"</option>"
     << "<default><geom solref='" << c.contact_time_s << " 1' friction='" << c.collision_friction
     << " 0.005 0.0001'/></default><asset>"
     << "<texture name='floor_tex' type='2d' builtin='flat' rgb1='.4 .4 .4' width='512' height='512'/>"
@@ -180,13 +189,13 @@ std::string make_model(const Config& c) {
         // Mouth opens along +Y at 0 degrees, and points at the floor at -90.
         << (has_mesh(c,"claw")?mesh_geoms(c,"claw")
             :"<geom name='claw_mouth' type='box' pos='0 "+format(w.length_m/2)+" 0' size='"+format(w.width_m/2)+" "
-             +format(w.length_m/2)+" .012' rgba='.85 .35 .12 1' contype='4' conaffinity='5' mass='0' group='"+(cad_robot?"3":"1")+"'/>")
+             +format(w.length_m/2)+" .012' rgba='.85 .35 .12 1' contype='"+claw_contype+"' conaffinity='"+claw_conaffinity+"' mass='0' group='"+(cad_robot?"3":"1")+"'/>")
         << (has_mesh(c,"claw")||cad_robot?std::string{}:
             "<geom name='claw_finger0' type='box' pos='"+format(w.width_m/2)+" "+format(w.length_m*.8)+" .03' size='.006 "
             +format(w.length_m*.2)+" .03' rgba='.85 .35 .12 1' contype='0' conaffinity='0' mass='0' group='1'/>"
             "<geom name='claw_finger1' type='box' pos='"+format(-w.width_m/2)+" "+format(w.length_m*.8)+" .03' size='.006 "
             +format(w.length_m*.2)+" .03' rgba='.85 .35 .12 1' contype='0' conaffinity='0' mass='0' group='1'/>")
-        << (has_mesh(c,"claw")?"<geom name='claw_collision' type='box' pos='0 "+format(w.length_m/2)+" 0' size='"+format(w.width_m/2)+" "+format(w.length_m/2)+" .012' contype='4' conaffinity='17' mass='0' group='3'/>":std::string{})
+        << (has_mesh(c,"claw")?"<geom name='claw_collision' type='box' pos='0 "+format(w.length_m/2)+" 0' size='"+format(w.width_m/2)+" "+format(w.length_m/2)+" .012' contype='"+claw_contype+"' conaffinity='"+claw_conaffinity+"' mass='0' group='3'/>":std::string{})
         << flex_rollers(c,"claw")
         << "<site name='claw_grip' pos='0 " << w.length_m*.85 << " 0' size='.01' rgba='.2 .9 .3 .35' group='3'/>"
         << "</body>";

@@ -39,6 +39,8 @@ void Config::validate() const {
   if (timestep_s > 0.01 || timestep_s < 0.0001 || control_period_s > 0.1)
     throw std::runtime_error("timestep_s must be 0.0001..0.01; control_period_s <= 0.1");
   if(physics_threads<1||physics_threads>8)throw std::runtime_error("physics_threads must be 1..8");
+  if(!std::isfinite(sleep_tolerance)||sleep_tolerance<=0||sleep_tolerance>.1)
+    throw std::runtime_error("sleep_tolerance must be in (0, 0.1]");
   const double ticks = control_period_s / timestep_s;
   if (ticks < 1 || std::abs(ticks - std::round(ticks)) > 1e-8)
     throw std::runtime_error("control_period_s must be an integer multiple of timestep_s");
@@ -97,7 +99,7 @@ void Config::validate() const {
   }
   for(const auto* button:{&controls.brake,&controls.reset,&controls.pause,&controls.recenter,
                           &controls.lift_up,&controls.lift_down,&controls.claw_up,&controls.claw_down,
-                          &controls.intake,&controls.eject}){
+                          &controls.intake,&controls.eject,&controls.grip,&controls.release}){
     static const std::set<std::string> buttons{"","a","b","x","y","l1","r1","l2","r2","start","back","up","down","left","right"};
     if(!buttons.count(*button))throw std::runtime_error("controls button must be a, b, x, y, l1, r1, l2, r2, start, back or a d-pad direction: "+*button);
   }
@@ -125,6 +127,16 @@ void Config::validate() const {
     for(double value:I)if(value>chassis_mass*span*span)
       throw std::runtime_error("chassis_inertia_kg_m2 exceeds the chassis mass at its largest extent");
   }
+  if(imu.enabled){
+    if(imu.port<1||imu.port>21)throw std::runtime_error("imu.port must be a V5 smart port 1..21");
+    if(!std::isfinite(imu.update_hz)||imu.update_hz<1||imu.update_hz>1000)
+      throw std::runtime_error("imu.update_hz must be in [1, 1000]");
+    for(double value:{imu.noise_deg,imu.drift_deg_per_s,imu.calibrate_s})
+      if(!std::isfinite(value)||value<0)throw std::runtime_error("imu noise, drift and calibration must be finite and nonnegative");
+    if(imu.noise_deg>45)throw std::runtime_error("imu.noise_deg above 45 degrees is not a usable sensor");
+    if(imu.drift_deg_per_s>90)throw std::runtime_error("imu.drift_deg_per_s above 90 is not a usable sensor");
+    if(imu.calibrate_s>10)throw std::runtime_error("imu.calibrate_s must be at most 10 seconds");
+  }
   if(lift.enabled){
     if(lift.motors<1||lift.motors>4)throw std::runtime_error("lift.motors must be 1..4");
     for(double value:{lift.gear_ratio,lift.spool_radius_m,lift.stage_multiplier,lift.travel_m,lift.carriage_mass_kg})
@@ -150,6 +162,12 @@ void Config::validate() const {
     if(claw.motors<1||claw.motors>4)throw std::runtime_error("claw.motors must be 1..4");
     if(claw.cartridge_rpm!=100&&claw.cartridge_rpm!=200&&claw.cartridge_rpm!=600)
       throw std::runtime_error("claw.cartridge_rpm must be 100, 200 or 600");
+    if(!std::isfinite(claw.feed_reach_m)||claw.feed_reach_m<0||claw.feed_reach_m>1)
+      throw std::runtime_error("claw.feed_reach_m must be finite and in [0, 1] m");
+    if(!std::isfinite(claw.feed_force_n)||claw.feed_force_n<0||claw.feed_force_n>200)
+      throw std::runtime_error("claw.feed_force_n must be finite and in [0, 200] N");
+    if(claw.feed_reach_m>0&&claw.feed_reach_m<claw.intake_reach_m)
+      throw std::runtime_error("claw.feed_reach_m must be at least intake_reach_m; the intake feeds from further out than it grips");
     for(double value:{claw.gear_ratio,claw.mass_kg,claw.length_m,claw.width_m,claw.intake_reach_m,claw.hold_force_n})
       if(!std::isfinite(value)||value<=0)throw std::runtime_error("claw gearing, size and hold force must be finite and positive");
     if(claw.efficiency<=0||claw.efficiency>1)throw std::runtime_error("claw.efficiency must be in (0, 1]");
@@ -167,7 +185,17 @@ void Config::validate() const {
     if(claw.mass_kg>=mass_kg)throw std::runtime_error("claw mass must be part of the robot mass");
     // A claw that sweeps below the floor jams against it, quietly holding the
     // robot up and corrupting every mechanism force, so it is rejected outright.
-    if(lift.enabled){
+    if(imu.enabled){
+    if(imu.port<1||imu.port>21)throw std::runtime_error("imu.port must be a V5 smart port 1..21");
+    if(!std::isfinite(imu.update_hz)||imu.update_hz<1||imu.update_hz>1000)
+      throw std::runtime_error("imu.update_hz must be in [1, 1000]");
+    for(double value:{imu.noise_deg,imu.drift_deg_per_s,imu.calibrate_s})
+      if(!std::isfinite(value)||value<0)throw std::runtime_error("imu noise, drift and calibration must be finite and nonnegative");
+    if(imu.noise_deg>45)throw std::runtime_error("imu.noise_deg above 45 degrees is not a usable sensor");
+    if(imu.drift_deg_per_s>90)throw std::runtime_error("imu.drift_deg_per_s above 90 is not a usable sensor");
+    if(imu.calibrate_s>10)throw std::runtime_error("imu.calibrate_s must be at most 10 seconds");
+  }
+  if(lift.enabled){
       const double resting=wheel_radius_m-wheel_offset_z_m;
       const double pivot=resting+lift.position_m[2]+claw.position_m[2];
       const double lowest=pivot+claw.length_m*std::min({std::sin(claw.min_angle_deg*3.14159265358979323846/180),
@@ -246,6 +274,14 @@ void Config::validate() const {
         throw std::runtime_error("motors on wheel"+std::to_string(i)+" disagree on reversed; they would fight each other");
     }
   }
+  if(odometry.enabled){
+    if(!std::isfinite(odometry.update_hz)||odometry.update_hz<=0||odometry.update_hz>1000)
+      throw std::runtime_error("sensors.odometry.update_hz must be in (0, 1000]");
+    if(odometry.update_hz>1/timestep_s)
+      throw std::runtime_error("sensors.odometry.update_hz cannot exceed the physics rate");
+    if(odometry.use_imu_heading&&!imu.enabled)
+      throw std::runtime_error("sensors.odometry.use_imu_heading needs sensors.imu enabled");
+  }
   if(provisional.size()>32)throw std::runtime_error("provisional supports at most 32 named parameters");
   for(const auto& entry:provisional)
     if(entry.empty()||entry.size()>64)throw std::runtime_error("each provisional entry must name a parameter in 1..64 characters");
@@ -309,6 +345,10 @@ Config load_config(const std::filesystem::path& path) {
     GET(reflected_inertia_kg_m2);
     if(j.contains("physics_threads")&&!j.at("physics_threads").is_number_integer())throw std::runtime_error("physics_threads must be an integer");
     c.physics_threads=j.value("physics_threads",1);
+    if(j.contains("model_cache")&&!j.at("model_cache").is_boolean())throw std::runtime_error("model_cache must be a boolean");
+    c.model_cache=j.value("model_cache",true);
+    if(j.contains("sleep_tolerance")&&!j.at("sleep_tolerance").is_number())throw std::runtime_error("sleep_tolerance must be a number");
+    c.sleep_tolerance=j.value("sleep_tolerance",c.sleep_tolerance);
     GET(wheel_offset_z_m); GET(timestep_s); GET(control_period_s); GET(contact_time_s); GET(gravity_m_s2);
     GET(field_side_m); GET(wall_height_m); GET(wall_thickness_m); GET(collision_friction);
     GET(nominal_voltage_v); GET(supply_voltage_v); GET(free_speed_rpm); GET(stall_torque_nm);
@@ -330,6 +370,26 @@ Config load_config(const std::filesystem::path& path) {
       const auto match=std::mismatch(root.begin(),root.end(),candidate.begin(),candidate.end());
       if(match.first!=root.end())throw std::runtime_error("field_file escapes the profile directory");
       c.field=load_field(candidate);c.has_field=true;
+    }
+    if(j.contains("sensors")){
+      const auto& sensors=j.at("sensors");
+      if(!sensors.is_object())throw std::runtime_error("sensors must be an object");
+      if(sensors.contains("imu")){
+        const auto& v=sensors.at("imu");auto& imu=c.imu;
+        imu.enabled=v.value("enabled",true);
+        imu.port=v.value("port",imu.port);
+        imu.update_hz=v.value("update_hz",imu.update_hz);
+        imu.noise_deg=v.value("noise_deg",imu.noise_deg);
+        imu.drift_deg_per_s=v.value("drift_deg_per_s",imu.drift_deg_per_s);
+        imu.calibrate_s=v.value("calibrate_s",imu.calibrate_s);
+        imu.seed=v.value("seed",imu.seed);
+      }
+      if(sensors.contains("odometry")){
+        const auto& v=sensors.at("odometry");auto& odometry=c.odometry;
+        odometry.enabled=v.value("enabled",true);
+        odometry.update_hz=v.value("update_hz",odometry.update_hz);
+        odometry.use_imu_heading=v.value("use_imu_heading",odometry.use_imu_heading);
+      }
     }
     if(j.contains("mechanisms")){
       const auto& m=j.at("mechanisms");
@@ -354,7 +414,9 @@ Config load_config(const std::filesystem::path& path) {
         claw.width_m=v.value("width_m",claw.width_m);claw.damping_nm_s=v.value("damping_nm_s",claw.damping_nm_s);
         claw.min_angle_deg=v.value("min_angle_deg",claw.min_angle_deg);claw.max_angle_deg=v.value("max_angle_deg",claw.max_angle_deg);
         claw.start_angle_deg=v.value("start_angle_deg",claw.min_angle_deg);
-        claw.intake_reach_m=v.value("intake_reach_m",claw.intake_reach_m);claw.hold_force_n=v.value("hold_force_n",claw.hold_force_n);
+        claw.intake_reach_m=v.value("intake_reach_m",claw.intake_reach_m);
+        claw.feed_reach_m=v.value("feed_reach_m",claw.feed_reach_m);
+        claw.feed_force_n=v.value("feed_force_n",claw.feed_force_n);claw.hold_force_n=v.value("hold_force_n",claw.hold_force_n);
         claw.capacity=v.value("capacity",claw.capacity);
         if(v.contains("position_m"))claw.position_m=v.at("position_m").get<std::array<double,3>>();
       }
@@ -363,7 +425,8 @@ Config load_config(const std::filesystem::path& path) {
       RollerConfig roller;roller.name=entry.at("name").get<std::string>();roller.parent=entry.at("parent").get<std::string>();
       roller.command=entry.at("command").get<std::string>();roller.position_m=entry.at("position_m").get<std::array<double,3>>();
       roller.radius_m=entry.value("radius_m",roller.radius_m);roller.width_m=entry.value("width_m",roller.width_m);
-      roller.mass_kg=entry.value("mass_kg",roller.mass_kg);roller.cartridge_rpm=entry.value("cartridge_rpm",roller.cartridge_rpm);c.rollers.push_back(roller);
+      roller.mass_kg=entry.value("mass_kg",roller.mass_kg);roller.cartridge_rpm=entry.value("cartridge_rpm",roller.cartridge_rpm);
+        roller.reversed=entry.value("reversed",false);c.rollers.push_back(roller);
     }
     if(j.contains("motors")){
       const auto& entries=j.at("motors");
@@ -421,6 +484,7 @@ Config load_config(const std::filesystem::path& path) {
         c.controls.lift_up=b.value("lift_up",c.controls.lift_up);c.controls.lift_down=b.value("lift_down",c.controls.lift_down);
         c.controls.claw_up=b.value("claw_up",c.controls.claw_up);c.controls.claw_down=b.value("claw_down",c.controls.claw_down);
         c.controls.intake=b.value("intake",c.controls.intake);c.controls.eject=b.value("eject",c.controls.eject);
+        c.controls.grip=b.value("grip",c.controls.grip);c.controls.release=b.value("release",c.controls.release);
       }
     }
     if(j.contains("collision_boxes")){
@@ -463,8 +527,8 @@ Config load_config(const std::filesystem::path& path) {
       c.wheels[i] = {w.at("x_m").get<double>(), w.at("y_m").get<double>(), w.at("drive_angle_deg").get<double>()};
     }
     if (j.contains("mechanism_keys")) {
-      if (j.at("mechanism_keys").size() != 6) throw std::runtime_error("mechanism_keys must contain six entries");
-      for (size_t i = 0; i < 6; ++i) {
+      if (j.at("mechanism_keys").size() != 8) throw std::runtime_error("mechanism_keys must contain eight entries: lift up/down, claw up/down, intake, eject, grip, release");
+      for (size_t i = 0; i < 8; ++i) {
         const auto key = j.at("mechanism_keys").at(i).get<std::string>();
         if (key.size() != 1) throw std::runtime_error("each mechanism_keys entry must be one uppercase character");
         c.mechanism_keys[i] = key[0];
