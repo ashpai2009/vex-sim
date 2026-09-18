@@ -1,45 +1,65 @@
-# V0 validation
+# Validation workflow
 
-Validated locally on Intel x86_64 macOS with Apple Clang 15.0.0, CMake 3.15.5, native MuJoCo 3.3.7 and GLFW 3.4. Apple Silicon is supported by the dependency framework/build design but was not available for local execution.
+The current build is tested on Intel macOS with Apple Clang 15, CMake 3.15.5, MuJoCo 3.4.0 and GLFW 3.4. Apple Silicon execution and physical V5 hardware have not been verified locally. See [validation ledger](VALIDATION_LEDGER.md) for revision-specific evidence and timings.
 
-## Evidence
+## Native regression suites
 
-- Five CTest executables cover native MuJoCo gravity, configuration validation/error reporting, physics regressions, chase-camera geometry/smoothing, and visual asset import/containment.
-- Configuration checks also cover centre-of-mass bounds, explicit chassis inertia (positivity, triangle inequality, mass/extent bound), collision proxies reaching below the wheel contact plane, proxy count/size limits and provisional-parameter naming.
-- Physics regressions cover a rearward centre of mass loading the rear wheels, explicit yaw inertia slowing the turn response, one explicit collision proxy reproducing the default box exactly, and a stacked proxy still driving on its wheels with the wheels carrying the weight.
-- Visual asset checks additionally verify that geometry bound to a wheel body rotates with its hinge while staying render-only.
-- Drive mixing was found to scale a full single-axis command to cos(45) of supply voltage, capping the example X-drive at 1.30 m/s instead of 1.84 m/s. The mixer now normalises each axis by the best contribution any wheel can make, matching the inverse-kinematics matrix in the team's own HoloLib drivetrain code. A regression asserts full command uses over 95% of supply voltage, that chassis speed is sqrt(2) times wheel surface speed, and that steady speed exceeds 70% of the free-speed limit without passing it. The example profile reaches 1.419 m/s of a 1.505 m/s limit.
-- Ground-truth telemetry was found to read `qpos[0]`, which stopped being the chassis once game pieces were added as free bodies. The chassis free joint is now resolved by name, and field tests cover a populated field.
-- Driver-model checks cover drive curves (deadband, exponent, minimum output, invalid axes), the field-centric transform including magnitude preservation under rotation, and heading hold re-arming, correcting both directions, staying silent inside tolerance and staying silent when disabled.
-- Mechanism checks cover a cascade lift holding its bottom stop, climbing at a large fraction of free speed, stopping at its travel limit, holding station without a command and returning on a down command; and a claw starting stowed, sweeping its full ninety degrees, and holding its angle against gravity.
-- A claw sweeping below the floor was found to jam against it, silently carrying part of the robot's weight and corrupting mechanism forces. Profiles that let the claw reach below the floor at its lowest angle are now rejected.
-- Field checks cover game pieces settling upright as free bodies, a pin being knocked over or pushed by a robot, intake capture inside the claw's reach, a held piece riding up with the lift and not being scored while carried, release on reverse, zone scoring by alliance, and validation refusals for undefined piece types, impossible dimensions, implausible mass, zero-length toggle axes and mismatched field size.
-- An end-to-end gameplay cycle was run headless: approach with the intake running, capture at 1.2 s, lift to 0.5 m while carrying, rotate the claw from -90 to 0 degrees, release, and the piece settles into a scoring zone.
-- Offline body-mapping and profile-generation suites run on a plain python3 interpreter: axle recovery from oblique placements, quadrant roles and drive angles, forward-axis rotation, refusal of degenerate/cambered/stepped/mismatched layouts, gear-mesh evidence, ground-contact reporting, cartridge and proxy handling, per-body mesh binding and stale-input refusals.
-- Camera checks inspect public MuJoCo scene camera coordinates to verify a low view behind the robot, rotated heading follow, shortest-path yaw wrapping, fixed-target smoothing equivalence at 60/144 Hz, mouse orbit/recenter and zoom bounds.
-- Visual-asset checks load OBJ and binary STL fixtures, verify body binding and zero collision masks, compare imported/non-imported physics trajectories, reject path traversal/absolute paths/escaping symlinks/bad scale/color/body/type, and identify malformed source meshes.
-- Updated desktop smoke render was inspected after detailed chassis/wheels, foam/perimeter/room, and material-mesh batching. A final sample showed 60 FPS at a 2400×1600 framebuffer on this host. This is a short sample, not a sustained performance guarantee.
-- Physics regressions cover motor back EMF/reduction, wheel command signs/saturation, gravity/resting weight support, forward/strafe/turn symmetry, body/world transform, no airborne horizontal COM acceleration, traction saturation/slip, mass response, coast versus brake, perimeter collision, deterministic reset and timestep convergence.
-- Desktop `--smoke` opened a native window, rendered actual force-driven motion, checked pause/step/reset and saved its own framebuffer. Framebuffer inspection confirmed the floor/perimeter, four visible wheels, pose and wheel telemetry. Actual human keyboard/gamepad practice has not been validated; gamepad support is not implemented.
-- A 60-second simulated idle run remained at rest with horizontal speed below 1e-15 m/s and no MuJoCo warnings.
+```sh
+./sim test
+```
 
-## Example-profile regression measurements
+Nine suites cover:
 
-These are simulated results, **not measured robot accuracy**. Each driving test settles for 0.25 seconds first.
-
-| Test | Outcome |
+| Suite | Checks |
 | --- | --- |
-| Forward 0.6 for 1 s | +Y 0.44094 m; negligible X/yaw |
-| Strafe 0.6 for 1 s | +X 0.44094 m; negligible Y/yaw |
-| Turn 0.4 for 1 s | +1.71394 rad yaw; negligible translation |
-| Coast / brake, first 0.5 s after releasing 0.6 forward | 0.21843 / 0.08731 m travel |
-| Combined forward/strafe/turn, dt 2 ms vs 1 ms | 0.370 mm position difference, 0.000458 rad heading difference |
-| Same comparison, dt 1 ms vs 0.5 ms | 0.185 mm position difference, 0.000229 rad heading difference |
-| 2-second headless forward run | Approximately 43× realtime on this host in one sample |
-| 60-second headless idle run | Approximately 58× realtime on this host in one sample |
+| `v5-input` | Fragmented/noisy frames, bounds, sequence ordering, timeout/disconnect/restart, pseudo-terminal serial read |
+| `visual-assets` | OBJ/STL containment, body attachment, malformed input refusal and render-only physics invariance |
+| `camera` | Low following POV, heading wrap, orbit/recenter/zoom and frame-rate-independent smoothing |
+| `physics` | Gravity, traction/slip/load, mass/COM/inertia, motor gearing/back EMF, coast/brake, collisions, deterministic reset and timestep response |
+| `native-mujoco` | Native API and gravity |
+| `sensors` | IMU conventions/seeded noise/drift/calibration, encoder continuity/tare and odometry slip |
+| `field` | Separate object identity, full-field sleep/wake/reset, hollow openings, contact stacks, Pin tipping, bounded intake/retention, paired-rail clearance, actual-profile Cup/pair carrying and physical release, finite Loader stock and Toggle contact |
+| `driver` | Drive curves/transforms/heading hold, latched wrist presets, combined-button priority and shared Y/B commands |
+| `config` | Physical bounds, timing, ports, profile/schema and invalid setup refusal |
 
-Timing depends on host load; these are samples, not benchmark guarantees. Smaller-dt tests currently use one combined maneuver on the example profile, so they are not universal accuracy proofs. Contact loads lag one tick, wheel support is spherical, motor law omits V5 firmware and chassis COM/inertia are provisional. See [PHYSICS.md](PHYSICS.md) and [CALIBRATION.md](CALIBRATION.md).
+CMake 3.15 CTest must run inside `build`; an empty discovery from the repository root is not a pass. Actual-profile contact fixtures strip private visual meshes, preserving physical parameters and proxies. Full payload travel verifies that omitting those meshes does not reintroduce contact on placeholder visuals.
 
-## Next accuracy gate
+## Offline CAD checks
 
-Create an actual robot profile, collect acceleration/steady-speed/stopping/turn/strafe runs, fit parameters and validate held-out runs. Do not claim transferable autonomous accuracy until those comparisons pass agreed tolerances. V0 has an empty development field, not the official Override structures or dynamic game objects.
+Run the six scripts with the optional CAD venv (not required at native runtime):
+
+```sh
+for check in tests/cad_conversion_tests.py tests/cad_optimization_tests.py tests/cad_packing_tests.py tests/assembly_mapping_tests.py tests/robot_profile_tests.py tests/articulation_tests.py; do
+  .deps/cad-venv/bin/python "$check" || exit
+done
+```
+
+They verify source placements/units/colors, packing and explicit exclusions, body mapping, profile generation, 776 unique component frames and rail engagement at 101 positions. These verify declared transforms, not every real chain/cable or hardware tolerance.
+
+## Actual robot acceptance and rendering
+
+```sh
+./build/vex-sim-headless robots/1516X/robot.json mechanics-cycle 8 /tmp/cycle.csv
+python3 tools/check-mechanism-timestep.py --output /tmp/timestep-check
+./sim audit /tmp/robot-poses
+./sim smoke
+./sim smoke --controls
+./sim smoke --telemetry
+./sim smoke --smoke-field
+```
+
+The staged full-field cycle moves one existing loose Pin to the intake before constructing the simulation; all structures, reserves and other pieces remain. Motor/controller commands then capture, carry, rotate and release it. Acceptance requires upright presentation and >20 cm physical separation after B, not just an empty held flag. Cup/pair native fixtures similarly use direct loading on the accessible roller face and check both members' release. No runtime teleporting is used for these carrying/ejection routes.
+
+The timestep helper removes private render-only meshes, preserves the 100 Hz controller and checks the same full-field cycle at 2/1/0.5 ms. It rejects nonfinite traces and >20 mm /2° chassis or carry differences. The pose audit drives lower/middle/full-parallel/full-match-load/lower states and checks intermediate deployment before capturing native framebuffers.
+
+Smoke verifies rendering, force-driven displacement, pause, step and reset. `--controls` also exercises the minimum 760×560 window; HQ smoke checks Retina layout. Smoke runs are hidden unless `--show-smoke` is supplied. The framebuffer is `/private/tmp/vex-sim-smoke.ppm`, captured from the application itself. Human keyboard/controller feel and input-to-motion latency still need hardware/user validation.
+
+## Performance and accuracy limits
+
+```sh
+./sim bench --runs 3 --variant= --variant=--serial-physics
+```
+
+Run sequentially on an otherwise idle host. The helper reports repeated warm frame/graphics/physics/copy median ranges and p95; it rejects failed routes or too few frames. Hidden automated timing does not guarantee visible-window FPS, GPU time or input latency. Balanced and HQ share full geometry and physical cadence; graphics effects/Retina can be expensive on this host.
+
+Official scoring/Skills/match phases, a complete drive-to-Goal placement route, tighter lower-frame proxies, calibrated motors/materials, flexible plastic/rubber and real sensor/controller timing remain incomplete. `pickup` is a simple heuristic planner and can be blocked by a Cup/Goal cluster; it is not proof that all starting Pins are accessible to its route. Independent real-robot validation is the next accuracy gate, described in [calibration](CALIBRATION.md).

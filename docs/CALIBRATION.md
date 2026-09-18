@@ -1,9 +1,11 @@
-# Calibration plan
+# Calibration strategy
 
-Collect real robot total mass, wheel diameter/material, wheel positions, COM, drivetrain type, cartridge RPM, external reduction, motor count and brake setting. Profile placeholders are not measurements.
+Use the [measurement protocol](MEASUREMENT_PROTOCOL.md) to replace estimates systematically. Geometry from CAD and drawings is useful evidence; masses, motor curves, materials, flexwheel pressure and exact loaded seating still require real measurements.
 
-Log timestamp, applied voltage, encoder positions/RPM, position/heading and velocities. Run straight, strafe, turn, coast/brake and combined motion tests on the actual foam field at several commands. Measure distance/time independently of wheel odometry to observe slip. Repeat runs with consistent battery conditions and record uncertainty.
+Measure total/moving mass, COM, inertia, rolling radius, gearing, lift travel/deployment and wrist zero first. Record battery conditions and timestamped motor/sensor telemetry with independent video position. Run straight, strafe, turn, coast/brake and mechanism cycles at several commands and payloads.
 
-Fit radius/reduction and free speed from steady motion, motor response/efficiency from acceleration, slip and roller resistance from lateral/combined motion, bearing/electrical braking from stopping. Fit mass/inertia from measurements before compensating for them with friction. Use held-out runs for validation to avoid tuning only one maneuver.
+Fit motor response and losses against known mass, then traction, passive roller resistance and stopping behavior. Fit Pin/Cup contact and nesting against tip, slide, roll, drop and stack measurements. Check shaft load and equal reaction during feeding/holding; do not conceal geometric conflicts by weakening contacts or adding falling impulses.
 
-Future tools will compare real/sim CSV and optimize identifiable parameters. Report speed, acceleration, stopping-distance and heading errors. Keep fitted profiles separate from the provisional example and retain source data/version metadata.
+Keep raw data, fit revision, source uncertainty and versioned profiles. Validate with held-out runs and report distance, heading, time, pose and piece-position errors. Check smaller timesteps for the populated robot/payload after parameter changes using `tools/check-mechanism-timestep.py`. Numerical convergence establishes a modeled limit, not real-world transfer accuracy.
+
+The current profile remains provisional until independent real-robot comparisons pass agreed tolerances. Automatic real/sim fitting and the in-app calibration/configuration workspace remain future tools.
