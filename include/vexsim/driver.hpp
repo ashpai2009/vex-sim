@@ -1,11 +1,18 @@
 #pragma once
 #include "vexsim/config.hpp"
+#include <array>
+#include <cstddef>
 #include "vexsim/simulation.hpp"
 
 namespace vexsim {
 // Joystick shaping, field-centric rotation and heading hold, kept in the core so
 // the desktop app, replays and future autonomous runners share one driver model.
-std::array<double,3> select_driver_axes(const std::array<double,3>& keyboard, const std::array<double,3>& gamepad);
+// A connected controller must never swallow an intentional keyboard command.
+template <size_t N>
+std::array<double,N> select_driver_axes(const std::array<double,N>& keyboard, const std::array<double,N>& gamepad) {
+  for (double axis : keyboard) if (axis != 0) return keyboard;
+  return gamepad;
+}
 double apply_curve(const DriveCurve& curve, double axis);
 // Field-frame command to robot-frame, given the robot's heading.
 Command to_robot_frame(double field_x, double field_y, double turn, double heading_rad);

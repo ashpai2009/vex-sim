@@ -1,4 +1,5 @@
 #include "vexsim/driver.hpp"
+#include <array>
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -82,9 +83,14 @@ int main(int argc, char** argv) {
               "input_scale limits travel and the field frame is applied");
     });
     test("keyboard commands survive a connected idle or moving gamepad", [&] {
-      require(select_driver_axes({1,0,0},{0,0,0})[0]==1, "idle controller cannot swallow W");
-      require(select_driver_axes({0,1,0},{1,0,0})[1]==1, "keyboard overrides the complete drive group");
-      require(select_driver_axes({0,0,0},{.3,0,0})[0]==.3, "gamepad remains usable without keyboard input");
+      const std::array<double,3> none{0,0,0};
+      require(select_driver_axes<3>({1,0,0},none)[0]==1, "idle controller cannot swallow W");
+      require(select_driver_axes<3>({0,1,0},{1,0,0})[1]==1, "keyboard overrides the complete drive group");
+      require(select_driver_axes<3>(none,{.3,0,0})[0]==.3, "gamepad remains usable without keyboard input");
+      // Mechanism axes share the rule, so a held grip key beats an idle controller.
+      const std::array<double,4> idle{0,0,0,0};
+      require(select_driver_axes<4>({0,0,0,1},idle)[3]==1, "a held grip key wins over an idle controller");
+      require(select_driver_axes<4>(idle,{0,0,1,0})[2]==1, "the controller still drives the intake when keys are idle");
     });
     if (failures) { std::cerr << failures << " driver test(s) failed\n"; return 1; }
     std::cout << "PASS: drive curves, field-centric transform, heading hold and command scaling\n";

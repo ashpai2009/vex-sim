@@ -3,11 +3,6 @@
 #include <cmath>
 
 namespace vexsim {
-std::array<double,3> select_driver_axes(const std::array<double,3>& keyboard, const std::array<double,3>& gamepad) {
-  // A connected controller must never swallow an intentional keyboard command.
-  if (std::any_of(keyboard.begin(), keyboard.end(), [](double axis){return axis != 0;})) return keyboard;
-  return gamepad;
-}
 double apply_curve(const DriveCurve& curve, double axis) {
   if (!std::isfinite(axis)) return 0;
   axis = std::clamp(axis, -1.0, 1.0);
