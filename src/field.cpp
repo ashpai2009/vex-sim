@@ -69,7 +69,7 @@ void Field::validate() const {
     if (type.mass_kg > 5) throw std::runtime_error("piece is implausibly heavy: " + type.name);
     if (!std::isfinite(type.friction) || type.friction <= 0 || type.friction > 3)
       throw std::runtime_error("piece friction must be in (0, 3]: " + type.name);
-    for (double value : {type.torsional_friction, type.rolling_friction})
+    for (double value : {type.torsional_friction, type.rolling_friction, type.tip_rolling_friction})
       if (!std::isfinite(value) || value < 0 || value > 1)
         throw std::runtime_error("piece torsional and rolling friction must be in [0, 1] m: " + type.name);
     if (!std::isfinite(type.com_fraction) || type.com_fraction <= 0 || type.com_fraction >= 1)
@@ -151,6 +151,7 @@ Field load_field(const std::filesystem::path& path) {
       type.friction = entry.value("friction", type.friction);
       type.torsional_friction = entry.value("torsional_friction", type.torsional_friction);
       type.rolling_friction = entry.value("rolling_friction", type.rolling_friction);
+      type.tip_rolling_friction = entry.value("tip_rolling_friction", type.tip_rolling_friction);
       type.com_fraction = entry.value("com_fraction", type.com_fraction);
       type.rgba = read4(entry, "rgba", type.rgba);
       type.confirmed = entry.value("confirmed", false);

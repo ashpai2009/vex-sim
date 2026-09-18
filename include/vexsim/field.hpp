@@ -15,6 +15,8 @@ struct PieceType {
   // friction is what stops a tapered piece rolling forever on a rigid plane;
   // real foam supplies it. Both need measurement, not guessing.
   double torsional_friction{.01}, rolling_friction{.002};
+  // Narrow Pin end contacts have a smaller foam pressure patch than its flange.
+  double tip_rolling_friction{.001};
   // Centre of mass above the base as a fraction of height; a top-heavy piece tips sooner.
   double com_fraction{.5};
   std::array<double,4> rgba{.8,.8,.8,1};

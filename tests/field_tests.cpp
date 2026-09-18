@@ -359,6 +359,21 @@ int main(int argc, char** argv) {
       std::cout<<"  Pin max tilt: 3 rad/s "<<std::acos(gentle)*180/pi<<" deg, 8 rad/s "
         <<std::acos(firm)*180/pi<<" deg, 12 rad/s topples\n";
     });
+    test("narrow Pin ends topple beyond their balance angle despite side rolling drag", [&] {
+      const std::string field=R"({"schema_version":1,"game":"Override",
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,
+          "rolling_friction":0.01,"tip_rolling_friction":0.001}},
+        "pieces":[{"type":"pin","position_m":[0.9,0.9,0]}]})";
+      for(double tilt:{10.,16.}) {
+        Simulation sim(load_config(write_profile(field,"")));auto* d=sim.render_data();const auto* m=sim.model();
+        const int pin=mj_name2id(m,mjOBJ_BODY,"piece0"),j=mj_name2id(m,mjOBJ_JOINT,"piece0_free");
+        auto* q=d->qpos+m->jnt_qposadr[j];const double a=radians(tilt);
+        q[2]=.0825*std::cos(a)+.0178*std::cos(pi/12)*std::sin(a)+.0001;
+        q[3]=std::cos(a/2);q[4]=std::sin(a/2);q[5]=q[6]=0;mj_forward(m,d);
+        double lowest=1;for(int i=0;i<1500;++i){sim.step({});lowest=std::min(lowest,d->xmat[9*pin+8]);}
+        require(tilt==10?lowest>.95:lowest<.5,"gravity preserves the stable pose and topples the unstable pose");
+      }
+    });
     test("rolling friction brings a rolled piece to rest so the field can settle", [&] {
       // Torsional and rolling coefficients only take effect at condim 6. Written
       // against condim 3 they are silently ignored, and a tapered Pin on a rigid
@@ -383,7 +398,7 @@ int main(int argc, char** argv) {
         return std::make_pair(std::sqrt(speed),sim.data()->body_awake[pin]==mjS_ASLEEP);
       };
       const auto damped=spun(.03);
-      require(damped.first<.01,"a realistic rolling coefficient brings the Pin to rest");
+      require(damped.first<.01,"the configured side rolling coefficient brings the Pin to rest");
       require(damped.second,"a Pin at rest sleeps instead of holding its island awake");
       const auto free_rolling=spun(0);
       require(free_rolling.first>damped.first,"removing rolling friction leaves the Pin turning");

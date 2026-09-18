@@ -1,5 +1,6 @@
 #include "vexsim/override_geometry.hpp"
 #include <cmath>
+#include <algorithm>
 #include <array>
 #include <vector>
 #include <iomanip>
@@ -133,7 +134,11 @@ std::string override_piece(const PieceType& type,const PieceInstance& piece){
       // The tip stays a faceted mesh. An analytic cylinder resting on its flat
       // circular face produced a five-point contact manifold that cycled instead
       // of settling, so a Pin that used to sleep jittered indefinitely.
-      for(int i=0;i<3;++i){auto contact=geom("ov_pin"+std::to_string(half)+"_"+std::to_string(i),rgba);
+      for(int i=0;i<3;++i){
+        auto parameters=stream();
+        parameters<<"friction='"<<type.friction<<' '<<type.torsional_friction<<' '
+          <<(i==2?std::min(type.rolling_friction,type.tip_rolling_friction):type.rolling_friction)<<"' condim='6'";
+        auto contact=geom("ov_pin"+std::to_string(half)+"_"+std::to_string(i),rgba,parameters.str());
         const auto group=contact.find("group='1'");contact.replace(group,9,"group='3'");s<<contact;}
       s<<"<geom type='mesh' mesh='ov_pin_visual"<<half<<"' rgba='"<<rgba<<"' contype='0' conaffinity='0' mass='0' group='1'/>";
     }
@@ -158,7 +163,12 @@ std::string override_piece(const PieceType& type,const PieceInstance& piece){
   // condim 3 they are written and ignored, and a tapered piece rolls forever.
   auto friction=stream();friction<<"friction='"<<type.friction<<' '<<type.torsional_friction
     <<' '<<type.rolling_friction<<"' condim='6' ";
-  size_t at=0;while((at=result.find("mass='0'",at))!=std::string::npos){result.insert(at,friction.str());at+=friction.str().size()+8;}
+  size_t at=0;while((at=result.find("mass='0'",at))!=std::string::npos){
+    const auto start=result.rfind("<geom",at);
+    const auto end=result.find("/>",at);
+    if(result.substr(start,end-start).find("friction=")==std::string::npos){result.insert(at,friction.str());at+=friction.str().size();}
+    at+=8;
+  }
   return result;
 }
 std::string override_structure(const Structure& structure){
