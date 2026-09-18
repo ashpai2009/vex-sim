@@ -12,6 +12,7 @@
 #                      compare: ./sim bench --variant= --variant=--serial-physics
 #   ./sim hq           1516X with Retina resolution, multisampling and effects
 #   ./sim audit DIR    capture five motor-driven lift/wrist poses
+#   ./sim controller   check direct V5 Controller USB input
 #   ./sim build        build only, do not launch
 #
 # Anything after the word is passed straight through, so `./sim smoke --high-quality`
@@ -58,6 +59,7 @@ fi
 
 robot=robots/1516X/robot.json
 case "$mode" in
+  controller) exec ./build/vex-controller-check "$@" ;;
   run)     exec ./build/vex-sim "$robot" "$@" ;;
   skills)  exec ./build/vex-sim "$robot" --skills "$@" ;;
   hq)      exec ./build/vex-sim "$robot" --high-quality "$@" ;;

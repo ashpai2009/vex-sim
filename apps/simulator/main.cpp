@@ -2,6 +2,7 @@
 #include "vexsim/chase_camera.hpp"
 #include "vexsim/driver.hpp"
 #include "vexsim/v5_input.hpp"
+#include "vexsim/v5_usb.hpp"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -61,10 +62,12 @@ struct App {
   double mouse_x{}, mouse_y{}, accumulator{}, lag_s{}, fps{};
   vexsim::DriverInput driver;
   std::unique_ptr<vexsim::V5SerialInput> v5;
-  vexsim::V5Frame v5_frame;
+  std::unique_ptr<vexsim::V5UsbInput> v5_usb;
+  vexsim::V5Frame v5_frame,previous_v5;
   explicit App(vexsim::Simulation& simulation,const std::string& v5_port="")
     : sim(simulation), chase(simulation.config().camera), driver(simulation.config()) {
     if(!v5_port.empty())v5=std::make_unique<vexsim::V5SerialInput>(v5_port);
+    else {v5_usb=std::make_unique<vexsim::V5UsbInput>();if(!v5_usb->error().empty())std::cerr<<v5_usb->error()<<"; keyboard/gamepad remain available. See docs/V5_CONTROLLER.md\n";}
     paused=sim.config().cad_preview;keyboard_only=sim.config().controls.device=="keyboard";
     mjv_defaultCamera(&camera); mjv_defaultOption(&options); chase.recenter(sim.state());camera=chase.view();options.geomgroup[3]=0;
   }
@@ -101,7 +104,7 @@ struct App {
   int pad{-1};                       // Active gamepad slot, or -1 for keyboard.
   GLFWgamepadstate previous_pad{};
   bool find_pad(){
-    if(keyboard_only||v5){pad=-1;return false;}
+    if(keyboard_only||v5||(v5_usb&&v5_usb->device_present())){pad=-1;return false;}
     for(int id=GLFW_JOYSTICK_1;id<=GLFW_JOYSTICK_LAST;++id)
       if(glfwJoystickIsGamepad(id)){pad=id;return true;}
     pad=-1;return false;
@@ -116,7 +119,16 @@ struct App {
     auto held=[&](size_t i){return glfwGetKey(window,sim.config().mechanism_keys[i])==GLFW_PRESS ? 1.0 : 0.0;};
     return {held(0)-held(1),held(2)-held(3),held(4)-held(5),held(6)-held(7)};
   }
+  const char* input_source() const {
+    if(keyboard_only)return "Keyboard";
+    if(v5)return v5_frame.connected?"V5 Brain bridge":"V5 Brain waiting";
+    if(v5_usb&&v5_usb->device_present())return v5_frame.connected?"V5 USB connected":"V5 USB waiting";
+    if(pad>=0)return "Gamepad";
+    return v5_usb&&!v5_usb->error().empty()?"Keyboard / V5 USB unavailable":"Keyboard";
+  }
   vexsim::Command input(GLFWwindow* window,double dt){
+    if(v5_usb){v5_frame=v5_usb->poll();if(v5_usb->device_present())pad=-1;}
+    else if(v5)v5_frame=v5->poll(glfwGetTime());
     if(pad>=0&&!glfwJoystickIsGamepad(pad))pad=-1;
     if(pad<0&&!keyboard_only)find_pad();
     std::array<double,3> axes=keyboard_axes(window);
@@ -154,10 +166,14 @@ struct App {
           if(!buttons[i]&&!buttons[i+1]){buttons[i]=pad_buttons[i];buttons[i+1]=pad_buttons[i+1];}
       } else pad=-1;
     }
-    if(v5) {
-      v5_frame=v5->poll(glfwGetTime());
+    if(v5 || (v5_usb&&v5_usb->device_present())) {
       if(!keyboard_only) {
         const auto& c=sim.config().controls;
+        auto pressed=[&](const std::string& name){return previous_v5.connected && vexsim::v5_button(v5_frame,name)&&!vexsim::v5_button(previous_v5,name);};
+        if(pressed(c.brake))key(GLFW_KEY_B);
+        if(pressed(c.reset))key(GLFW_KEY_R);
+        if(pressed(c.pause))key(GLFW_KEY_P);
+        if(pressed(c.recenter))key(GLFW_KEY_F);
         axes=vexsim::select_driver_axes(axes,{vexsim::v5_axis(v5_frame,c.forward),vexsim::v5_axis(v5_frame,c.strafe),vexsim::v5_axis(v5_frame,c.turn)});
         const auto b=vexsim::v5_mechanisms(v5_frame,c);
         const std::array<bool,8> hardware{b.lift_up,b.lift_down,b.claw_up,b.claw_down,b.intake,b.eject,b.grip,b.release};
@@ -165,6 +181,7 @@ struct App {
           if(!buttons[i]&&!buttons[i+1]){buttons[i]=hardware[i];buttons[i+1]=hardware[i+1];}
       }
     }
+    previous_v5=v5_frame;
     auto command=driver.shape(axes[0],axes[1],axes[2],sim.state(),dt);
     const auto m=vexsim::mechanism_command(sim.config().controls,{buttons[0],buttons[1],buttons[2],buttons[3],
       buttons[4],buttons[5],buttons[6],buttons[7]});
@@ -407,8 +424,7 @@ int main(int argc,char** argv){
           mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,pixels,text,nullptr,&r.context);
         };
         const char* view=a.third_person?"Follow":a.view==App::View::Overhead?"Overhead":"Orbit";
-        const char* source=a.keyboard_only?"Keyboard":a.v5?(a.v5_frame.connected?"V5 connected":"V5 waiting / disconnected"):
-          a.pad>=0?"Gamepad":"Keyboard";
+        const char* source=a.input_source();
         // MuJoCo's bitmap overlay font contains ASCII glyphs only.
         std::string robot_name;
         for(unsigned char ch:sim.config().name)if(ch<128)robot_name+=char(ch);
@@ -439,10 +455,11 @@ int main(int argc,char** argv){
             "Lift     %c up / %c down\n"
             "Wrist    %c parallel / %c perpendicular / both match-load\n"
             "Rollers  %c intake / %c eject (floor + claw + Toggle)\n\n"
-            "V5: R1/R2 lift; L1 parallel; L2 perpendicular\n"
+            "V5 USB: Controller -> Mac (no Brain)\n"
+            "R1/R2 lift; L1 parallel; L2 perpendicular\n"
             "L1+L2 match-load (+10 deg); Y intake; B eject\n\n"
-            "Floor intake: end-first Pins. Claw transfer requires\n"
-            "lift fully down and wrist perpendicular to the floor.\n"
+            "Floor: end-first Pins. Transfer needs lift down\n"
+            "and wrist perpendicular to the floor.\n"
             "Claw capacity: one Pin, one Cup, or a Pin in a Cup.",
             drive[0],drive[1],drive[2],drive[3],drive[4],drive[5],keys[0],keys[1],keys[2],keys[3],keys[4],keys[5]);
           else std::snprintf(help,sizeof(help),
@@ -453,7 +470,7 @@ int main(int argc,char** argv){
             "Camera   O cycle POV   F follow   C orbit\n"
             "Mouse    left drag look   right drag pan   scroll zoom\n\n"
             "Runtime  P pause   N single step   R reset\n"
-            "         B brake/coast   F2 keyboard/gamepad\n"
+            "         B brake/coast   F2 keyboard/controller\n"
             "Graphics F3 lighting   V collision geometry\n"
             "Details  F4 telemetry; placements are practice counts",
             sim.match_stock(0,false),sim.match_stock(0,true),sim.match_stock(2,false),sim.match_stock(2,true));
