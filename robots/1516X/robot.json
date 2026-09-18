@@ -271,58 +271,612 @@
           0.0888553363,
           0.0427353
         ]
-      }
+      },
+      "reach_extension_m": 0.05,
+      "_reach_extension_note": "Practice adjustment requested for Goal reach: the full wrist, shafts, rollers and grip are mounted 50 mm farther forward on visible supports. Source STEP and source articulation map remain unchanged. Measure the real loaded wrist mount and scoring reach before using this extension to predict the real robot."
     }
   },
   "_collision": "Measured from the STEP export, not guessed. The intake throat is open: the two 1x1x9 angles that form it sit at x -0.0430 and +0.0430 in the robot frame, an 86.1 mm gap for an 80.3 mm Pin flange, and the corridor behind them is clear from the front bumper to the rear at z 0.005..0.140. A solid chassis box therefore made the intake physically impossible. The lower proxy is now two side rails leaving that throat open. The lift tower is two C-channel uprights at x +/-0.116, not a 300 mm cube: the old cube filled the entire volume the claw lifts a Pin through. The floor of the lowest box stays 18 mm above the wheel contact plane. See docs/BODY_MAPPING.md. Fixed tower proxies now match CAD rail pair 209/306 (about 14 x 25.4 x 393.7 mm), replacing overly deep 320 mm tower slabs. Lower side/frame envelopes are still broad approximations; their Goal approach clearance needs tighter oriented CAD proxies.",
   "collision_boxes": [
     {
       "size_m": [
-        0.1617,
-        0.443816,
-        0.1434
+        0.011527638882398605,
+        0.20249902456998825,
+        0.10787214990705252
       ],
       "position_m": [
-        -0.12395,
-        -0.0194,
-        0.0483
-      ]
+        -0.052131978787693975,
+        -0.037389415419046404,
+        0.05090133257497716
+      ],
+      "heading_deg": 0.0,
+      "_cad_component": 0,
+      "_cad_name": "funnel"
     },
     {
       "size_m": [
-        0.1618,
-        0.443816,
-        0.1434
+        0.050800010582543825,
+        0.013970002620081717,
+        0.02539999783039093
       ],
       "position_m": [
-        0.1239,
-        -0.0194,
-        0.0483
-      ]
+        -0.10941715910151947,
+        -0.17870253986487106,
+        0.06510025745545196
+      ],
+      "heading_deg": 89.9999998971653,
+      "_cad_component": 63,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e4\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
     },
     {
       "size_m": [
-        0.013970001999999995,
-        0.0254,
-        0.3937000003
+        0.1524265975294706,
+        0.012691783355699787,
+        0.01321500539779663
       ],
       "position_m": [
-        -0.11272429499999999,
-        -8.980299999999898e-06,
-        0.19801840085
-      ]
+        -0.0005668458666588246,
+        0.09550642275527452,
+        0.34497575944577025
+      ],
+      "heading_deg": 170.1417534314729,
+      "_cad_component": 76,
+      "_cad_name": "1 x 1 x\u200e \u200e12\u200e \u200eAluminum Angle (276-6484)"
     },
     {
       "size_m": [
-        0.013970119000000003,
-        0.0254000211,
-        0.393700005
+        0.20319999314810408,
+        0.01397000301638425,
+        0.025400012731552124
       ],
       "position_m": [
-        0.1127242405,
-        -8.976949999999406e-06,
-        0.1980182985
-      ]
+        0.12669384107509912,
+        -0.10160853852383406,
+        0.30596825963173674
+      ],
+      "heading_deg": -90.00000013774982,
+      "_cad_component": 86,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e16\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.07620001058557281,
+        0.012700062492903216,
+        0.012699998915195465
+      ],
+      "position_m": [
+        0.12620584208129315,
+        4.5903926724631845e-07,
+        0.006343257783992768
+      ],
+      "heading_deg": 89.99995649203673,
+      "_cad_component": 92,
+      "_cad_name": "1 x 1 x\u200e \u200e6\u200e \u200eAluminum Angle (276-6484)"
+    },
+    {
+      "size_m": [
+        0.05079999568138275,
+        0.013969995169501717,
+        0.02539999783039093
+      ],
+      "position_m": [
+        0.1273868382033967,
+        -0.050808540650402995,
+        0.14130025839720536
+      ],
+      "heading_deg": -90.00000010283539,
+      "_cad_component": 117,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e4\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.07620000094608245,
+        0.012700006476108139,
+        0.012699998915195465
+      ],
+      "position_m": [
+        -0.1262061632965107,
+        4.5904849907212573e-07,
+        0.006343257783992768
+      ],
+      "heading_deg": 89.99999989716522,
+      "_cad_component": 195,
+      "_cad_name": "1 x 1 x\u200e \u200e6\u200e \u200eAluminum Angle (276-6484)"
+    },
+    {
+      "size_m": [
+        0.025399999713824954,
+        0.013970002573306661,
+        0.39369998686015606
+      ],
+      "position_m": [
+        -0.11272415890351575,
+        -8.542191275006739e-06,
+        0.1980182511574464
+      ],
+      "heading_deg": 89.99999989716699,
+      "_cad_component": 209,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e31\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.07240713381183043,
+        0.05765151048105923,
+        0.03300000727176666
+      ],
+      "position_m": [
+        0.15744721889457647,
+        -0.05098429707333727,
+        0.14130025839720536
+      ],
+      "heading_deg": -1.028352535285749e-07,
+      "_cad_component": 210,
+      "_cad_name": "V5 Smart Motor\u200e\u200f\u200f\u200e \u200e(6:1)\u200f\u200f\u200e \u200e(276-4840)"
+    },
+    {
+      "size_m": [
+        0.05079999566506607,
+        0.013969995168130245,
+        0.025400005280971527
+      ],
+      "position_m": [
+        0.12738683820271107,
+        -0.0508085406585613,
+        0.09050025901113319
+      ],
+      "heading_deg": 89.99999989716488,
+      "_cad_component": 228,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e4\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.15239999443722652,
+        0.012699999139496501,
+        0.012699998915195465
+      ],
+      "position_m": [
+        -0.12685316052827977,
+        -8.541252878220898e-06,
+        0.0317502591601448
+      ],
+      "heading_deg": 89.99999989716576,
+      "_cad_component": 236,
+      "_cad_name": "1 x 1 x\u200e \u200e12\u200e \u200eAluminum Angle (276-6484)"
+    },
+    {
+      "size_m": [
+        0.07233651725074668,
+        0.05729999952018261,
+        0.03300000727176666
+      ],
+      "position_m": [
+        -0.1574164181562597,
+        -0.05080854156613307,
+        0.14130025839720536
+      ],
+      "heading_deg": 179.99999989716093,
+      "_cad_component": 245,
+      "_cad_name": "V5 Smart Motor\u200e\u200f\u200f\u200e \u200e(6:1)\u200f\u200f\u200e \u200e(276-4840)"
+    },
+    {
+      "size_m": [
+        0.05080001056622904,
+        0.013970002618710703,
+        0.02539999783039093
+      ],
+      "position_m": [
+        0.10941683874034498,
+        -0.17870253987750112,
+        0.06510025745545196
+      ],
+      "heading_deg": 89.9999998971651,
+      "_cad_component": 256,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e4\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.15245905297623216,
+        0.012812936647373763,
+        0.013599008321762085
+      ],
+      "position_m": [
+        -0.0005580983171812974,
+        0.09579288157154861,
+        0.33230776077423857
+      ],
+      "heading_deg": 10.141002002574348,
+      "_cad_component": 297,
+      "_cad_name": "1 x 1 x\u200e \u200e12\u200e \u200eAluminum Angle (276-6484)"
+    },
+    {
+      "size_m": [
+        0.02539999972088379,
+        0.013970002587332886,
+        0.39369998686015606
+      ],
+      "position_m": [
+        0.11272383854230043,
+        -8.542196286473241e-06,
+        0.1980182511574464
+      ],
+      "heading_deg": -90.00000013774982,
+      "_cad_component": 306,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e31\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.15240000332724973,
+        0.012700062178169463,
+        0.012699998915195465
+      ],
+      "position_m": [
+        0.1268528415301007,
+        -9.545475710359685e-06,
+        0.0317502591601448
+      ],
+      "heading_deg": 89.99997444333674,
+      "_cad_component": 315,
+      "_cad_name": "1 x 1 x\u200e \u200e12\u200e \u200eAluminum Angle (276-6484)"
+    },
+    {
+      "size_m": [
+        0.07258539643197577,
+        0.05730500257701318,
+        0.032999999821186066
+      ],
+      "position_m": [
+        -0.15732727941655653,
+        -0.050807038415678386,
+        0.09050025901113319
+      ],
+      "heading_deg": 179.9999998971658,
+      "_cad_component": 340,
+      "_cad_name": "V5 Smart Motor\u200e\u200f\u200f\u200e \u200e(6:1)\u200f\u200f\u200e \u200e(276-4840)"
+    },
+    {
+      "size_m": [
+        0.05079999568138431,
+        0.013969995169498942,
+        0.025400005280971527
+      ],
+      "position_m": [
+        -0.12738616018608473,
+        -0.05080854064593124,
+        0.09050025901113319
+      ],
+      "heading_deg": 89.99999989716576,
+      "_cad_component": 349,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e4\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.20319999314247986,
+        0.013970002892231242,
+        0.025400012731552124
+      ],
+      "position_m": [
+        -0.12669416143542775,
+        -0.10160853851928986,
+        0.30596825963173674
+      ],
+      "heading_deg": -90.00000010283311,
+      "_cad_component": 358,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e16\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.050799995665067835,
+        0.013969995168127691,
+        0.02539999783039093
+      ],
+      "position_m": [
+        -0.1273861601853991,
+        -0.05080854063777301,
+        0.14130025839720536
+      ],
+      "heading_deg": -90.00000010283422,
+      "_cad_component": 404,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e4\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.15240061238263203,
+        0.013971021716867288,
+        0.025399998296052217
+      ],
+      "position_m": [
+        -0.10601991047176082,
+        -0.09275879262235956,
+        0.006350257371632934
+      ],
+      "heading_deg": 134.9999998971652,
+      "_cad_component": 494,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e12\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.11430094255202664,
+        0.012700795396761853,
+        0.012701000086963177
+      ],
+      "position_m": [
+        0.057100226751812796,
+        -0.08255045297171164,
+        0.0015747581451075084
+      ],
+      "heading_deg": -82.19122549496264,
+      "_cad_component": 511,
+      "_cad_name": "1 x 1 x\u200e \u200e9\u200e \u200eAluminum Angle (276-6484)"
+    },
+    {
+      "size_m": [
+        0.15240061355686363,
+        0.013971064801237887,
+        0.025399998296052217
+      ],
+      "position_m": [
+        0.1060196138885076,
+        -0.09275880990043521,
+        0.006350257371632934
+      ],
+      "heading_deg": 44.99995743321009,
+      "_cad_component": 523,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e12\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.11430093886147832,
+        0.012700827069835288,
+        0.012701000086963177
+      ],
+      "position_m": [
+        0.0571002005987435,
+        0.08255036549388743,
+        0.0015747581451075084
+      ],
+      "heading_deg": 82.19116326004321,
+      "_cad_component": 527,
+      "_cad_name": "1 x 1 x\u200e \u200e9\u200e \u200eAluminum Angle (276-6484)"
+    },
+    {
+      "size_m": [
+        0.13970001045722888,
+        0.013970092553412278,
+        0.025399998296052217
+      ],
+      "position_m": [
+        0.19785883707280427,
+        4.5985223664796876e-07,
+        0.006350257371632934
+      ],
+      "heading_deg": 89.99996261671241,
+      "_cad_component": 546,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e11\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.40639999513412944,
+        0.02540000227010718,
+        0.013969999738037586
+      ],
+      "position_m": [
+        -0.0003741644250667821,
+        0.03175045818240889,
+        -0.017303741832183122
+      ],
+      "heading_deg": -1.028347838790224e-07,
+      "_cad_component": 547,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e32\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.07234341908308986,
+        0.05842829464160677,
+        0.03302454901859164
+      ],
+      "position_m": [
+        0.10234906341538347,
+        -0.053962803565381266,
+        0.006362532668827654
+      ],
+      "heading_deg": 134.99999989716537,
+      "_cad_component": 550,
+      "_cad_name": "V5 Smart Motor\u200e\u200f\u200f\u200e \u200e(6:1)\u200f\u200f\u200e \u200e(276-4840)"
+    },
+    {
+      "size_m": [
+        0.07238860650660241,
+        0.05730040281566508,
+        0.03299999935552478
+      ],
+      "position_m": [
+        -0.10273159270754519,
+        0.053548390616959575,
+        0.006350257837294222
+      ],
+      "heading_deg": -45.00000010283473,
+      "_cad_component": 559,
+      "_cad_name": "V5 Smart Motor\u200e\u200f\u200f\u200e \u200e(6:1)\u200f\u200f\u200e \u200e(276-4840)"
+    },
+    {
+      "size_m": [
+        0.15240061528450422,
+        0.01397052466888718,
+        0.025399998296052217
+      ],
+      "position_m": [
+        0.10601984553297891,
+        0.09275895147867544,
+        0.006350257371632934
+      ],
+      "heading_deg": -44.99991517492426,
+      "_cad_component": 573,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e12\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.15240061480504233,
+        0.013970532571417588,
+        0.025399998296052217
+      ],
+      "position_m": [
+        0.14193184629887587,
+        0.12867095186113595,
+        0.006350257371632934
+      ],
+      "heading_deg": -44.99991517492418,
+      "_cad_component": 586,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e12\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.13970000299028512,
+        0.013970002778268792,
+        0.025399998296052217
+      ],
+      "position_m": [
+        -0.19785915687179953,
+        4.5903771677150915e-07,
+        0.006350257371632934
+      ],
+      "heading_deg": 89.99999989716522,
+      "_cad_component": 591,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e11\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.07241081193401233,
+        0.05837891958538208,
+        0.03300962969660759
+      ],
+      "position_m": [
+        0.10234559138884194,
+        0.053925336218134653,
+        0.006345442666752816
+      ],
+      "heading_deg": -135.00000010283475,
+      "_cad_component": 609,
+      "_cad_name": "V5 Smart Motor\u200e\u200f\u200f\u200e \u200e(6:1)\u200f\u200f\u200e \u200e(276-4840)-Mirrored"
+    },
+    {
+      "size_m": [
+        0.1524006140611816,
+        0.013971075898334961,
+        0.025399998296052217
+      ],
+      "position_m": [
+        -0.10601990463580384,
+        0.09275869661924836,
+        0.006350257371632934
+      ],
+      "heading_deg": -135.00004256678992,
+      "_cad_component": 635,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e12\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.07234192291972893,
+        0.05837224984731043,
+        0.03299999935552478
+      ],
+      "position_m": [
+        -0.10236733962000054,
+        -0.05394112979318357,
+        0.006350257837294222
+      ],
+      "heading_deg": 44.99999989716519,
+      "_cad_component": 648,
+      "_cad_name": "V5 Smart Motor\u200e\u200f\u200f\u200e \u200e(6:1)\u200f\u200f\u200e \u200e(276-4840)"
+    },
+    {
+      "size_m": [
+        0.15240061363041207,
+        0.01397042468724527,
+        0.025399998296052217
+      ],
+      "position_m": [
+        0.14193184345208512,
+        -0.12867103640027128,
+        0.006350257371632934
+      ],
+      "heading_deg": 44.99995743321009,
+      "_cad_component": 663,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e12\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.1524006135810249,
+        0.013971106614293488,
+        0.025399998296052217
+      ],
+      "position_m": [
+        -0.1419319171001966,
+        0.12867070888529827,
+        0.006350257371632934
+      ],
+      "heading_deg": -135.00004256678992,
+      "_cad_component": 673,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e12\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.1143010054733921,
+        0.01270083699758013,
+        0.012701000086963177
+      ],
+      "position_m": [
+        -0.05710028168200085,
+        0.08255040938560067,
+        0.0015747581451075084
+      ],
+      "heading_deg": 97.80877450503671,
+      "_cad_component": 674,
+      "_cad_name": "1 x 1 x\u200e \u200e9\u200e \u200eAluminum Angle (276-6484)"
+    },
+    {
+      "size_m": [
+        0.15240060711709597,
+        0.013971016502357464,
+        0.025399998296052217
+      ],
+      "position_m": [
+        -0.1419319119956616,
+        -0.12867079414752203,
+        0.006350257371632934
+      ],
+      "heading_deg": 134.9999998971652,
+      "_cad_component": 748,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e12\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
+    },
+    {
+      "size_m": [
+        0.11430100727555986,
+        0.012701016324250372,
+        0.01269999984651804
+      ],
+      "position_m": [
+        -0.0571003551909653,
+        -0.08255054608976085,
+        0.0015752582653300769
+      ],
+      "heading_deg": -97.80836420283484,
+      "_cad_component": 768,
+      "_cad_name": "1 x 1 x\u200e \u200e9\u200e \u200eAluminum Angle (276-6484)"
+    },
+    {
+      "size_m": [
+        0.40639999512987934,
+        0.025690345085494604,
+        0.013969999738037586
+      ],
+      "position_m": [
+        -0.000374164422645279,
+        -0.03160436869618202,
+        -0.017303741832183122
+      ],
+      "heading_deg": 179.99999989716522,
+      "_cad_component": 772,
+      "_cad_name": "1 x 2 x 1 x\u200f\u200f\u200e \u200e\u200f\u200f\u200e32\u200f\u200f\u200e \u200e\u200f\u200f\u200eAluminum C-Channel (276-2289)"
     }
   ],
   "_controls": "Set device to auto so a connected USB gamepad is picked up automatically; held keyboard keys still take priority over the sticks, and F2 switches modes at runtime. Paste your real driver mapping into robots/1516X/PASTE-CONTROLS-HERE.txt and it will be translated into this block.",
@@ -419,7 +973,8 @@
     "rollers.toggle_chain_ratio",
     "rollers.toggle_chain_polarity",
     "lift.stage_mass_kg",
-    "lift.mass_distribution"
+    "lift.mass_distribution",
+    "claw.reach_extension_m"
   ],
   "_visuals": "All 776 robot components and 1,847,127 triangles are preserved. Explicit reviewed body assignments live in articulation.json; source STEP and generated meshes stay local. Rebuild via tools/articulate-1516x.py.",
   "visual_meshes": [
@@ -1999,5 +2554,6 @@
     "Z",
     "X"
   ],
-  "_rollers_review": "Four 2-inch gray flexwheels belong to the wrist (upper shaft 125, lower shaft 22, support angles 98/361). Floor intake is the separate rear module: 24T sprockets 108/150, with the fixed vert-poly assemblies 52/129/165/324. The upper and lower claw shafts counter-rotate; the two wheels on each shaft share its rotation."
+  "_rollers_review": "Four 2-inch gray flexwheels belong to the wrist (upper shaft 125, lower shaft 22, support angles 98/361). Floor intake is the separate rear module: 24T sprockets 108/150, with the fixed vert-poly assemblies 52/129/165/324. The upper and lower claw shafts counter-rotate; the two wheels on each shaft share its rotation.",
+  "_collision_boxes_note": "CAD member envelopes replace two solid side slabs. Horizontal box axes follow source part transforms; hollow channel cross-sections, bolt holes and detailed motor housings remain simplified. No robot dimensions or claw reach were extended."
 }

@@ -52,6 +52,7 @@ struct Controls {
 // whole chain, so the carriage behaves like a geared motor with gravity on it.
 struct CollisionBox {
   std::array<double,3> size_m{}, position_m{};
+  double heading_deg{}; // Horizontal orientation; size is in the rotated frame.
 };
 struct LiftConfig {
   bool enabled{};
@@ -70,6 +71,7 @@ struct LiftConfig {
 // A claw that rotates between pointing at the floor and pointing away from the
 // robot, and holds one game piece while its intake runs.
 struct ClawConfig {
+  double reach_extension_m{}; // Optional forward wrist mount extension; zero keeps source CAD.
   bool enabled{};
   int motors{1};
   double cartridge_rpm{200}, gear_ratio{1. / 5}, mass_kg{.8}, efficiency{.8};

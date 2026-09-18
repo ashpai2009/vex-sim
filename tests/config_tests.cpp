@@ -29,10 +29,16 @@ int main(int argc, char** argv) {
     rejects([](auto& v) { v.has_chassis_inertia = true; v.chassis_inertia_kg_m2 = {0.1,0.1,0.1}; v.chassis_inertia_kg_m2[2] = -1; });
     rejects([](auto& v) { v.has_chassis_inertia = true; v.chassis_inertia_kg_m2 = {0.01,0.01,0.5}; });
     rejects([](auto& v) { v.has_chassis_inertia = true; v.chassis_inertia_kg_m2 = {1e4,1e4,1e4}; });
-    rejects([](auto& v) { v.collision_boxes.assign(9, {{0.1,0.1,0.1},{0,0,0}}); });
+    rejects([](auto& v) { v.collision_boxes.assign(65, {{0.1,0.1,0.1},{0,0,0}}); });
     rejects([](auto& v) { v.collision_boxes = {{{0.1,0.1,0.1},{0,0,-0.09}}}; });
     rejects([](auto& v) { v.collision_boxes = {{{0.1,0,0.1},{0,0,0.1}}}; });
     rejects([](auto& v) { v.collision_boxes = {{{0.1,0.1,0.1},{0,0,-5}}}; });
+    rejects([](auto& v) { v.collision_boxes = {{{.1,.1,.1},{0,0,.1},std::numeric_limits<double>::quiet_NaN()}}; });
+    rejects([](auto& v) { v.collision_boxes = {{{.1,.1,.1},{0,0,.1},361}}; });
+    {auto oriented=c;oriented.collision_boxes={{{.3,.02,.025},{0,0,.05},45}};oriented.validate();}
+    rejects([](auto& v) { v.claw.enabled=true;v.claw.reach_extension_m=.16; });
+    rejects([](auto& v) { v.claw.enabled=true;v.claw.reach_extension_m=-.01; });
+    rejects([](auto& v) { v.claw.enabled=true;v.claw.reach_extension_m=std::numeric_limits<double>::infinity(); });
     rejects([](auto& v) { v.physics_threads=0; });
     rejects([](auto& v) { v.physics_threads=9; });
     { auto threaded=c;threaded.physics_threads=4;threaded.validate(); }

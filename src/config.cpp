@@ -173,6 +173,8 @@ void Config::validate() const {
       throw std::runtime_error("lift stall force cannot hold its own carriage; check motors, gearing or spool radius");
   }
   if(claw.enabled){
+    if(!std::isfinite(claw.reach_extension_m)||claw.reach_extension_m<0||claw.reach_extension_m>.15)
+      throw std::runtime_error("claw.reach_extension_m must be finite and in [0, 0.15] m");
     if(claw.motors<1||claw.motors>4)throw std::runtime_error("claw.motors must be 1..4");
     if(claw.cartridge_rpm!=100&&claw.cartridge_rpm!=200&&claw.cartridge_rpm!=600)
       throw std::runtime_error("claw.cartridge_rpm must be 100, 200 or 600");
@@ -249,7 +251,7 @@ void Config::validate() const {
     if(std::abs(field.field_side_m-field_side_m)>1e-6)
       throw std::runtime_error("field definition side length must match the profile field_side_m");
   }
-  if(collision_boxes.size()>8)throw std::runtime_error("collision_boxes supports at most 8 proxies");
+  if(collision_boxes.size()>64)throw std::runtime_error("collision_boxes supports at most 64 proxies");
   // A proxy reaching below the wheel contact plane would carry the robot on its
   // frame instead of its wheels, so ground contact is checked, never assumed.
   const double contact_plane=wheel_offset_z_m-wheel_radius_m;
@@ -263,7 +265,14 @@ void Config::validate() const {
     if(position[2]-size[2]/2 < contact_plane-1e-6)  // One micrometre of rounding slack.
       throw std::runtime_error("collision box reaches below the wheel contact plane");
   };
-  for(const auto& box:collision_boxes)check_box(box.size_m,box.position_m);
+  auto check_heading=[](const CollisionBox& box){
+    if(!std::isfinite(box.heading_deg)||std::abs(box.heading_deg)>360)
+      throw std::runtime_error("collision box heading_deg must be finite and within +/-360 degrees");
+  };
+  for(const auto& box:collision_boxes){check_box(box.size_m,box.position_m);check_heading(box);}
+  for(const auto& box:lift.collision_boxes)check_heading(box);
+  for(const auto& box:lift.stage_collision_boxes)check_heading(box);
+  for(const auto& box:claw.collision_boxes)check_heading(box);
   if(collision_boxes.empty())check_box({width_m,length_m,height_m},{0,0,0});
   if(!motors.empty()){
     std::set<int> ports;
@@ -447,11 +456,12 @@ Config load_config(const std::filesystem::path& path) {
           const auto& boxes=v.at(key);if(!boxes.is_array()||boxes.size()>8)
             throw std::runtime_error("lift collision boxes must be arrays of at most 8 proxies");
           auto& target=std::string(key)=="collision_boxes"?lift.collision_boxes:lift.stage_collision_boxes;
-          for(const auto& box:boxes)target.push_back({box.at("size_m").get<std::array<double,3>>(),box.at("position_m").get<std::array<double,3>>()});
+          for(const auto& box:boxes)target.push_back({box.at("size_m").get<std::array<double,3>>(),box.at("position_m").get<std::array<double,3>>(),box.value("heading_deg",0.)});
         }
       }
       if(m.contains("claw")){
         const auto& v=m.at("claw");auto& claw=c.claw;claw.enabled=v.value("enabled",true);
+        claw.reach_extension_m=v.value("reach_extension_m",0.);
         claw.motors=v.value("motors",claw.motors);claw.cartridge_rpm=v.value("cartridge_rpm",claw.cartridge_rpm);
         claw.gear_ratio=v.value("gear_ratio",claw.gear_ratio);claw.mass_kg=v.value("mass_kg",claw.mass_kg);
         claw.efficiency=v.value("efficiency",claw.efficiency);claw.length_m=v.value("length_m",claw.length_m);
@@ -467,7 +477,7 @@ Config load_config(const std::filesystem::path& path) {
         if(v.contains("collision_boxes")){
           const auto& boxes=v.at("collision_boxes");
           if(!boxes.is_array()||boxes.size()>16)throw std::runtime_error("claw.collision_boxes must be an array of at most 16 proxies");
-          for(const auto& box:boxes)claw.collision_boxes.push_back({box.at("size_m").get<std::array<double,3>>(),box.at("position_m").get<std::array<double,3>>()});
+          for(const auto& box:boxes)claw.collision_boxes.push_back({box.at("size_m").get<std::array<double,3>>(),box.at("position_m").get<std::array<double,3>>(),box.value("heading_deg",0.)});
         }
         if(v.contains("collision_aperture")){
           const auto& a=v.at("collision_aperture");
@@ -551,10 +561,10 @@ Config load_config(const std::filesystem::path& path) {
     }
     if(j.contains("collision_boxes")){
       const auto& boxes=j.at("collision_boxes");
-      if(!boxes.is_array()||boxes.size()>8)throw std::runtime_error("collision_boxes must be an array of at most 8 proxies");
+      if(!boxes.is_array()||boxes.size()>64)throw std::runtime_error("collision_boxes must be an array of at most 64 proxies");
       for(const auto& entry:boxes)
         c.collision_boxes.push_back({entry.at("size_m").get<std::array<double,3>>(),
-                                     entry.at("position_m").get<std::array<double,3>>()});
+                                     entry.at("position_m").get<std::array<double,3>>(),entry.value("heading_deg",0.)});
     }
     if(j.contains("com_offset_m"))c.com_offset_m=j.at("com_offset_m").get<std::array<double,3>>();
     if(j.contains("chassis_inertia_kg_m2")){

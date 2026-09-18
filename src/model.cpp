@@ -65,7 +65,7 @@ static std::string lift_proxies(const std::vector<CollisionBox>& boxes,const std
   std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17);
   for(size_t i=0;i<boxes.size();++i){const auto& b=boxes[i];
     out<<"<geom name='"<<name<<i<<"' type='box' pos='"<<b.position_m[0]<<' '<<b.position_m[1]<<' '<<b.position_m[2]
-      <<"' size='"<<b.size_m[0]/2<<' '<<b.size_m[1]/2<<' '<<b.size_m[2]/2
+      <<"' euler='0 0 "<<radians(b.heading_deg)<<"' size='"<<b.size_m[0]/2<<' '<<b.size_m[1]/2<<' '<<b.size_m[2]/2
       <<"' contype='4' conaffinity='17' mass='0' group='3'/>";
   }
   return out.str();
@@ -81,7 +81,7 @@ static std::string claw_proxies(const Config& c){
   }
   for(size_t i=0;i<c.claw.collision_boxes.size();++i){const auto& b=c.claw.collision_boxes[i];
     out<<"<geom name='claw_frame"<<i<<"' type='box' pos='"<<b.position_m[0]<<' '<<b.position_m[1]<<' '<<b.position_m[2]
-      <<"' size='"<<b.size_m[0]/2<<' '<<b.size_m[1]/2<<' '<<b.size_m[2]/2<<"' contype='8' conaffinity='5' mass='0' group='3'/>";
+      <<"' euler='0 0 "<<radians(b.heading_deg)<<"' size='"<<b.size_m[0]/2<<' '<<b.size_m[1]/2<<' '<<b.size_m[2]/2<<"' contype='8' conaffinity='5' mass='0' group='3'/>";
   }
   if(c.claw.collision_boxes.empty()&&has_mesh(c,"claw"))out<<"<geom name='claw_collision' type='box' pos='0 "<<c.claw.length_m/2
     <<" 0' size='"<<c.claw.width_m/2<<' '<<c.claw.length_m/2<<" .012' contype='8' conaffinity='5' mass='0' group='3'/>";
@@ -153,7 +153,7 @@ std::string make_model(const Config& c) {
     if(boxes.empty())boxes.push_back({{c.width_m,c.length_m,c.height_m},{0,0,0}});
     for(size_t i=0;i<boxes.size();++i)
       x << "<geom name='chassis_box" << i << "' type='box' pos='" << boxes[i].position_m[0] << ' '
-        << boxes[i].position_m[1] << ' ' << boxes[i].position_m[2] << "' size='" << boxes[i].size_m[0]/2
+        << boxes[i].position_m[1] << ' ' << boxes[i].position_m[2] << "' euler='0 0 " << radians(boxes[i].heading_deg) << "' size='" << boxes[i].size_m[0]/2
         << ' ' << boxes[i].size_m[1]/2 << ' ' << boxes[i].size_m[2]/2
         << "' group='3' rgba='.16 .38 .65 .2' contype='4' conaffinity='5'/>";
   }
@@ -221,10 +221,21 @@ std::string make_model(const Config& c) {
     if(l.collision_boxes.empty()&&has_mesh(c,"lift"))x<<"<geom name='lift_collision' type='box' size='"<<l.size_m[0]/2<<' '<<l.size_m[1]/2<<' '<<l.size_m[2]/2<<"' contype='4' conaffinity='17' mass='0' group='3'/>";
     if(c.claw.enabled){
       const auto& w=c.claw;
+      // Visible structural supports bridge the source carriage mount and the
+      // optional extended hinge. The entire wrist/rollers move together;
+      // there is no detached visual or invisible grip-site reach adjustment.
+      if(w.reach_extension_m>0)for(int side:{-1,1}){
+        x<<"<geom name='wrist_mount_extension"<<side<<"' type='box' pos='"
+          <<w.position_m[0]+side*.083<<' '<<w.position_m[1]+w.reach_extension_m/2<<' '<<w.position_m[2]
+          <<"' size='.006 "<<w.reach_extension_m/2+ .006<<" .006' rgba='.62 .64 .68 1' material='aluminum' mass='0' contype='4' conaffinity='17' group='1'/>";
+        for(int end:{0,1})x<<"<geom type='sphere' pos='"<<w.position_m[0]+side*.083<<' '
+          <<w.position_m[1]+end*w.reach_extension_m<<' '<<w.position_m[2]+.007
+          <<"' size='.0035' rgba='.17 .18 .19 1' mass='0' contype='0' conaffinity='0' group='1'/>";
+      }
       const double claw_thickness=.03;
       double roller_mass=0;for(const auto& r:c.rollers)if(r.parent=="claw")roller_mass+=r.mass_kg;
       const double claw_mass=w.mass_kg-roller_mass;
-      x << "<body name='claw' pos='" << w.position_m[0] << ' ' << w.position_m[1] << ' ' << w.position_m[2] << "'>"
+      x << "<body name='claw' pos='" << w.position_m[0] << ' ' << w.position_m[1]+w.reach_extension_m << ' ' << w.position_m[2] << "'>"
         << "<joint name='claw_hinge' type='hinge' axis='1 0 0' range='" << radians(w.min_angle_deg) << ' '
         << radians(w.max_angle_deg) << "' damping='" << w.damping_nm_s << "' limited='true'/>"
         // Inertia of a plate of real thickness, so the triangle inequality holds strictly.
