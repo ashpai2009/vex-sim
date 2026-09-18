@@ -56,6 +56,7 @@ struct App {
   bool paused{}, single_step{}, reset_requested{}, third_person{true}, collision_shapes{};
   // Driver skills: the clock starts on the first driver input and stops the robot at zero.
   bool skills{}, skills_running{}, skills_done{}, show_help{}, show_telemetry{};
+  bool help_field_page{};
   double skills_remaining_s{}, best_score{};
   double mouse_x{}, mouse_y{}, accumulator{}, lag_s{}, fps{};
   vexsim::DriverInput driver;
@@ -79,6 +80,7 @@ struct App {
     if(key==GLFW_KEY_COMMA){flipped_load=!flipped_load;return;}
     if(key==GLFW_KEY_F1){show_help=!show_help;show_telemetry=false;return;}
     if(key==GLFW_KEY_F4){show_telemetry=!show_telemetry;show_help=false;return;}
+    if(key==GLFW_KEY_TAB && show_help){help_field_page=!help_field_page;return;}
     if(key==GLFW_KEY_F3){effects=!effects;return;}
     if(key==GLFW_KEY_F2){keyboard_only=!keyboard_only;pad=-1;previous_pad={};return;}
     if(sim.config().cad_preview && (key==GLFW_KEY_P || key==GLFW_KEY_SPACE || key==GLFW_KEY_N || key==GLFW_KEY_B || key==GLFW_KEY_V))return;
@@ -209,7 +211,7 @@ int main(int argc,char** argv){
   try {
     if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--smoke|--smoke-field|--skills] [--high-quality] [--serial-physics] [--show-smoke]");
     std::string v5_port,audit_dir;
-    bool smoke_field=false,smoke=false,skills_mode=false,high_quality=false,serial_physics=false,show_smoke=false;
+    bool smoke_field=false,smoke=false,skills_mode=false,high_quality=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false;
     for(int i=2;i<argc;++i){const std::string arg=argv[i];
       if(arg=="--v5-port"){
         if(++i>=argc)throw std::runtime_error("--v5-port requires the Brain user serial tty; see docs/V5_CONTROLLER.md");
@@ -221,13 +223,15 @@ int main(int argc,char** argv){
       }
       else if(arg=="--smoke")smoke=true;
       else if(arg=="--smoke-field"){smoke=true;smoke_field=true;}
+      else if(arg=="--controls")controls_open=true;
+      else if(arg=="--telemetry")telemetry_open=true;
       else if(arg=="--skills")skills_mode=true;
       else if(arg=="--high-quality")high_quality=true;
       else if(arg=="--serial-physics")serial_physics=true;
       else if(arg=="--show-smoke")show_smoke=true;
       else throw std::runtime_error("Unknown option: "+arg);
     }
-    vexsim::Simulation sim(vexsim::load_config(argv[1]));App a(sim,v5_port);Resources r;a.effects=high_quality;
+    vexsim::Simulation sim(vexsim::load_config(argv[1]));App a(sim,v5_port);Resources r;a.effects=high_quality;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
     glfwSetErrorCallback([](int code,const char* message){std::cerr<<"GLFW "<<code<<": "<<message<<'\n';});
     if(!glfwInit())throw std::runtime_error("GLFW initialization failed; run from a macOS desktop session");
     mjcb_time=glfwGetTime;
@@ -245,6 +249,7 @@ int main(int argc,char** argv){
     r.window=glfwCreateWindow(1200,800,title.c_str(),nullptr,nullptr);
     if(!r.window)throw std::runtime_error("Could not create OpenGL window");
     glfwSetWindowSizeLimits(r.window,760,560,GLFW_DONT_CARE,GLFW_DONT_CARE);
+    if(smoke&&controls_open)glfwSetWindowSize(r.window,760,560);
     if(audit_dir.empty()&&(!smoke||show_smoke))glfwFocusWindow(r.window);
     glfwMakeContextCurrent(r.window);glfwSwapInterval(1);glfwSetWindowUserPointer(r.window,&a);
     glfwSetKeyCallback(r.window,key_callback);glfwSetCursorPosCallback(r.window,cursor_callback);glfwSetScrollCallback(r.window,scroll_callback);
@@ -394,8 +399,12 @@ int main(int argc,char** argv){
         mjv_updateScene(sim.model(),render_snapshot.get(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
         const double submit_start=glfwGetTime();frame_scene=submit_start-render_start;scene_total+=frame_scene;
         mjrRect viewport{0,0,width,height};mjr_render(viewport,&r.scene,&r.context);
+        int ui_width,ui_height;glfwGetWindowSize(r.window,&ui_width,&ui_height);
+        ui_width=std::max(1,ui_width);ui_height=std::max(1,ui_height);
         auto panel=[&](mjrRect bounds,const char* text){
-          mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,bounds,text,nullptr,&r.context);
+          const mjrRect pixels{bounds.left*width/ui_width,bounds.bottom*height/ui_height,
+            bounds.width*width/ui_width,bounds.height*height/ui_height};
+          mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,pixels,text,nullptr,&r.context);
         };
         const char* view=a.third_person?"Follow":a.view==App::View::Overhead?"Overhead":"Orbit";
         const char* source=a.keyboard_only?"Keyboard":a.v5?(a.v5_frame.connected?"V5 connected":"V5 waiting / disconnected"):
@@ -409,55 +418,60 @@ int main(int argc,char** argv){
           robot_name.c_str(),a.paused?"Paused":"Running",source,a.skills_remaining_s,a.skills_done?"Run complete":"Practice timer",view,a.fps);
         else std::snprintf(header,sizeof(header),"%s\n%s  |  %s\n%s view  |  %.0f FPS",
           robot_name.c_str(),sim.config().cad_preview?"CAD preview":a.paused?"Paused":"Running",source,view,a.fps);
-        panel({18,height-94,width-305,76},header);
+        panel({18,ui_height-94,ui_width-305,76},header);
         if(!sim.config().cad_preview && sim.config().claw.enabled) {
           const auto& m=s.mechanisms;
           const char* held=m.held==2?"Pin + Cup":m.held_pin?"Pin":m.held_cup?"Cup":"Empty";
           std::snprintf(robot_status,sizeof(robot_status),"ROBOT\nLift       %.1f in\nWrist      %+.1f deg\nClaw       %s\nIntake     %s",
             m.lift_height_m/.0254,m.claw_angle_deg,held,m.intake_command>0?"In":m.intake_command<0?"Out":"Off");
-          panel({width-270,height-138,252,120},robot_status);
+          panel({ui_width-270,ui_height-138,252,120},robot_status);
         }
         const bool focused=glfwGetWindowAttrib(r.window,GLFW_FOCUSED);
-        std::snprintf(footer,sizeof(footer),"F1 controls   F4 telemetry   O camera   P pause   R reset\n%s  |  %s  |  Zones: red %.0f / blue %.0f",
-          focused?"Click / drag to look around":"Click simulator window to drive",a.effects?"Detailed lighting":"Balanced graphics",s.field.points_red,s.field.points_blue);
-        panel({18,18,width-36,50},footer);
+        std::snprintf(footer,sizeof(footer),"F1 controls   F4 telemetry   O camera   P pause   R reset\n%s  |  %s  |  Practice placements: %d",
+          focused?"Click / drag to look around":"Click simulator window to drive",a.effects?"Detailed lighting":"Balanced graphics",s.field.scored);
+        panel({18,18,ui_width-36,50},footer);
         if(a.show_help) {
           const auto& drive=sim.config().drive_keys;const auto& keys=sim.config().mechanism_keys;
           char help[1800];
-          std::snprintf(help,sizeof(help),
-            "CONTROL GUIDE  (F1 closes)\n\n"
-            "Drive     %c/%c forward   %c/%c strafe   %c/%c turn\n"
-            "Lift      %c up / %c down\n"
-            "Wrist     %c parallel / %c perpendicular / both match-loading\n"
-            "Rollers   %c intake / %c eject (floor + claw + Toggle)\n\n"
-            "V5 controller: R1/R2 lift; L1 parallel; L2 perpendicular\n"
-            "L1+L2 match-loading (+10 deg); Y intake; B eject\n\n"
-            "Floor intake accepts end-first Pins. Transfer requires\n"
-            "lift fully down and perpendicular wrist. Claw holds\n"
-            "one Pin, one Cup, or one Pin nested inside one Cup.\n\n"
-            "Loaders   1-4 insert   5-8 raise/lower   M Pin/Cup   , flip\n"
-            "Stock     Red %d Pins / %d Cups   Blue %d Pins / %d Cups\n\n"
-            "View      O cycle POV   F follow   C orbit   scroll zoom\n"
-            "Mouse     left drag look   right drag pan\n"
-            "Runtime   P pause   N step   R reset   B brake/coast\n"
-            "Options   F2 input   F3 lighting   F4 telemetry   V colliders",
-            drive[0],drive[1],drive[2],drive[3],drive[4],drive[5],keys[0],keys[1],keys[2],keys[3],keys[4],keys[5],
+          if(!a.help_field_page)std::snprintf(help,sizeof(help),
+            "ROBOT CONTROLS  (Tab: field/camera; F1: close)\n\n"
+            "Drive    %c/%c forward   %c/%c strafe   %c/%c turn\n"
+            "Lift     %c up / %c down\n"
+            "Wrist    %c parallel / %c perpendicular / both match-load\n"
+            "Rollers  %c intake / %c eject (floor + claw + Toggle)\n\n"
+            "V5: R1/R2 lift; L1 parallel; L2 perpendicular\n"
+            "L1+L2 match-load (+10 deg); Y intake; B eject\n\n"
+            "Floor intake: end-first Pins. Claw transfer requires\n"
+            "lift fully down and wrist perpendicular to the floor.\n"
+            "Claw capacity: one Pin, one Cup, or a Pin in a Cup.",
+            drive[0],drive[1],drive[2],drive[3],drive[4],drive[5],keys[0],keys[1],keys[2],keys[3],keys[4],keys[5]);
+          else std::snprintf(help,sizeof(help),
+            "FIELD & CAMERA  (Tab: robot controls; F1: close)\n\n"
+            "Loaders  1-4 insert   5-8 raise/lower\n"
+            "         M choose Pin/Cup   , flip orientation\n"
+            "Stock    Red %d Pins / %d Cups; Blue %d Pins / %d Cups\n\n"
+            "Camera   O cycle POV   F follow   C orbit\n"
+            "Mouse    left drag look   right drag pan   scroll zoom\n\n"
+            "Runtime  P pause   N single step   R reset\n"
+            "         B brake/coast   F2 keyboard/gamepad\n"
+            "Graphics F3 lighting   V collision geometry\n"
+            "Details  F4 telemetry; placements are practice counts",
             sim.match_stock(0,false),sim.match_stock(0,true),sim.match_stock(2,false),sim.match_stock(2,true));
-          panel({18,90,std::min(width-36,760),height-200},help);
+          panel({18,90,std::min(ui_width-36,760),ui_height-200},help);
         }
         if(a.show_telemetry) {
           char details[1400];
           std::snprintf(details,sizeof(details),
-            "TELEMETRY  (F4 closes)\n\n"
-            "Ground truth   X %+.3f m   Y %+.3f m\n"
+            "TELEMETRY  (F4 closes)\n"
+            "Ground truth X %+.3f m   Y %+.3f m\n"
             "Heading %.1f deg   Speed %.2f m/s\n"
             "Robot estimate X %+.3f m   Y %+.3f m\n"
-            "Odometry error %.3f m   IMU %.1f deg\n\n"
+            "Odom. error %.3f m   IMU %.1f deg\n"
             "Wheel          RPM       Volts     Load N\n"
             "Front left    %7.1f    %5.2f     %5.1f\n"
             "Front right   %7.1f    %5.2f     %5.1f\n"
             "Rear left     %7.1f    %5.2f     %5.1f\n"
-            "Rear right    %7.1f    %5.2f     %5.1f\n\n"
+            "Rear right    %7.1f    %5.2f     %5.1f\n"
             "Physics %.0f Hz   Control %.0f Hz\n"
             "Backlog %.3f s   Contacts %d\n"
             "Practice zone count %d / %d objects\n"
@@ -470,7 +484,7 @@ int main(int argc,char** argv){
             s.wheels[2].encoder_rpm,s.wheels[2].voltage_v,s.wheels[2].load_n,
             s.wheels[3].encoder_rpm,s.wheels[3].voltage_v,s.wheels[3].load_n,
             1/sim.config().timestep_s,1/sim.config().control_period_s,a.lag_s,render_snapshot->ncon,s.field.scored,s.field.pieces);
-          panel({18,90,std::min(width-36,620),height-200},details);
+          panel({18,90,std::min(ui_width-36,620),ui_height-200},details);
         }
         frame_render=glfwGetTime()-render_start;render_total+=frame_render;++measured_frames;
         // Every smoke assertion below reads live simulation state or drives the
