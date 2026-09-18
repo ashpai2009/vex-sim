@@ -178,6 +178,11 @@ void Config::validate() const {
     if(!std::isfinite(claw.start_angle_deg)||claw.start_angle_deg<claw.min_angle_deg||claw.start_angle_deg>claw.max_angle_deg)
       throw std::runtime_error("claw.start_angle_deg must lie inside the claw angle range");
     for(double value:claw.grip_position_m)if(!std::isfinite(value)||std::abs(value)>.6)throw std::runtime_error("claw.grip_position_m must be finite and within +/-0.6 m");
+    if(claw.collision_boxes.size()>16)throw std::runtime_error("claw.collision_boxes supports at most 16 proxies");
+    for(const auto& box:claw.collision_boxes)for(size_t axis=0;axis<3;++axis)
+      if(!std::isfinite(box.size_m[axis])||box.size_m[axis]<=0||box.size_m[axis]>.6||
+         !std::isfinite(box.position_m[axis])||std::abs(box.position_m[axis])>.6)
+        throw std::runtime_error("claw collision proxy sizes must be positive and finite, with positions within +/-0.6 m");
     if(claw.capacity<1||claw.capacity>4)throw std::runtime_error("claw.capacity must be 1..4");
     if(claw.length_m>.6||claw.width_m>.6)throw std::runtime_error("claw size must be at most 0.6 m");
     for(double value:claw.position_m)if(!std::isfinite(value)||std::abs(value)>2)throw std::runtime_error("claw.position_m must be finite and within +/-2 m");
@@ -420,6 +425,11 @@ Config load_config(const std::filesystem::path& path) {
         claw.feed_reach_m=v.value("feed_reach_m",claw.feed_reach_m);
         claw.feed_force_n=v.value("feed_force_n",claw.feed_force_n);claw.hold_force_n=v.value("hold_force_n",claw.hold_force_n);
         claw.capacity=v.value("capacity",claw.capacity);
+        if(v.contains("collision_boxes")){
+          const auto& boxes=v.at("collision_boxes");
+          if(!boxes.is_array()||boxes.size()>16)throw std::runtime_error("claw.collision_boxes must be an array of at most 16 proxies");
+          for(const auto& box:boxes)claw.collision_boxes.push_back({box.at("size_m").get<std::array<double,3>>(),box.at("position_m").get<std::array<double,3>>()});
+        }
         if(v.contains("grip_position_m"))claw.grip_position_m=v.at("grip_position_m").get<std::array<double,3>>();
         if(v.contains("position_m"))claw.position_m=v.at("position_m").get<std::array<double,3>>();
       }

@@ -46,6 +46,16 @@ static std::string mesh_geoms(const Config& c,const std::string& body){
 // grip point otherwise sits 1-3 cm inside them, which the solver cannot resolve.
 static constexpr const char* claw_contype = "8";
 static constexpr const char* claw_conaffinity = "5";
+static std::string claw_proxies(const Config& c){
+  std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17);
+  for(size_t i=0;i<c.claw.collision_boxes.size();++i){const auto& b=c.claw.collision_boxes[i];
+    out<<"<geom name='claw_frame"<<i<<"' type='box' pos='"<<b.position_m[0]<<' '<<b.position_m[1]<<' '<<b.position_m[2]
+      <<"' size='"<<b.size_m[0]/2<<' '<<b.size_m[1]/2<<' '<<b.size_m[2]/2<<"' contype='8' conaffinity='5' mass='0' group='3'/>";
+  }
+  if(c.claw.collision_boxes.empty()&&has_mesh(c,"claw"))out<<"<geom name='claw_collision' type='box' pos='0 "<<c.claw.length_m/2
+    <<" 0' size='"<<c.claw.width_m/2<<' '<<c.claw.length_m/2<<" .012' contype='8' conaffinity='5' mass='0' group='3'/>";
+  return out.str();
+}
 static std::string flex_rollers(const Config& c,const std::string& parent){
   std::ostringstream x;x.imbue(std::locale::classic());x<<std::setprecision(17);
   for(const auto& r:c.rollers)if(r.parent==parent){
@@ -189,13 +199,13 @@ std::string make_model(const Config& c) {
         // Mouth opens along +Y at 0 degrees, and points at the floor at -90.
         << (has_mesh(c,"claw")?mesh_geoms(c,"claw")
             :"<geom name='claw_mouth' type='box' pos='0 "+format(w.length_m/2)+" 0' size='"+format(w.width_m/2)+" "
-             +format(w.length_m/2)+" .012' rgba='.85 .35 .12 1' contype='"+claw_contype+"' conaffinity='"+claw_conaffinity+"' mass='0' group='"+(cad_robot?"3":"1")+"'/>")
+             +format(w.length_m/2)+" .012' rgba='.85 .35 .12 1' contype='"+(w.collision_boxes.empty()?claw_contype:"0")+"' conaffinity='"+(w.collision_boxes.empty()?claw_conaffinity:"0")+"' mass='0' group='"+(cad_robot?"3":"1")+"'/>")
         << (has_mesh(c,"claw")||cad_robot?std::string{}:
             "<geom name='claw_finger0' type='box' pos='"+format(w.width_m/2)+" "+format(w.length_m*.8)+" .03' size='.006 "
             +format(w.length_m*.2)+" .03' rgba='.85 .35 .12 1' contype='0' conaffinity='0' mass='0' group='1'/>"
             "<geom name='claw_finger1' type='box' pos='"+format(-w.width_m/2)+" "+format(w.length_m*.8)+" .03' size='.006 "
             +format(w.length_m*.2)+" .03' rgba='.85 .35 .12 1' contype='0' conaffinity='0' mass='0' group='1'/>")
-        << (has_mesh(c,"claw")?"<geom name='claw_collision' type='box' pos='0 "+format(w.length_m/2)+" 0' size='"+format(w.width_m/2)+" "+format(w.length_m/2)+" .012' contype='"+claw_contype+"' conaffinity='"+claw_conaffinity+"' mass='0' group='3'/>":std::string{})
+        << claw_proxies(c)
         << flex_rollers(c,"claw")
         << "<site name='claw_grip' pos='" << w.grip_position_m[0] << ' ' << (w.grip_position_m==std::array<double,3>{}?w.length_m*.85:w.grip_position_m[1]) << ' ' << w.grip_position_m[2] << "' size='.01' rgba='.2 .9 .3 .35' group='3'/>"
         << "</body>";

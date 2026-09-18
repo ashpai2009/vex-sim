@@ -96,6 +96,19 @@ int main(int argc, char** argv) {
       require(sim.held_piece() < 0, "reversing the intake releases the piece");
     });
 
+    test("configured wrist frame leaves the Pin passage physically open", [&] {
+      auto c=load_config(write_profile(field_json(.8,0),mechanisms));c.claw.start_angle_deg=0;
+      c.claw.collision_boxes={{{.01,.08,.003},{-.09,.07,.04}},{{.01,.08,.003},{.09,.07,.04}},
+        {{.17,.01,.003},{0,.105,.04}},{{.17,.01,.003},{0,.035,.04}}};
+      Simulation sim(c);const int claw=mj_name2id(sim.model(),mjOBJ_BODY,"claw");
+      mjtByte groups[6]{0,0,0,1,0,0};mjtNum direction[3]{0,0,-1};int hit=-1;
+      const auto* pivot=sim.data()->xpos+3*claw;
+      mjtNum origin[3]{pivot[0],pivot[1]+.07,pivot[2]+.2};
+      const double open=mj_ray(sim.model(),sim.data(),origin,direction,groups,1,-1,&hit);
+      origin[0]+=.09;const double rim=mj_ray(sim.model(),sim.data(),origin,direction,groups,1,-1,&hit);
+      require(open>rim+.02,"the centre passes through, while the measured rim remains solid");
+      require(mj_name2id(sim.model(),mjOBJ_GEOM,"claw_frame0")>=0,"frame colliders belong to the moving wrist");
+    });
     test("Override floor transfer requires end-first Pin, bottom lift and vertical wrist", [&] {
       const std::string field=R"({"schema_version":1,"game":"Override",
         "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06}},

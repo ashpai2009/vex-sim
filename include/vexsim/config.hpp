@@ -63,6 +63,9 @@ struct LiftConfig {
 };
 // A claw that rotates between pointing at the floor and pointing away from the
 // robot, and holds one game piece while its intake runs.
+struct CollisionBox {
+  std::array<double,3> size_m{}, position_m{};
+};
 struct ClawConfig {
   bool enabled{};
   int motors{1};
@@ -78,6 +81,7 @@ struct ClawConfig {
   // front of the grip the rollers can still drag a Pin, and feed_force_n how hard.
   double feed_reach_m{.28}, feed_force_n{6};
   int capacity{1};
+  std::vector<CollisionBox> collision_boxes; // Wrist-local open frame proxies.
 };
 struct RollerConfig {
   std::string name, parent{"chassis"}, command{"intake"};
@@ -106,9 +110,6 @@ struct OdometryConfig {
   bool enabled{};
   double update_hz{100};       // The team's odometry task runs at 100 Hz.
   bool use_imu_heading{true};  // Their EKF lets the IMU dominate heading.
-};
-struct CollisionBox {
-  std::array<double,3> size_m{}, position_m{};
 };
 struct VisualMesh {
   std::string body;
