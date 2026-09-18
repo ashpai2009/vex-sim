@@ -65,7 +65,9 @@ static std::string claw_proxies(const Config& c){
   std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17);
   if(c.claw.aperture_radius_m>0){const auto& p=c.claw.aperture_frame.position_m;
     for(int i=0;i<16;++i)out<<"<geom name='claw_frame"<<i<<"' type='mesh' mesh='claw_aperture"<<i
-      <<"' pos='"<<p[0]<<' '<<p[1]<<' '<<p[2]<<"' contype='8' conaffinity='5' mass='0' group='3'/>";
+      // The rigid rim keeps physical contact while flexible roller contacts
+      // alone are represented by the scoped grip compliance filter.
+      <<"' pos='"<<p[0]<<' '<<p[1]<<' '<<p[2]<<"' contype='4' conaffinity='17' mass='0' group='3'/>";
     return out.str();
   }
   for(size_t i=0;i<c.claw.collision_boxes.size();++i){const auto& b=c.claw.collision_boxes[i];

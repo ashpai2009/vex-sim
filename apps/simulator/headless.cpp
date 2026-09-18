@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
     vexsim::Simulation sim(config);
     std::ofstream csv;
     if (argc > 4) { csv.open(argv[4]); if (!csv) throw std::runtime_error("Could not open CSV output"); vexsim::csv_header(csv); vexsim::csv_row(csv, sim.state()); }
-    double grabbed_at = -1,carried_height=0;bool presented_upright=false;
+    double grabbed_at = -1,carried_height=0;bool presented_upright=false;int carried_pin=-1;
     // Both scripted routes now steer at a Pin instead of driving blind along +Y.
     // The starting layout puts a Cup with a Pin nested in it straight ahead, and a
     // Cup is twice the width of the 86 mm intake throat, so driving straight just
@@ -201,9 +201,11 @@ int main(int argc, char** argv) {
       }
       sim.step(drive);
       if(cycle&&sim.held_pin()>=0){
+        carried_pin=sim.held_pin();
         const int body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(sim.held_pin())).c_str());
         carried_height=std::max(carried_height,sim.data()->xpos[3*body+2]);
         if(std::abs(sim.state().mechanisms.claw_angle_deg)<2&&std::abs(sim.data()->xmat[9*body+8])>.9)presented_upright=true;
+
       }
       if (csv && sim.ticks()%static_cast<std::uint64_t>(config.control_ticks()) == 0) vexsim::csv_row(csv, sim.state());
     }
@@ -223,8 +225,12 @@ int main(int argc, char** argv) {
     const auto s = sim.state();
     if(cycle){
       if(grabbed_at<0||carried_height<.4||!presented_upright||sim.held_pin()>=0)
-        throw std::runtime_error("mechanics-cycle failed capture, elevated carry, upright presentation or release");
-      std::cout<<"PASS mechanics-cycle: capture, carry to "<<carried_height<<"m, wrist presentation and release\n";
+        throw std::runtime_error("mechanics-cycle: capture="+std::to_string(grabbed_at)+" height="+std::to_string(carried_height)+" upright="+std::to_string(presented_upright)+" final-held="+std::to_string(sim.held_pin()));
+      const int body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(carried_pin)).c_str());
+      const int site=mj_name2id(sim.model(),mjOBJ_SITE,"claw_grip");
+      const double separation=mju_dist3(sim.data()->xpos+3*body,sim.data()->site_xpos+3*site);
+      if(separation<.2)throw std::runtime_error("mechanics-cycle: released Pin remains trapped at the claw");
+      std::cout<<"PASS mechanics-cycle: capture, carry to "<<carried_height<<"m, wrist presentation and physical release; separation "<<separation<<"m\n";
     }
     if(seeking){
       std::cout<<"pickup: target="<<target<<" capture="<<grabbed_at<<"s";

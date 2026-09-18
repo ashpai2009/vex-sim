@@ -460,6 +460,13 @@ void Simulation::apply_grip(const Command& command) {
     for(int a=0;a<3;++a)capture_mouth[a]+=data_->xpos[3*body+a];++wrist_rollers;
   }
   for(int a=0;a<3;++a)capture_mouth[a]=wrist_rollers?capture_mouth[a]/wrist_rollers:grip[a];
+  double grip_lever=.025;
+  if(wrist_rollers){
+    mjtNum delta[3],centre[3];mju_sub3(delta,capture_mouth,data_->xpos+3*claw_body_);
+    mju_mulMatTVec(centre,wrist,delta,3,3);
+    for(const auto& roller:config_.rollers)if(roller.command=="gripper"&&roller.parent=="claw")
+      grip_lever=std::max(grip_lever,std::hypot(roller.position_m[0]-centre[0],roller.position_m[1]-centre[1]));
+  }
   auto pin_aligned=[&](int body) {
     const auto* axis=data_->xmat+9*body;
     return std::abs(axis[2]*chassis[1]+axis[5]*chassis[4]+axis[8]*chassis[7])>=std::cos(radians(20)) && std::abs(axis[8])<.3;
@@ -535,12 +542,29 @@ void Simulation::apply_grip(const Command& command) {
     }
     if(candidate>=0) {
       auto& held=held_[slot];held.index=candidate;
+      const auto* type=config_.field.find_type(config_.field.pieces[candidate].type);
+      if(wrist_rollers && type->shape=="override_pin" && floor_ready && data_->xpos[3*piece_body_[candidate]+2]<.12){
+        // A floor-fed flange remains on the shaft side of the plate. Its
+        // 80.3 mm flange cannot be pulled through a 63.5 mm aperture. The CAD
+        // example Pin is on the opposite face and is not the floor-feed seat.
+        mjtNum delta[3]{capture_mouth[0]-grip[0],capture_mouth[1]-grip[1],capture_mouth[2]-grip[2]};
+        mju_mulMatTVec(held.offset.data(),wrist,delta,3,3);
+        held.seating=claw.aperture_radius_m>0;
+      }
       if(held_[1-slot].index>=0) {
         const auto* p=data_->xpos+3*piece_body_[candidate];mjtNum delta[3]{p[0]-grip[0],p[1]-grip[1],p[2]-grip[2]};
         mju_mulMatTVec(held.offset.data(),wrist,delta,3,3);
       }
       mjtNum inverse[4];mju_negQuat(inverse,data_->xquat+4*claw_body_);
       mju_mulQuat(held.relative_quat.data(),inverse,data_->xquat+4*piece_body_[candidate]);
+      if(wrist_rollers && type->shape=="override_pin" && floor_ready && data_->xpos[3*piece_body_[candidate]+2]<.12){
+        // Opposed upper/lower flexwheels align the end-first Pin with the
+        // opening. Preserve which colored end faces out; apply only capped
+        // compliant torque, never rotate the free body's pose directly.
+        const auto* pin=data_->xmat+9*piece_body_[candidate];
+        const double polarity=pin[2]*wrist[2]+pin[5]*wrist[5]+pin[8]*wrist[8];
+        mjtNum axis[3]{0,0,polarity>=0?1.:-1.};mju_quatZ2Vec(held.relative_quat.data(),axis);
+      }
     }
   }
   mechanisms_.held=(held_[0].index>=0)+(held_[1].index>=0);
@@ -548,7 +572,20 @@ void Simulation::apply_grip(const Command& command) {
   for(auto& held:held_) {
     if(held.index<0)continue;
     const int index=held.index,body=piece_body_[index];const auto* position=data_->xpos+3*body;
-    mjtNum offset[3],target[3];mju_mulMatVec(offset,wrist,held.offset.data(),3,3);
+    auto local_target=held.offset;
+    if(held.seating){
+      mjtNum delta[3],local[3];mju_sub3(delta,position,data_->xpos+3*claw_body_);
+      mju_mulMatTVec(local,wrist,delta,3,3);
+      const auto* pin=data_->xmat+9*body;
+      const double aligned=std::abs(pin[2]*wrist[2]+pin[5]*wrist[5]+pin[8]*wrist[8]);
+      const auto* type=config_.field.find_type(config_.field.pieces[index].type);
+      const double lateral=std::hypot(local[0]-claw.aperture_frame.position_m[0],local[1]-claw.aperture_frame.position_m[1]);
+      if(lateral<.008 && aligned>.98)held.seating=false;
+      else local_target[2]=claw.aperture_frame.position_m[2]-type->height_m/2-.005-config_.claw.grip_position_m[2];
+    }
+    // Compliance guides the flange up on the intake face before the narrow
+    // end enters the opening. All movement still comes from bounded forces.
+    mjtNum offset[3],target[3];mju_mulMatVec(offset,wrist,local_target.data(),3,3);
     for(int a=0;a<3;++a)target[a]=grip[a]+offset[a];
     mjtNum velocity[6]{};mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,body,velocity,0);
     mjtNum offset_velocity[3];mju_cross(offset_velocity,grip_velocity,offset);
@@ -564,8 +601,12 @@ void Simulation::apply_grip(const Command& command) {
     if(error[0]<0)for(auto& value:error)value=-value;
     mju_quat2Vel(rotation_error,error,1);
     const double inertia=(model_->body_inertia[3*body]+model_->body_inertia[3*body+1]+model_->body_inertia[3*body+2])/3;
-    for(int a=0;a<3;++a)torque[a]=inertia*25*25*rotation_error[a]-2*inertia*25*(velocity[a]-grip_velocity[a]);
-    const double torque_limit=limit*.025,norm=mju_norm3(torque);
+    // The four flexwheels resist rotation across their actual contact span.
+    // This compliance estimate and pressure budget still need bench calibration.
+    const double angular_frequency=std::clamp(25*grip_lever/.025,25.,75.);
+    for(int a=0;a<3;++a)torque[a]=inertia*angular_frequency*angular_frequency*rotation_error[a]
+      -2*inertia*angular_frequency*(velocity[a]-grip_velocity[a]);
+    const double torque_limit=limit*grip_lever,norm=mju_norm3(torque);
     if(norm>torque_limit)mju_scl3(torque,torque,torque_limit/norm);
     mj_applyFT(model_.get(),data_.get(),force,torque,position,body,data_->qfrc_applied);
     for(int a=0;a<3;++a){force[a]=-force[a];torque[a]=-torque[a];}

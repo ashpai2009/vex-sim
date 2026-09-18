@@ -204,8 +204,8 @@
       ],
       "_collision_note": "Source OBJ component 313 front-face boundary gives a 63.5 mm round opening and 1.6002 mm plate thickness. Sixteen convex sectors preserve a circular clearance in the wrist-local XY plane. Outer rectangle/chamfers and bolt holes remain simplified contact geometry; original CAD visuals are unchanged.",
       "floor_intake_direction": -1,
-      "_feed_note": "The separate CAD floor intake is on negative Y, feeding through the open chassis to the positive-Y wrist. Capture occurs at the four wrist rollers; the retained centre is referenced to the source Pin placement through the plate. Belt transport, flexwheel deformation and exact roller contact remain bounded approximations.",
-      "_grip_reference": "Derived from the common source placement of CAD Pin halves 231/232 through plate 313, transformed into the claw frame. The anchor now follows the intended Pin centre, rather than the wheel axle plane 55 mm behind it. Holding force, exact roller contact and deformation remain estimates.",
+      "_feed_note": "Separate rear intake feeds end-first Pins forward. Capture is at the four wrist rollers; bounded compliance aligns the Pin and raises its flange on the intake face before seating its narrow end in the measured opening. Retention, guiding path and flexwheel deformation remain estimates, with rigid rim contacts active.",
+      "_grip_reference": "Common source placement of CAD Pin halves 231/232 through plate 313 defines the front-face reference. Floor-fed Pins instead retain at the shaft-side four-roller centroid, clearing the rigid rim before entering it. Exact loaded seating, guiding path, holding pressure and ejection direction need real measurements.",
       "collision_aperture": {
         "radius_m": 0.03175,
         "size_m": [
@@ -1935,7 +1935,7 @@
     },
     "_odometry_note": "Matches the team's EncoderEKFOdometry: encoder deltas through the X-drive kinematics matrix at 100 Hz, with the IMU supplying heading. The simulator integrates directly rather than running their EKF, so estimates agree on clean motion but not on their exact filter response under slip."
   },
-  "_rollers": "CAD wheel centres are transformed into each physical hinge frame. Floor and claw pairs counter-rotate; claw wheels translate and orbit with the final carriage and wrist.",
+  "_rollers": "CAD roller centres transformed into their physical hinge frames. Wheels on each shaft share rotation; the lower claw shaft opposes the upper. The complete claw translates and rotates with the final carriage and wrist.",
   "mechanism_keys": [
     "I",
     "K",
