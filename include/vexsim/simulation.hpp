@@ -31,6 +31,7 @@ struct MechanismState {
   double claw_angle_deg{}, claw_speed_deg_s{}, claw_voltage_v{};
   double intake_command{};
   int held{};
+  bool held_pin{}, held_cup{};
 };
 // What the robot's own code would read, as opposed to where the robot truly is.
 struct ImuState {

@@ -540,6 +540,7 @@ void Simulation::apply_grip(const Command& command) {
     mj_applyFT(model_.get(),data_.get(),force,torque,position,claw_body_,data_->qfrc_applied);
   }
   mechanisms_.held=(held_[0].index>=0)+(held_[1].index>=0);
+  mechanisms_.held_pin=held_[0].index>=0;mechanisms_.held_cup=held_[1].index>=0;
 }
 int Simulation::match_stock(int loader,bool cup) const {
   if(loader<0 || loader>=static_cast<int>(loader_body_.size()))return 0;
