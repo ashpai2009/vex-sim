@@ -1,4 +1,5 @@
 #include "vexsim/simulation.hpp"
+#include "vexsim/override_geometry.hpp"
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -231,6 +232,115 @@ int main(int argc, char** argv) {
       require(std::abs(sim.data()->qpos[sim.model()->jnt_qposadr[dof]])>.1,"flexwheel spins under motor torque");
       std::cout<<"  Toggle angle "<<sim.data()->qpos[sim.model()->jnt_qposadr[joint]]<<" rad\n";
       require(std::abs(sim.data()->qpos[sim.model()->jnt_qposadr[joint]])>.03,"contact friction turns the Toggle");
+    });
+    test("a carried Pin stops colliding with the jaws and the grip stays bounded", [&] {
+      // A Pin held at the grip point sits inside the claw plate and between two
+      // rigid flexwheel cylinders. Leaving those contacts on made the solver
+      // diverge after several seconds of carrying: the grip spring pulled the
+      // Pin in while contact pushed it out, and its speed doubled every few
+      // milliseconds until MuJoCo reported a non-finite acceleration.
+      const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06}},
+        "pieces":[{"type":"pin","position_m":[0,0.28,0.0835]}]})";
+      Simulation sim(load_config(write_profile(field,mechanisms)));
+      const int pin=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+      const int dof=sim.model()->jnt_dofadr[mj_name2id(sim.model(),mjOBJ_JOINT,"piece0_free")];
+      auto claw_bit_set=[&]{
+        for(int g=sim.model()->body_geomadr[pin];g<sim.model()->body_geomadr[pin]+sim.model()->body_geomnum[pin];++g)
+          if(sim.model()->geom_contype[g] && !(sim.model()->geom_conaffinity[g]&8))return false;
+        return true;
+      };
+      require(claw_bit_set(),"a loose Pin collides with the claw");
+      Command grab{};grab.intake=1;
+      int captured=-1;
+      for(int i=0;i<500 && captured<0;++i){sim.step(grab);if(sim.state().mechanisms.held)captured=i;}
+      require(captured>=0,"the intake captures the Pin");
+      require(!claw_bit_set(),"a carried Pin no longer collides with the jaws");
+      // Carry it for four seconds while the claw is driven hard onto its stop,
+      // which is the state the divergence appeared in.
+      double fastest=0;
+      Command carry{};carry.intake=1;carry.claw=-1;carry.lift=1;
+      for(int i=0;i<2000;++i){
+        sim.step(carry);
+        double speed=0;for(int k=0;k<3;++k)speed=std::hypot(speed,sim.data()->qvel[dof+k]);
+        fastest=std::max(fastest,speed);
+      }
+      require(std::isfinite(fastest) && fastest<5,"a carried Pin never gains energy from its own grip");
+      require(sim.state().mechanisms.held,"four seconds of carrying does not shake it loose");
+      Command drop{};drop.intake=-1;sim.step(drop);
+      require(!sim.state().mechanisms.held && claw_bit_set(),"releasing restores the Pin's collision with the claw");
+      sim.reset();
+      require(claw_bit_set(),"reset restores it even if the run ended mid-carry");
+    });
+    test("Override Pin inertia integrates its tapered profile and reaches the model", [&] {
+      // The drawing profile is 80.3 mm only at the mid flange and tapers to 35.6 mm
+      // tips, so a bounding cylinder badly overstates how hard a Pin is to rotate.
+      const auto inertia=override_pin_inertia(.06);
+      require(std::abs(inertia[0]-.00010068)<1e-8 && std::abs(inertia[1]-inertia[0])<1e-12,
+              "transverse inertia integrates the tapered profile");
+      require(std::abs(inertia[2]-.00002169)<1e-8,"axial inertia integrates the tapered profile");
+      const double cylinder=.06*(3*.04015*.04015+.165*.165)/12;
+      require(inertia[0]<.7*cylinder,"the tapered profile is well below its bounding cylinder");
+      const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06}},
+        "pieces":[{"type":"pin","position_m":[0.9,0.9,0]}]})";
+      const auto profile=write_profile(field,"");
+      Simulation sim(load_config(profile));
+      const int pin=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+      require(pin>=0,"pin body exists");
+      // The correction is worthless if it never reaches the compiled model.
+      for(int axis=0;axis<3;++axis)
+        require(std::abs(sim.model()->body_inertia[3*pin+axis]-inertia[axis])<1e-9,
+                "the compiled body carries the integrated inertia, not a cylinder estimate");
+      require(std::abs(sim.model()->body_mass[pin]-.06)<1e-9,"mass stays independently configured");
+      // Tipping resistance must rise with the disturbance and eventually give way.
+      // An impulsive spin about the centre loses most of its energy to the resting
+      // contact, so these are model responses, not a free-rotation threshold.
+      auto max_tilt=[&](double spin){
+        Simulation run(load_config(profile));
+        const int joint=mj_name2id(run.model(),mjOBJ_JOINT,"piece0_free");
+        run.render_data()->qvel[run.model()->jnt_dofadr[joint]+3]=spin;
+        double lowest=1;
+        for(int i=0;i<1600;++i){run.step({});lowest=std::min(lowest,run.render_data()->xmat[9*pin+8]);}
+        return lowest;
+      };
+      const double gentle=max_tilt(3),firm=max_tilt(8),hard=max_tilt(12);
+      require(gentle>.99,"a gentle spin leaves a standing Pin standing");
+      require(firm<gentle,"a firmer spin tilts it further");
+      require(firm>.9,"a firm spin still recovers");
+      require(hard<.5,"a hard spin topples it past horizontal");
+      std::cout<<"  Pin max tilt: 3 rad/s "<<std::acos(gentle)*180/pi<<" deg, 8 rad/s "
+        <<std::acos(firm)*180/pi<<" deg, 12 rad/s topples\n";
+    });
+    test("rolling friction brings a rolled piece to rest so the field can settle", [&] {
+      // Torsional and rolling coefficients only take effect at condim 6. Written
+      // against condim 3 they are silently ignored, and a tapered Pin on a rigid
+      // plane then rolls forever, holding its whole contact island awake.
+      auto spun=[&](double rolling){
+        std::ostringstream field;
+        field << R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+          "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,
+                                "rolling_friction":)" << rolling << R"(}},
+          "pieces":[{"type":"pin","position_m":[0.9,0.9,0],"roll_deg":90}]})";
+        Simulation sim(load_config(write_profile(field.str(),"")));
+        const int pin=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+        const int dof=sim.model()->jnt_dofadr[mj_name2id(sim.model(),mjOBJ_JOINT,"piece0_free")];
+        for(int i=0;i<300;++i)sim.step({});
+        for(int g=0;g<sim.model()->ngeom;++g)
+          if(sim.model()->geom_bodyid[g]==pin && sim.model()->geom_contype[g])
+            require(sim.model()->geom_condim[g]==6,"piece contacts use condim 6 so rolling friction applies");
+        sim.render_data()->qvel[dof+3]=6;
+        for(int i=0;i<3000;++i)sim.step({});
+        double speed=0;
+        for(int k=0;k<3;++k)speed+=std::pow(sim.render_data()->qvel[dof+3+k],2);
+        return std::make_pair(std::sqrt(speed),sim.data()->body_awake[pin]==mjS_ASLEEP);
+      };
+      const auto damped=spun(.03);
+      require(damped.first<.01,"a realistic rolling coefficient brings the Pin to rest");
+      require(damped.second,"a Pin at rest sleeps instead of holding its island awake");
+      const auto free_rolling=spun(0);
+      require(free_rolling.first>damped.first,"removing rolling friction leaves the Pin turning");
+      require(!free_rolling.second,"a still-rolling Pin does not sleep");
     });
     test("pin intake ignores Cups", [&] {
       auto field=field_json(.25,0);const auto start=field.find("\"type\":\"pin\"");

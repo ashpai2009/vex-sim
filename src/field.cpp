@@ -69,6 +69,9 @@ void Field::validate() const {
     if (type.mass_kg > 5) throw std::runtime_error("piece is implausibly heavy: " + type.name);
     if (!std::isfinite(type.friction) || type.friction <= 0 || type.friction > 3)
       throw std::runtime_error("piece friction must be in (0, 3]: " + type.name);
+    for (double value : {type.torsional_friction, type.rolling_friction})
+      if (!std::isfinite(value) || value < 0 || value > 1)
+        throw std::runtime_error("piece torsional and rolling friction must be in [0, 1] m: " + type.name);
     if (!std::isfinite(type.com_fraction) || type.com_fraction <= 0 || type.com_fraction >= 1)
       throw std::runtime_error("piece com_fraction must be in (0, 1): " + type.name);
     colour(type.rgba);
@@ -146,6 +149,8 @@ Field load_field(const std::filesystem::path& path) {
       type.height_m = entry.at("height_m").get<double>();
       type.mass_kg = entry.at("mass_kg").get<double>();
       type.friction = entry.value("friction", type.friction);
+      type.torsional_friction = entry.value("torsional_friction", type.torsional_friction);
+      type.rolling_friction = entry.value("rolling_friction", type.rolling_friction);
       type.com_fraction = entry.value("com_fraction", type.com_fraction);
       type.rgba = read4(entry, "rgba", type.rgba);
       type.confirmed = entry.value("confirmed", false);
@@ -278,11 +283,15 @@ std::string field_mjcf(const Field& field) {
       const double px=piece.match_load?5+.15*(i%8):piece.position_m[0];
       const double py=piece.match_load?5+.15*(i/8):piece.position_m[1];
       const double pz=piece.match_load?-5:piece.position_m[2]+height;
+      const auto inertia=type.shape=="override_pin"?override_pin_inertia(type.mass_kg):std::array<double,3>{
+        type.mass_kg*(3*type.radius_m*type.radius_m+type.height_m*type.height_m)/12,
+        type.mass_kg*(3*type.radius_m*type.radius_m+type.height_m*type.height_m)/12,
+        type.mass_kg*type.radius_m*type.radius_m/2};
       x<<"<body name='piece"<<i<<"' pos='"<<px<<' '<<py<<' '<<pz
        <<"' sleep='"<<(piece.match_load?"init":"allowed")<<"' quat='"<<std::cos(yaw/2)*std::cos(roll/2)<<' '<<std::cos(yaw/2)*std::sin(roll/2)<<' '
        <<std::sin(yaw/2)*std::sin(roll/2)<<' '<<std::sin(yaw/2)*std::cos(roll/2)<<"'><freejoint name='piece"<<i<<"_free'/>"
-       <<"<inertial pos='0 0 0' mass='"<<type.mass_kg<<"' diaginertia='"<<type.mass_kg*(3*type.radius_m*type.radius_m+type.height_m*type.height_m)/12<<' '
-       <<type.mass_kg*(3*type.radius_m*type.radius_m+type.height_m*type.height_m)/12<<' '<<type.mass_kg*type.radius_m*type.radius_m/2<<"'/>"
+       <<"<inertial pos='0 0 "<<(type.com_fraction-.5)*type.height_m<<"' mass='"<<type.mass_kg<<"' diaginertia='"
+       <<inertia[0]<<' '<<inertia[1]<<' '<<inertia[2]<<"'/>"
        <<override_piece(type,piece)<<"</body>";continue;
     }
     // Pieces are free bodies: they roll, slide and tip from contact alone.

@@ -80,18 +80,34 @@ std::string cup_visual_mesh(const std::string& name,bool upper){
   s<<"'/>";return s.str();
 }
 std::string geom(const std::string& mesh_name,const std::string& rgba,const std::string& extra=""){
-  return "<geom type='mesh' mesh='"+mesh_name+"' rgba='"+rgba+"' contype='16' conaffinity='31' condim='3' mass='0' group='1' "+extra+"/>";
+  return "<geom type='mesh' mesh='"+mesh_name+"' rgba='"+rgba+"' contype='16' conaffinity='31' mass='0' group='1' "+extra+"/>";
 }
 std::string box(double x,double y,double z,double sx,double sy,double sz,const std::string& rgba,bool collides=true){
   auto s=stream();s<<"<geom type='box' pos='"<<x<<' '<<y<<' '<<z<<"' size='"<<sx<<' '<<sy<<' '<<sz
     <<"' rgba='"<<rgba<<"' mass='0' contype='"<<(collides?16:0)<<"' conaffinity='"<<(collides?31:0)<<"' group='1'/>";return s.str();
 }
 }
+std::array<double,3> override_pin_inertia(double mass_kg){
+  // Integrate the double-ended profile, not its oversized bounding cylinder.
+  // Thin disk: Ix=dM*(z*z+r*r/4), Iz=dM*r*r/2. Both halves are symmetric.
+  const double z[4]={0,.008,.066313,.0825},r[4]={.04015,.0298,.0178,.0178};
+  double volume=0,transverse=0,axial=0;
+  for(int segment=0;segment<3;++segment){const double dz=(z[segment+1]-z[segment])/512;
+    for(int slice=0;slice<512;++slice){const double t=(slice+.5)/512;
+      const double h=z[segment]+t*(z[segment+1]-z[segment]),radius=r[segment]+t*(r[segment+1]-r[segment]);
+      const double dv=2*pi*radius*radius*dz;
+      volume+=dv;transverse+=dv*(h*h+radius*radius/4);axial+=dv*radius*radius/2;
+    }
+  }
+  return {mass_kg*transverse/volume,mass_kg*transverse/volume,mass_kg*axial/volume};
+}
 std::string override_assets(){
   auto s=stream();
   for(int half=0;half<2;++half){
     const double sign=half?1:-1;
     const double z[4]={0,.008,.066313,.0825},r[4]={.04015,.0298,.0178,.0178};
+    // Three stacked frustums, deliberately not merged into one convex hull: see
+    // the rejected optimisations in docs/OVERRIDE_IMPLEMENTATION.md.
     for(int i=0;i<3;++i){const double lo=half?z[i]:-z[i+1],hi=half?z[i+1]:-z[i];
       s<<mesh("ov_pin"+std::to_string(half)+"_"+std::to_string(i),half?r[i]:r[i+1],half?r[i+1]:r[i],lo,hi,12);}
     s<<pin_visual_mesh("ov_pin_visual"+std::to_string(half),half!=0);
@@ -114,6 +130,9 @@ std::string override_piece(const PieceType& type,const PieceInstance& piece){
   auto s=stream();
   if(type.shape=="override_pin"){
     for(int half=0;half<2;++half){const auto rgba=color(half?piece.top_color:piece.bottom_color);
+      // The tip stays a faceted mesh. An analytic cylinder resting on its flat
+      // circular face produced a five-point contact manifold that cycled instead
+      // of settling, so a Pin that used to sleep jittered indefinitely.
       for(int i=0;i<3;++i){auto contact=geom("ov_pin"+std::to_string(half)+"_"+std::to_string(i),rgba);
         const auto group=contact.find("group='1'");contact.replace(group,9,"group='3'");s<<contact;}
       s<<"<geom type='mesh' mesh='ov_pin_visual"<<half<<"' rgba='"<<rgba<<"' contype='0' conaffinity='0' mass='0' group='1'/>";
@@ -135,7 +154,10 @@ std::string override_piece(const PieceType& type,const PieceInstance& piece){
     s<<"<geom type='cylinder' size='.028 .001' rgba='.18 .19 .2 1' contype='16' conaffinity='31' mass='0' group='1'/>";
   }
   auto result=s.str();
-  auto friction=stream();friction<<"friction='"<<type.friction<<" .01 .001' ";
+  // condim 6 is what makes the torsional and rolling terms active at all; with
+  // condim 3 they are written and ignored, and a tapered piece rolls forever.
+  auto friction=stream();friction<<"friction='"<<type.friction<<' '<<type.torsional_friction
+    <<' '<<type.rolling_friction<<"' condim='6' ";
   size_t at=0;while((at=result.find("mass='0'",at))!=std::string::npos){result.insert(at,friction.str());at+=friction.str().size()+8;}
   return result;
 }

@@ -11,6 +11,10 @@ namespace vexsim {
 struct PieceType {
   std::string name, shape{"cylinder"};   // cylinder or box.
   double radius_m{}, height_m{}, mass_kg{}, friction{.7};
+  // Torsional and rolling friction, in metres, as MuJoCo defines them. Rolling
+  // friction is what stops a tapered piece rolling forever on a rigid plane;
+  // real foam supplies it. Both need measurement, not guessing.
+  double torsional_friction{.01}, rolling_friction{.002};
   // Centre of mass above the base as a fraction of height; a top-heavy piece tips sooner.
   double com_fraction{.5};
   std::array<double,4> rgba{.8,.8,.8,1};
