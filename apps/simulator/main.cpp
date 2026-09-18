@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <array>
+#include <filesystem>
 #include <vector>
 
 namespace {
@@ -207,12 +208,16 @@ struct Resources {
 int main(int argc,char** argv){
   try {
     if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--smoke|--smoke-field|--skills] [--high-quality] [--serial-physics] [--show-smoke]");
-    std::string v5_port;
+    std::string v5_port,audit_dir;
     bool smoke_field=false,smoke=false,skills_mode=false,high_quality=false,serial_physics=false,show_smoke=false;
     for(int i=2;i<argc;++i){const std::string arg=argv[i];
       if(arg=="--v5-port"){
         if(++i>=argc)throw std::runtime_error("--v5-port requires the Brain user serial tty; see docs/V5_CONTROLLER.md");
         v5_port=argv[i];
+      }
+      else if(arg=="--audit-poses"){
+        if(++i>=argc)throw std::runtime_error("--audit-poses requires an output directory");
+        audit_dir=argv[i];
       }
       else if(arg=="--smoke")smoke=true;
       else if(arg=="--smoke-field"){smoke=true;smoke_field=true;}
@@ -232,7 +237,7 @@ int main(int argc,char** argv){
     // Smoke and benchmark runs are automated checks, not something to watch. They
     // render offscreen so they never steal focus from whatever you are doing, and
     // still read back their framebuffer. --show-smoke opens the window to watch one.
-    glfwWindowHint(GLFW_VISIBLE,(smoke&&!show_smoke)?GLFW_FALSE:GLFW_TRUE);
+    glfwWindowHint(GLFW_VISIBLE,((smoke&&!show_smoke)||!audit_dir.empty())?GLFW_FALSE:GLFW_TRUE);
 #ifdef __APPLE__
     glfwWindowHint(GLFW_COCOA_RETINA_FRAMEBUFFER,high_quality?GLFW_TRUE:GLFW_FALSE);
 #endif
@@ -240,7 +245,7 @@ int main(int argc,char** argv){
     r.window=glfwCreateWindow(1200,800,title.c_str(),nullptr,nullptr);
     if(!r.window)throw std::runtime_error("Could not create OpenGL window");
     glfwSetWindowSizeLimits(r.window,760,560,GLFW_DONT_CARE,GLFW_DONT_CARE);
-    if(!smoke||show_smoke)glfwFocusWindow(r.window);
+    if(audit_dir.empty()&&(!smoke||show_smoke))glfwFocusWindow(r.window);
     glfwMakeContextCurrent(r.window);glfwSwapInterval(1);glfwSetWindowUserPointer(r.window,&a);
     glfwSetKeyCallback(r.window,key_callback);glfwSetCursorPosCallback(r.window,cursor_callback);glfwSetScrollCallback(r.window,scroll_callback);
     mjv_makeScene(sim.model(),&r.scene,5000);mjr_makeContext(sim.model(),&r.context,high_quality?mjFONTSCALE_200:mjFONTSCALE_100);
@@ -257,6 +262,42 @@ int main(int argc,char** argv){
     }
     if(sim.config().cad_preview)std::cout<<"Static CAD preview; physics disabled. Left drag orbit, scroll zoom, F recenter, C field orbit, O cycle POV, Esc quit\n";
     else std::cout<<"Drive keys from profile; P/Space pause, N step, R reset, B coast/brake, O cycle POV, C orbit, F third-person/recenter, V support shapes, Esc quit\n";
+    if(!audit_dir.empty()) {
+      if(!sim.config().lift.enabled||!sim.config().claw.enabled||sim.config().cad_preview)
+        throw std::runtime_error("Pose audit requires an articulated robot");
+      std::filesystem::create_directories(audit_dir);
+      const int stage=mj_name2id(sim.model(),mjOBJ_JOINT,"lift_stage1_slide");
+      const std::array<const char*,5> names{"lowered","mid-lift","raised-parallel","raised-match-loading","lowered-again"};
+      const double travel=sim.config().lift.travel_m;
+      const std::array<double,5> heights{0,travel/2,travel,travel,0};
+      const std::array<vexsim::WristPose,5> poses{vexsim::WristPose::Perpendicular,vexsim::WristPose::Perpendicular,
+        vexsim::WristPose::Parallel,vexsim::WristPose::MatchLoading,vexsim::WristPose::Perpendicular};
+      const std::array<double,5> angles{-90,-90,0,10,-90};
+      for(size_t i=0;i<names.size();++i) {
+        for(int tick=0;tick<int(8/sim.config().timestep_s);++tick) {
+          vexsim::Command cmd;cmd.wrist_pose=poses[i];
+          const double error=heights[i]-sim.state().mechanisms.lift_height_m;
+          cmd.lift=error>.003?1:error<-.003?-1:0;sim.step(cmd);
+        }
+        const auto state=sim.state();
+        if(std::abs(state.mechanisms.lift_height_m-heights[i])>.015||std::abs(state.mechanisms.claw_angle_deg-angles[i])>2)
+          throw std::runtime_error(std::string("Motor-driven pose did not settle: ")+names[i]);
+        if(stage>=0&&std::abs(sim.data()->qpos[sim.model()->jnt_qposadr[stage]]-state.mechanisms.lift_height_m/2)>.002)
+          throw std::runtime_error("Cascade intermediate stage lost its 1:2 deployment");
+        a.third_person=false;a.camera.type=mjCAMERA_FREE;
+        a.camera.lookat[0]=state.x_m;a.camera.lookat[1]=state.y_m;a.camera.lookat[2]=.35+heights[i]/2;
+        a.camera.azimuth=35;a.camera.elevation=-17;a.camera.distance=1.65;
+        glfwPollEvents();
+        int width,height;glfwGetFramebufferSize(r.window,&width,&height);
+        r.scene.flags[mjRND_SHADOW]=0;r.scene.flags[mjRND_REFLECTION]=0;
+        mjv_updateScene(sim.model(),sim.render_data(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
+        mjr_render({0,0,width,height},&r.scene,&r.context);
+        const auto path=(std::filesystem::path(audit_dir)/(std::string(names[i])+".ppm")).string();
+        save_frame(r.context,width,height,path.c_str());glfwSwapBuffers(r.window);
+        std::cout<<"PASS pose "<<names[i]<<": lift="<<state.mechanisms.lift_height_m<<"m wrist="<<state.mechanisms.claw_angle_deg<<"deg "<<path<<'\n';
+      }
+      return 0;
+    }
     // Keep the accuracy status visible; the profile lists the unmeasured parameters.
     if(smoke_field){a.orbit();a.camera.elevation=-75;a.camera.distance=sim.config().field_side_m*1.3;}
     a.skills=skills_mode;
