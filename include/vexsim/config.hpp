@@ -50,6 +50,9 @@ struct Controls {
 // A cascade lift driven by a spool: motor -> gear_ratio -> spool -> cable, with
 // the cascade multiplying cable travel. One linear gearing constant covers the
 // whole chain, so the carriage behaves like a geared motor with gravity on it.
+struct CollisionBox {
+  std::array<double,3> size_m{}, position_m{};
+};
 struct LiftConfig {
   bool enabled{};
   int motors{2};
@@ -61,13 +64,11 @@ struct LiftConfig {
   std::array<double,3> position_m{0, -.02, .06}, size_m{.09, .09, .12};
   double stage_mass_kg{.002}; // Per intermediate pair, included in carriage mass.
   std::array<double,3> stage_size_m{}, stage_com_offset_m{}, inertia_size_m{}, com_offset_m{};
+  std::vector<CollisionBox> collision_boxes, stage_collision_boxes; // Body-local paired rail proxies.
   int channels{4};                       // Cascade sections, drawn as nested rails.
 };
 // A claw that rotates between pointing at the floor and pointing away from the
 // robot, and holds one game piece while its intake runs.
-struct CollisionBox {
-  std::array<double,3> size_m{}, position_m{};
-};
 struct ClawConfig {
   bool enabled{};
   int motors{1};

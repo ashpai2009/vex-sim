@@ -152,6 +152,13 @@ void Config::validate() const {
       for(double v:extent)if(!std::isfinite(v)||v<=0||v>1)throw std::runtime_error("lift inertia extents must be positive, finite and at most 1 m");
     for(const auto& center:{lift.stage_com_offset_m,lift.com_offset_m})
       for(double v:center)if(!std::isfinite(v)||std::abs(v)>1)throw std::runtime_error("lift COM offsets must be finite and within +/-1 m");
+    for(const auto& boxes:{lift.collision_boxes,lift.stage_collision_boxes}){
+      if(boxes.size()>8)throw std::runtime_error("lift collision boxes support at most 8 proxies per body");
+      for(const auto& box:boxes)for(int a=0;a<3;++a)
+        if(!std::isfinite(box.size_m[a])||box.size_m[a]<=0||box.size_m[a]>1||
+           !std::isfinite(box.position_m[a])||std::abs(box.position_m[a])>1)
+          throw std::runtime_error("lift collision proxy sizes must be positive and finite, positions within +/-1 m");
+    }
     if(lift.channels<1||lift.channels>8)throw std::runtime_error("lift.channels must be 1..8");
     for(double gain:{lift.hold_kp_v_per_m,lift.hold_kd_v_per_m_s})
       if(!std::isfinite(gain)||gain<0||gain>1000)throw std::runtime_error("lift hold gains must be finite and in [0, 1000]");
@@ -436,6 +443,12 @@ Config load_config(const std::filesystem::path& path) {
         lift.hold_kd_v_per_m_s=v.value("hold_kd_v_per_m_s",lift.hold_kd_v_per_m_s);
         if(v.contains("position_m"))lift.position_m=v.at("position_m").get<std::array<double,3>>();
         if(v.contains("size_m"))lift.size_m=v.at("size_m").get<std::array<double,3>>();
+        for(const char* key:{"collision_boxes","stage_collision_boxes"})if(v.contains(key)){
+          const auto& boxes=v.at(key);if(!boxes.is_array()||boxes.size()>8)
+            throw std::runtime_error("lift collision boxes must be arrays of at most 8 proxies");
+          auto& target=std::string(key)=="collision_boxes"?lift.collision_boxes:lift.stage_collision_boxes;
+          for(const auto& box:boxes)target.push_back({box.at("size_m").get<std::array<double,3>>(),box.at("position_m").get<std::array<double,3>>()});
+        }
       }
       if(m.contains("claw")){
         const auto& v=m.at("claw");auto& claw=c.claw;claw.enabled=v.value("enabled",true);

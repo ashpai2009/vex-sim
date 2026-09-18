@@ -211,6 +211,15 @@ int main(int argc, char** argv) {
       {std::ifstream f(folder/"field.json");std::ofstream out(temp.root/"field.json");out<<f.rdbuf();}
       {std::ofstream out(temp.root/"actual.json");out<<source;}
       const auto base=load_config(temp.root/"actual.json");
+      {
+        Simulation rails(base);const auto* m=rails.model();
+        for(const char* name:{"lift_collision0","lift_collision1","lift_stage1_collision0","lift_stage1_collision1"}){
+          const int g=mj_name2id(m,mjOBJ_GEOM,name);require(g>=0,"paired moving rail collision exists");
+          require(std::abs(m->geom_pos[3*g])>.10&&m->geom_size[3*g]<.008,"rail contact leaves the central transfer corridor open");
+        }
+        auto invalid=base;invalid.lift.stage_collision_boxes[0].size_m[1]=-1;bool rejected=false;
+        try{invalid.validate();}catch(...){rejected=true;}require(rejected,"negative moving rail extent is rejected");
+      }
       for(bool nested:{false,true}){
         auto c=base;c.claw.start_angle_deg=-90;
         int cup=-1,pin=-1;
@@ -235,8 +244,8 @@ int main(int argc, char** argv) {
         if(nested)require(sim.held_pin()==pin,"nested Pin occupies the other slot");
         const int body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(cup)).c_str());
         const double before=sim.data()->xpos[3*body+2];input.lift=1;
-        for(int i=0;i<500;++i)sim.step(input);
-        require(sim.held_cup()==cup&&sim.data()->xpos[3*body+2]>before+.1,"Cup rises with final carriage");
+        for(int i=0;i<1000;++i)sim.step(input);
+        require(sim.held_cup()==cup&&sim.state().mechanisms.lift_height_m>.60&&sim.data()->xpos[3*body+2]>before+.1,"Cup reaches full carriage travel with render-only meshes omitted");
         input.lift=0;input.wrist_pose=WristPose::MatchLoading;
         for(int i=0;i<500;++i)sim.step(input);
         require(sim.held_cup()==cup&&std::abs(sim.data()->xmat[9*body+8])>.9,"Cup stays aligned through match-loading wrist pose");

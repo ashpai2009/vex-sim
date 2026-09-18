@@ -172,7 +172,60 @@
         0.140632216,
         0.117678538
       ],
-      "_inertia_note": "CAD group bounding extents/centres replace a small zero-centred carriage cube. Uniform box inertia and 0.25 kg intermediate pair are provisional mass-distribution estimates, not measurements. Intermediate mass is included in the 2 kg moving assembly and its half-speed deployment is included in motor gravity feedforward."
+      "_inertia_note": "CAD group bounding extents/centres replace a small zero-centred carriage cube. Uniform box inertia and 0.25 kg intermediate pair are provisional mass-distribution estimates, not measurements. Intermediate mass is included in the 2 kg moving assembly and its half-speed deployment is included in motor gravity feedforward.",
+      "collision_boxes": [
+        {
+          "size_m": [
+            0.013970001999999995,
+            0.0254,
+            0.3555999997
+          ],
+          "position_m": [
+            -0.11272429499999999,
+            0.11079101969999999,
+            0.11767857115
+          ]
+        },
+        {
+          "size_m": [
+            0.013970133999999995,
+            0.025400028100000006,
+            0.3556000066
+          ],
+          "position_m": [
+            0.112724244,
+            0.11079102535,
+            0.11767850770000002
+          ]
+        }
+      ],
+      "stage_collision_boxes": [
+        {
+          "size_m": [
+            0.013970140999999991,
+            0.025400020399999997,
+            0.3683000058
+          ],
+          "position_m": [
+            0.1127243495,
+            0.08539101489999999,
+            0.18239108410000002
+          ]
+        },
+        {
+          "size_m": [
+            0.013970001999999995,
+            0.0254,
+            0.3683000004
+          ],
+          "position_m": [
+            -0.11272429499999999,
+            0.0853910197,
+            0.18239112180000003
+          ]
+        }
+      ],
+      "_collision_note": "Final/intermediate paired rail AABBs derived from original CAD components 160/438 and 134/144 in their body frames. They replace the filled central carriage proxy; openings within each thin C-channel and other small hardware remain simplified. Mass/inertia remain separate."
     },
     "claw": {
       "enabled": true,
@@ -221,7 +274,7 @@
       }
     }
   },
-  "_collision": "Measured from the STEP export, not guessed. The intake throat is open: the two 1x1x9 angles that form it sit at x -0.0430 and +0.0430 in the robot frame, an 86.1 mm gap for an 80.3 mm Pin flange, and the corridor behind them is clear from the front bumper to the rear at z 0.005..0.140. A solid chassis box therefore made the intake physically impossible. The lower proxy is now two side rails leaving that throat open. The lift tower is two C-channel uprights at x +/-0.116, not a 300 mm cube: the old cube filled the entire volume the claw lifts a Pin through. The floor of the lowest box stays 18 mm above the wheel contact plane. See docs/BODY_MAPPING.md.",
+  "_collision": "Measured from the STEP export, not guessed. The intake throat is open: the two 1x1x9 angles that form it sit at x -0.0430 and +0.0430 in the robot frame, an 86.1 mm gap for an 80.3 mm Pin flange, and the corridor behind them is clear from the front bumper to the rear at z 0.005..0.140. A solid chassis box therefore made the intake physically impossible. The lower proxy is now two side rails leaving that throat open. The lift tower is two C-channel uprights at x +/-0.116, not a 300 mm cube: the old cube filled the entire volume the claw lifts a Pin through. The floor of the lowest box stays 18 mm above the wheel contact plane. See docs/BODY_MAPPING.md. Fixed tower proxies now match CAD rail pair 209/306 (about 14 x 25.4 x 393.7 mm), replacing overly deep 320 mm tower slabs. Lower side/frame envelopes are still broad approximations; their Goal approach clearance needs tighter oriented CAD proxies.",
   "collision_boxes": [
     {
       "size_m": [
@@ -249,26 +302,26 @@
     },
     {
       "size_m": [
-        0.024,
-        0.32,
-        0.3044
+        0.013970001999999995,
+        0.0254,
+        0.3937000003
       ],
       "position_m": [
-        -0.116,
-        -0.04,
-        0.2722
+        -0.11272429499999999,
+        -8.980299999999898e-06,
+        0.19801840085
       ]
     },
     {
       "size_m": [
-        0.024,
-        0.32,
-        0.3044
+        0.013970119000000003,
+        0.0254000211,
+        0.393700005
       ],
       "position_m": [
-        0.116,
-        -0.04,
-        0.2722
+        0.1127242405,
+        -8.976949999999406e-06,
+        0.1980182985
       ]
     }
   ],

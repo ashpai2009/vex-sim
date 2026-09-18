@@ -61,6 +61,15 @@ static std::string claw_aperture_assets(const Config& c){
   }
   return out.str();
 }
+static std::string lift_proxies(const std::vector<CollisionBox>& boxes,const std::string& name){
+  std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17);
+  for(size_t i=0;i<boxes.size();++i){const auto& b=boxes[i];
+    out<<"<geom name='"<<name<<i<<"' type='box' pos='"<<b.position_m[0]<<' '<<b.position_m[1]<<' '<<b.position_m[2]
+      <<"' size='"<<b.size_m[0]/2<<' '<<b.size_m[1]/2<<' '<<b.size_m[2]/2
+      <<"' contype='4' conaffinity='17' mass='0' group='3'/>";
+  }
+  return out.str();
+}
 static std::string claw_proxies(const Config& c){
   std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17);
   if(c.claw.aperture_radius_m>0){const auto& p=c.claw.aperture_frame.position_m;
@@ -166,7 +175,7 @@ std::string make_model(const Config& c) {
   }
   x<<flex_rollers(c,"chassis");
   // Cascade lift and claw hang off the chassis. Visual rails are render-only;
-  // only the carriage and claw mouth carry mass and collide.
+  // Explicit paired-rail proxies can replace the generic carriage contact box.
   if(c.lift.enabled){
     const auto& l=c.lift;
     // A cascade's inner sections rise proportionally with the carriage. Each is a
@@ -187,6 +196,7 @@ std::string make_model(const Config& c) {
         << stage_mass*(size[1]*size[1]+size[2]*size[2])/12 << ' ' << stage_mass*(size[0]*size[0]+size[2]*size[2])/12
         << ' ' << stage_mass*(size[0]*size[0]+size[1]*size[1])/12 << "'/>";
       x << mesh_geoms(c,"lift_stage"+std::to_string(i));
+      x << lift_proxies(l.stage_collision_boxes,"lift_stage"+std::to_string(i)+"_collision");
       for(int side=-1;side<=1;side+=2)
         if(!cad_robot && !has_mesh(c,"lift_stage"+std::to_string(i)))
         x << "<geom name='lift_stage" << i << "_rail" << (side>0?1:0) << "' type='box' pos='"
@@ -206,8 +216,9 @@ std::string make_model(const Config& c) {
       << mass*(inertia_size[0]*inertia_size[0]+inertia_size[1]*inertia_size[1])/12 << "'/>"
       << (has_mesh(c,"lift")?mesh_geoms(c,"lift")
           :"<geom name='lift_carriage' type='box' size='"+format(l.size_m[0]/2)+" "+format(l.size_m[1]/2)+" "
-           +format(l.size_m[2]/2)+"' rgba='.62 .64 .68 1' material='aluminum' contype='4' conaffinity='5' mass='0' group='"+(cad_robot?"3":"1")+"'/>");
-    if(has_mesh(c,"lift"))x<<"<geom name='lift_collision' type='box' size='"<<l.size_m[0]/2<<' '<<l.size_m[1]/2<<' '<<l.size_m[2]/2<<"' contype='4' conaffinity='17' mass='0' group='3'/>";
+           +format(l.size_m[2]/2)+"' rgba='.62 .64 .68 1' material='aluminum' contype='"+(l.collision_boxes.empty()?"4":"0")+"' conaffinity='"+(l.collision_boxes.empty()?"5":"0")+"' mass='0' group='"+(cad_robot?"3":"1")+"'/>");
+    x << lift_proxies(l.collision_boxes,"lift_collision");
+    if(l.collision_boxes.empty()&&has_mesh(c,"lift"))x<<"<geom name='lift_collision' type='box' size='"<<l.size_m[0]/2<<' '<<l.size_m[1]/2<<' '<<l.size_m[2]/2<<"' contype='4' conaffinity='17' mass='0' group='3'/>";
     if(c.claw.enabled){
       const auto& w=c.claw;
       const double claw_thickness=.03;
