@@ -88,7 +88,9 @@ class Simulation {
   bool introduce_match_load(int loader, bool cup, bool flipped=false);
   void toggle_loader(int loader);
   int match_stock(int loader, bool cup) const;
-  int held_piece() const { return held_piece_; }
+  int held_piece() const { return held_[0].index>=0?held_[0].index:held_[1].index; }
+  int held_pin() const { return held_[0].index; }
+  int held_cup() const { return held_[1].index; }
  private:
   Config config_;
   std::unique_ptr<mjThreadPool, decltype(&mju_threadPoolDestroy)> thread_pool_{nullptr,mju_threadPoolDestroy};
@@ -112,10 +114,13 @@ class Simulation {
   std::vector<int> roller_dof_;
   std::vector<int> piece_body_, piece_qpos_, piece_dof_;
   std::vector<int> zone_counts_;
-  int held_piece_{-1};
-  // Mirrors the claw's own collision bit in model.cpp.
-  static constexpr int claw_contact_bit = 8;
-  void set_claw_contact(int index, bool enabled);
+  struct HeldPiece {
+    int index{-1};
+    std::array<mjtNum,3> offset{};
+    std::array<mjtNum,4> relative_quat{1,0,0,0};
+  };
+  std::array<HeldPiece,2> held_{}; // One Pin and one Cup; both remain free bodies.
+  bool is_held(int index) const { return held_[0].index==index || held_[1].index==index; }
   void release_piece();
   std::vector<bool> piece_active_;
   std::vector<int> loader_body_, loader_dof_, loader_qpos_;

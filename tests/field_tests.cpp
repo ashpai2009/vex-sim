@@ -96,6 +96,53 @@ int main(int argc, char** argv) {
       require(sim.held_piece() < 0, "reversing the intake releases the piece");
     });
 
+    test("Override floor transfer requires end-first Pin, bottom lift and vertical wrist", [&] {
+      const std::string field=R"({"schema_version":1,"game":"Override",
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06}},
+        "pieces":[{"type":"pin","position_m":[0,0.30,0],"roll_deg":90}]})";
+      for(int variant=0;variant<4;++variant) {
+        auto c=load_config(write_profile(field,mechanisms));c.controls.coupled_intakes=true;c.claw.position_m[1]=.30;
+        c.rollers.push_back({"floor_left","chassis","intake",{-.035,.29,-.07},.0254,.0127,.025,600});
+        c.rollers.push_back({"floor_right","chassis","intake",{.035,.29,-.07},.0254,.0127,.025,600,true});
+        if(variant==3)c.field.pieces[0].heading_deg=90;
+        Simulation sim(c);auto* d=sim.render_data();
+        if(variant==1)d->qpos[sim.model()->jnt_qposadr[mj_name2id(sim.model(),mjOBJ_JOINT,"lift_slide")]]=.2;
+        if(variant==2)d->qpos[sim.model()->jnt_qposadr[mj_name2id(sim.model(),mjOBJ_JOINT,"claw_hinge")]]=0;
+        mj_forward(sim.model(),d);Command command;command.intake=1;
+        for(int i=0;i<20;++i)sim.step(command);
+        require((sim.held_pin()>=0)==(variant==0),"only aligned floor Pin with lift down and perpendicular wrist transfers, variant "+std::to_string(variant)+" held "+std::to_string(sim.held_pin()));
+        const int roller=mj_name2id(sim.model(),mjOBJ_JOINT,"floor_left_hinge");
+        require(std::abs(d->qvel[sim.model()->jnt_dofadr[roller]])>.1,"intake keeps spinning even when transfer is blocked");
+      }
+    });
+    test("claw carries one Pin inside one Cup as two interacting bodies", [&] {
+      const std::string field=R"({"schema_version":1,"game":"Override",
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06},
+                       "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045}},
+        "pieces":[{"type":"pin","position_m":[0,0.23,0],"roll_deg":90},
+                  {"type":"cup","position_m":[1,1,0],"roll_deg":90}]})";
+      auto c=load_config(write_profile(field,mechanisms));c.claw.max_angle_deg=10;c.controls.coupled_intakes=true;
+      Simulation sim(c);auto* d=sim.render_data();
+      const auto* m=sim.model();const int slide=mj_name2id(m,mjOBJ_JOINT,"lift_slide");
+      d->qpos[m->jnt_qposadr[slide]]=.3;mj_forward(m,d);
+      const int site=mj_name2id(m,mjOBJ_SITE,"claw_grip");
+      for(int i=0;i<2;++i){
+        const int joint=mj_name2id(m,mjOBJ_JOINT,("piece"+std::to_string(i)+"_free").c_str());
+        auto* p=d->qpos+m->jnt_qposadr[joint];
+        for(int a=0;a<3;++a)p[a]=d->site_xpos[3*site+a]+(a==1&&i==1?.09:0);
+      }
+      mj_forward(m,d);Command grab;grab.intake=1;
+      for(int i=0;i<5;++i)sim.step(grab);
+      require(sim.held_pin()==0&&sim.held_cup()==1&&sim.state().mechanisms.held==2,"nested pair occupies one slot of each type");
+      require(m->body_jntnum[mj_name2id(m,mjOBJ_BODY,"piece0")]==1&&m->body_jntnum[mj_name2id(m,mjOBJ_BODY,"piece1")]==1,"Pin and Cup retain independent free joints");
+      grab.wrist_pose=WristPose::Parallel;
+      for(int i=0;i<1000;++i)sim.step(grab);
+      const int pin=mj_name2id(m,mjOBJ_BODY,"piece0");
+      require(std::abs(d->xmat[9*pin+8])>.9,"held Pin rotates from horizontal toward vertical with the wrist");
+      require(sim.state().mechanisms.held==2,"both pieces remain carried through the wrist sweep");
+      Command eject;eject.intake=-1;sim.step(eject);
+      require(sim.held_pin()<0&&sim.held_cup()<0,"B releases both members of the pair");
+    });
     test("a piece resting in a zone scores its alliance", [&] {
       auto config = load_config(write_profile(field_json(0.6, 0), ""));
       Simulation sim(config);
@@ -233,7 +280,7 @@ int main(int argc, char** argv) {
       std::cout<<"  Toggle angle "<<sim.data()->qpos[sim.model()->jnt_qposadr[joint]]<<" rad\n";
       require(std::abs(sim.data()->qpos[sim.model()->jnt_qposadr[joint]])>.03,"contact friction turns the Toggle");
     });
-    test("a carried Pin stops colliding with the jaws and the grip stays bounded", [&] {
+    test("a carried Pin uses scoped contacts, keeps model immutable and grip bounded", [&] {
       // A Pin held at the grip point sits inside the claw plate and between two
       // rigid flexwheel cylinders. Leaving those contacts on made the solver
       // diverge after several seconds of carrying: the grip spring pulled the
@@ -255,7 +302,7 @@ int main(int argc, char** argv) {
       int captured=-1;
       for(int i=0;i<500 && captured<0;++i){sim.step(grab);if(sim.state().mechanisms.held)captured=i;}
       require(captured>=0,"the intake captures the Pin");
-      require(!claw_bit_set(),"a carried Pin no longer collides with the jaws");
+      require(claw_bit_set(),"carrying never mutates shared model collision masks");
       // Carry it for four seconds while the claw is driven hard onto its stop,
       // which is the state the divergence appeared in.
       double fastest=0;

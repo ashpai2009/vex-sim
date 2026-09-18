@@ -72,7 +72,7 @@ std::string make_model(const Config& c) {
   const auto robot=cad_robot?VisualParts{}:robot_visuals(c);
   std::ostringstream x;
   x.imbue(std::locale::classic()); x << std::setprecision(17);
-  x << "<mujoco model='vexsim'><compiler angle='radian'/>"
+  x << "<mujoco model='vexsim'><compiler angle='radian'/><size nuserdata='3'/>"
     << "<statistic extent='4' center='0 0 0'/>"
     << "<visual><global fovy='50'/><quality shadowsize='2048' numslices='40' numstacks='12' numquads='8'/>"
     << "<headlight ambient='.25 .25 .28' diffuse='.22 .22 .24' specular='.25 .25 .25'/></visual>"

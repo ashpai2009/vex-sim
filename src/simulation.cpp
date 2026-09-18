@@ -1,4 +1,5 @@
 #include "vexsim/simulation.hpp"
+#include <mutex>
 #include "vexsim/model.hpp"
 #include "vexsim/visuals.hpp"
 #include <algorithm>
@@ -47,6 +48,25 @@ void prune_model_cache(const std::filesystem::path& directory, const std::filesy
       entries.push_back({entry.last_write_time(ignored), entry.path()});
   std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b){ return a.first > b.first; });
   for (size_t i = 1; i < entries.size(); ++i) std::filesystem::remove(entries[i].second, ignored);
+}
+}
+namespace {
+constexpr double grasp_userdata_tag=1516.2027;
+mjfConFilt previous_contact_filter=nullptr;
+int grasp_contact_filter(const mjModel* m,mjData* d,int g1,int g2) {
+  if(m->nuserdata==3 && d->userdata[0]==grasp_userdata_tag) {
+    const int b1=m->geom_bodyid[g1],b2=m->geom_bodyid[g2];
+    for(int slot=1;slot<=2;++slot) {
+      const int held=static_cast<int>(d->userdata[slot])-1;
+      if(held>=0 && ((b1==held && (m->geom_contype[g2]&8)) ||
+        (b2==held && (m->geom_contype[g1]&8))))return 1;
+    }
+  }
+  return previous_contact_filter?previous_contact_filter(m,d,g1,g2):0;
+}
+void install_grasp_filter() {
+  static std::once_flag once;
+  std::call_once(once,[]{previous_contact_filter=mjcb_contactfilter;mjcb_contactfilter=grasp_contact_filter;});
 }
 }
 std::array<double, 4> mix_drive(const Config& c, Command command) {
@@ -104,6 +124,7 @@ double geared_motor_torque(double voltage, double speed_rad_s, double stall_nm, 
 double cartridge_stall(double rpm) { return rpm == 100 ? 2.1 : rpm == 200 ? 1.05 : .35; }
 }
 Simulation::Simulation(Config config) : config_(std::move(config)), brake_(config_.brake) {
+  install_grasp_filter();
   config_.validate();
   (void)mix_drive(config_, {});
   const auto xml = make_model(config_);
@@ -301,6 +322,9 @@ void Simulation::step(Command command) {
     // A reversed drive motor drives its corner backwards, exactly as miswiring would.
     for (size_t i = 0; i < 4; ++i) voltages_[i] *= config_.supply_voltage_v*config_.wheel_sign[i];
   }
+  if(config_.controls.coupled_intakes){command.gripper=command.intake;command.toggle_roller=command.intake;}
+  data_->userdata[0]=grasp_userdata_tag;
+  for(int i=0;i<2;++i)data_->userdata[1+i]=held_[i].index>=0?piece_body_[held_[i].index]+1:0;
   const auto step1_start=std::chrono::steady_clock::now();
   mj_step1(model_.get(), data_.get());
   profile_.collision_s+=std::chrono::duration<double>(std::chrono::steady_clock::now()-step1_start).count();
@@ -404,85 +428,116 @@ void Simulation::apply_mechanisms(const Command& command) {
   data_->qfrc_applied[claw_dof_] += claw_torque;
   mechanisms_.claw_voltage_v = claw_voltage;
 }
-// While the claw holds a Pin the two are one object, so the Pin stops colliding
-// with the jaws. Only the claw's own bit is cleared: the Pin still hits the
-// field, the walls, the chassis and every other piece.
-void Simulation::set_claw_contact(int index, bool enabled) {
-  if (index < 0 || index >= static_cast<int>(piece_body_.size())) return;
-  const int body = piece_body_[index];
-  for (int g = model_->body_geomadr[body]; g < model_->body_geomadr[body] + model_->body_geomnum[body]; ++g)
-    if (enabled) model_->geom_conaffinity[g] |= claw_contact_bit;
-    else model_->geom_conaffinity[g] &= ~claw_contact_bit;
-}
-void Simulation::release_piece() { if (held_piece_ >= 0) set_claw_contact(held_piece_, true); held_piece_ = -1; }
+void Simulation::release_piece() {held_={};data_->userdata[1]=data_->userdata[2]=0;}
 void Simulation::apply_grip(const Command& command) {
-  if (grip_site_ < 0 || piece_body_.empty()) return;
-  const auto& claw = config_.claw;
-  const auto* grip = data_->site_xpos + 3 * grip_site_;
-  mechanisms_.intake_command = command.intake;
-  if (command.intake < -1e-9) release_piece();             // Reversing the intake ejects.
-  if (held_piece_ < 0 && command.intake > 1e-9) {
-    // A running intake picks up the nearest piece inside the claw's reach.
-    double best = claw.intake_reach_m;
-    for (size_t i = 0; i < piece_body_.size(); ++i) {
-      if(!piece_active_[i])continue;
-      const auto& type=config_.field.pieces[i].type;
-      if(type!="pin" && config_.field.find_type(type)->shape!="override_pin")continue;
-      const auto* position = data_->xpos + 3 * piece_body_[i];
-      const double distance = std::sqrt(std::pow(position[0]-grip[0], 2) + std::pow(position[1]-grip[1], 2)
-                                        + std::pow(position[2]-grip[2], 2));
-      if (distance < best) { best = distance; held_piece_ = static_cast<int>(i); }
+  if(grip_site_<0 || piece_body_.empty())return;
+  const auto& claw=config_.claw;
+  const auto* grip=data_->site_xpos+3*grip_site_;
+  const auto* wrist=data_->xmat+9*claw_body_;
+  const auto* chassis=data_->xmat+9*chassis_;
+  const double gripper=config_.controls.coupled_intakes?command.intake:
+    (command.gripper!=0?command.gripper:command.intake); // Older generic profiles use one intake axis.
+  mechanisms_.intake_command=command.intake;
+  if(gripper<0)release_piece();
+  const bool floor_ready=lift_qpos_>=0 && data_->qpos[lift_qpos_]<=.008 &&
+    std::abs(data_->qpos[claw_qpos_]-radians(-90))<=radians(6);
+  mjtNum floor_mouth[3]{};int rollers=0;
+  for(const auto& roller:config_.rollers)if(roller.command=="intake" && roller.parent=="chassis") {
+    const int body=mj_name2id(model_.get(),mjOBJ_BODY,roller.name.c_str());
+    for(int a=0;a<3;++a)floor_mouth[a]+=data_->xpos[3*body+a];++rollers;
+  }
+  for(int a=0;a<3;++a)floor_mouth[a]=rollers?floor_mouth[a]/rollers:grip[a];
+  auto pin_aligned=[&](int body) {
+    const auto* axis=data_->xmat+9*body;
+    return std::abs(axis[2]*chassis[1]+axis[5]*chassis[4]+axis[8]*chassis[7])>=std::cos(radians(20)) && std::abs(axis[8])<.3;
+  };
+  auto floor_corridor=[&](int body) {
+    const auto* p=data_->xpos+3*body;mjtNum delta[3]{p[0]-floor_mouth[0],p[1]-floor_mouth[1],p[2]-floor_mouth[2]};
+    const double side=delta[0]*chassis[0]+delta[1]*chassis[3]+delta[2]*chassis[6];
+    const double ahead=delta[0]*chassis[1]+delta[1]*chassis[4]+delta[2]*chassis[7];
+    return std::abs(side)<.035 && ahead>=-.11 && ahead<=std::min(claw.feed_reach_m,.12) && p[2]<.10;
+  };
+  // Roller contact assistance models compliant flexwheel pressure only within
+  // their reachable corridor. Equal reaction loads the robot; no qpos is changed.
+  if(command.intake>0 && floor_ready && held_[0].index<0) {
+    for(size_t i=0;i<piece_body_.size();++i) {
+      const auto* type=config_.field.find_type(config_.field.pieces[i].type);
+      if(!piece_active_[i] || type->shape!="override_pin" || !pin_aligned(piece_body_[i]) || !floor_corridor(piece_body_[i]))continue;
+      const auto* position=data_->xpos+3*piece_body_[i];
+      const double magnitude=std::clamp(command.intake,0.,1.)*claw.feed_force_n;
+      mjtNum force[3]{-chassis[1]*magnitude,-chassis[4]*magnitude,0};
+      mj_applyFT(model_.get(),data_.get(),force,nullptr,position,piece_body_[i],data_->qfrc_applied);
+      for(auto& f:force)f=-f;
+      mj_applyFT(model_.get(),data_.get(),force,nullptr,position,chassis_,data_->qfrc_applied);
     }
   }
-  // Nothing held yet: the floor rollers drag loose Pins in toward the claw
-  // rather than the claw reaching out, which is how the real intake feeds it.
-  if (held_piece_ < 0 && command.intake > 1e-9 && claw.feed_reach_m > 0) {
-    for (size_t i = 0; i < piece_body_.size(); ++i) {
-      if (!piece_active_[i] || static_cast<int>(i) == held_piece_) continue;
-      const auto& type = config_.field.pieces[i].type;
-      if (type != "pin" && config_.field.find_type(type)->shape != "override_pin") continue;
-      const auto* position = data_->xpos + 3 * piece_body_[i];
-      const double dx = grip[0]-position[0], dy = grip[1]-position[1];
-      const double reach = std::hypot(dx, dy);
-      if (reach > claw.feed_reach_m || reach < 1e-6) continue;
-      // Horizontal only: the rollers drag a Pin along the tiles, they do not lift it.
-      const double scale = command.intake * claw.feed_force_n / reach;
-      mjtNum pull[3]{dx*scale, dy*scale, 0};
-      mj_applyFT(model_.get(), data_.get(), pull, nullptr, position, piece_body_[i], data_->qfrc_applied);
+  if(gripper>0)for(int slot=0;slot<2;++slot) {
+    if(held_[slot].index>=0)continue;
+    double closest=claw.intake_reach_m;int candidate=-1;
+    for(size_t i=0;i<piece_body_.size();++i) {
+      if(!piece_active_[i] || is_held(static_cast<int>(i)))continue;
+      const auto& piece=config_.field.pieces[i];const auto* type=config_.field.find_type(piece.type);
+      const bool cup=piece.type=="cup" || type->shape=="override_cup";
+      if(cup!=(slot==1))continue;
+      if(!cup && piece.type!="pin" && type->shape!="override_pin")continue;
+      if(cup && !config_.controls.coupled_intakes && command.gripper<=0)continue;
+      const int body=piece_body_[i];const auto* position=data_->xpos+3*body;
+      if(cup && floor_ready && floor_corridor(body))continue;
+      if(type->shape=="override_pin" && position[2]<.12 && (!floor_ready || !pin_aligned(body) || !floor_corridor(body)))continue;
+      const int other=held_[1-slot].index;
+      const mjtNum* reference=grip;
+      if(other>=0) {
+        const auto* at=data_->xpos+3*piece_body_[other];const auto* axis=data_->xmat+9*piece_body_[other];
+        const auto* rotation=data_->xmat+9*body;mjtNum delta[3]{position[0]-at[0],position[1]-at[1],position[2]-at[2]};
+        const double axial=delta[0]*axis[2]+delta[1]*axis[5]+delta[2]*axis[8];
+        const double radial=std::sqrt(std::max(0.,mju_dot3(delta,delta)-axial*axial));
+        const double aligned=std::abs(axis[2]*rotation[2]+axis[5]*rotation[5]+axis[8]*rotation[8]);
+        if(radial>.015 || aligned<.95 || std::abs(axial)>.145 || std::abs(axial)<.02)continue;
+        reference=at;
+      }
+      const double distance=mju_dist3(position,reference);
+      const double reach=other>=0?.145:closest;
+      if(distance<reach){closest=distance;candidate=static_cast<int>(i);}
+    }
+    if(candidate>=0) {
+      auto& held=held_[slot];held.index=candidate;
+      if(held_[1-slot].index>=0) {
+        const auto* p=data_->xpos+3*piece_body_[candidate];mjtNum delta[3]{p[0]-grip[0],p[1]-grip[1],p[2]-grip[2]};
+        mju_mulMatTVec(held.offset.data(),wrist,delta,3,3);
+      }
+      mjtNum inverse[4];mju_negQuat(inverse,data_->xquat+4*claw_body_);
+      mju_mulQuat(held.relative_quat.data(),inverse,data_->xquat+4*piece_body_[candidate]);
     }
   }
-  if (held_piece_ >= 0) set_claw_contact(held_piece_, false);
-  mechanisms_.held = held_piece_ >= 0 ? 1 : 0;
-  if (held_piece_ < 0) return;
-  // The piece is pulled to the claw by a capped spring-damper, so its weight
-  // loads the lift and a hard enough knock strips it out of the claw.
-  const size_t index = static_cast<size_t>(held_piece_);
-  const int body = piece_body_[index];
-  const double mass = model_->body_mass[body];
-  const double omega = 45;
-  const double stiffness = mass * omega * omega, damping = 2 * mass * omega;
-  const auto* position = data_->xpos + 3 * body;
-  // The grip point moves with the claw, so the damper acts on the velocity of
-  // the Pin relative to it. Damping the Pin's absolute velocity instead makes
-  // the pair non-passive once the claw is rotating, and the reaction applied to
-  // the claw then feeds that energy straight back.
-  mjtNum grip_velocity[6]{};
-  mj_objectVelocity(model_.get(), data_.get(), mjOBJ_SITE, grip_site_, grip_velocity, 0);
-  mjtNum force[3]{};
-  double magnitude = 0;
-  for (int axis = 0; axis < 3; ++axis) {
-    const double velocity = data_->qvel[piece_dof_[index] + axis] - grip_velocity[3 + axis];
-    force[axis] = stiffness * (grip[axis] - position[axis]) - damping * velocity;
-    magnitude += force[axis] * force[axis];
+  mechanisms_.held=(held_[0].index>=0)+(held_[1].index>=0);
+  mjtNum grip_velocity[6]{};mj_objectVelocity(model_.get(),data_.get(),mjOBJ_SITE,grip_site_,grip_velocity,0);
+  for(auto& held:held_) {
+    if(held.index<0)continue;
+    const int index=held.index,body=piece_body_[index];const auto* position=data_->xpos+3*body;
+    mjtNum offset[3],target[3];mju_mulMatVec(offset,wrist,held.offset.data(),3,3);
+    for(int a=0;a<3;++a)target[a]=grip[a]+offset[a];
+    mjtNum velocity[6]{};mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,body,velocity,0);
+    mjtNum offset_velocity[3];mju_cross(offset_velocity,grip_velocity,offset);
+    const double mass=model_->body_mass[body],omega=35;
+    mjtNum force[3];
+    for(int a=0;a<3;++a)force[a]=mass*omega*omega*(target[a]-position[a])-2*mass*omega*(velocity[3+a]-grip_velocity[3+a]-offset_velocity[a]);
+    const double magnitude=mju_norm3(force),limit=claw.hold_force_n/std::max(1,mechanisms_.held);
+    if(magnitude>3*limit){held={};continue;}
+    if(magnitude>limit)mju_scl3(force,force,limit/magnitude);
+    mjtNum desired[4],inverse[4],error[4],rotation_error[3],torque[3];
+    mju_mulQuat(desired,data_->xquat+4*claw_body_,held.relative_quat.data());
+    mju_negQuat(inverse,data_->xquat+4*body);mju_mulQuat(error,desired,inverse);
+    if(error[0]<0)for(auto& value:error)value=-value;
+    mju_quat2Vel(rotation_error,error,1);
+    const double inertia=(model_->body_inertia[3*body]+model_->body_inertia[3*body+1]+model_->body_inertia[3*body+2])/3;
+    for(int a=0;a<3;++a)torque[a]=inertia*25*25*rotation_error[a]-2*inertia*25*(velocity[a]-grip_velocity[a]);
+    const double torque_limit=limit*.025,norm=mju_norm3(torque);
+    if(norm>torque_limit)mju_scl3(torque,torque,torque_limit/norm);
+    mj_applyFT(model_.get(),data_.get(),force,torque,position,body,data_->qfrc_applied);
+    for(int a=0;a<3;++a){force[a]=-force[a];torque[a]=-torque[a];}
+    mj_applyFT(model_.get(),data_.get(),force,torque,position,claw_body_,data_->qfrc_applied);
   }
-  magnitude = std::sqrt(magnitude);
-  if (magnitude > claw.hold_force_n) {
-    for (auto& value : force) value *= claw.hold_force_n / magnitude;
-    if (magnitude > 3 * claw.hold_force_n) { release_piece(); mechanisms_.held = 0; return; }
-  }
-  mj_applyFT(model_.get(), data_.get(), force, nullptr, position, body, data_->qfrc_applied);
-  const mjtNum reaction[3]{-force[0], -force[1], -force[2]};
-  mj_applyFT(model_.get(), data_.get(), reaction, nullptr, grip, claw_body_, data_->qfrc_applied);
+  mechanisms_.held=(held_[0].index>=0)+(held_[1].index>=0);
 }
 int Simulation::match_stock(int loader,bool cup) const {
   if(loader<0 || loader>=static_cast<int>(loader_body_.size()))return 0;
@@ -607,7 +662,7 @@ void Simulation::update_score() {
   field_state_ = {};
   field_state_.pieces = static_cast<int>(std::count(piece_active_.begin(),piece_active_.end(),true));
   for (size_t i = 0; i < piece_body_.size(); ++i) {
-    if (!piece_active_[i] || static_cast<int>(i) == held_piece_) continue;
+    if (!piece_active_[i] || is_held(static_cast<int>(i))) continue;
     const auto* position = data_->xpos + 3 * piece_body_[i];
     const auto& piece = config_.field.pieces[i];
     for (size_t z = 0; z < config_.field.zones.size(); ++z) {
