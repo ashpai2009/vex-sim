@@ -36,6 +36,11 @@ for name,b in bodies.items():
    else:actual=relative
   expected=[a+t for a,t in zip(point,offset)]
   assert max(abs(a-b)for a,b in zip(actual,expected))<1e-8,(name,actual,expected)
+reference=audit['grip_reference_cad_m']
+actual=rot(claw['grip_position_m'],claw['start_angle_deg'])
+actual=[a+c+l for a,c,l in zip(actual,claw['position_m'],lift['position_m'])]
+expected=[a+t for a,t in zip(reference,offset)]
+assert max(abs(a-b) for a,b in zip(actual,expected))<1e-8, 'grip anchor must follow the source Pin placement'
 travel=lift['travel_m'];engagement=audit['minimum_rail_engagement_m']
 for fraction in [i/100 for i in range(101)]:
  middle=travel*fraction/2;final=travel*fraction

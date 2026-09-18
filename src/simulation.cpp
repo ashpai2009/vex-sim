@@ -451,6 +451,15 @@ void Simulation::apply_grip(const Command& command) {
     for(int a=0;a<3;++a)floor_mouth[a]+=data_->xpos[3*body+a];++rollers;
   }
   for(int a=0;a<3;++a)floor_mouth[a]=rollers?floor_mouth[a]/rollers:grip[a];
+  // Initial engagement happens at the wrist rollers, while the retained
+  // object's centre can sit further through the plate. A CAD-aligned anchor
+  // must not move the intake's physical capture mouth away from its shafts.
+  mjtNum capture_mouth[3]{};int wrist_rollers=0;
+  for(const auto& roller:config_.rollers)if(roller.command=="gripper" && roller.parent=="claw") {
+    const int body=mj_name2id(model_.get(),mjOBJ_BODY,roller.name.c_str());
+    for(int a=0;a<3;++a)capture_mouth[a]+=data_->xpos[3*body+a];++wrist_rollers;
+  }
+  for(int a=0;a<3;++a)capture_mouth[a]=wrist_rollers?capture_mouth[a]/wrist_rollers:grip[a];
   auto pin_aligned=[&](int body) {
     const auto* axis=data_->xmat+9*body;
     return std::abs(axis[2]*chassis[1]+axis[5]*chassis[4]+axis[8]*chassis[7])>=std::cos(radians(20)) && std::abs(axis[8])<.3;
@@ -510,7 +519,7 @@ void Simulation::apply_grip(const Command& command) {
       if(cup && floor_ready && floor_corridor(body))continue;
       if(type->shape=="override_pin" && position[2]<.12 && (!floor_ready || !pin_aligned(body) || !floor_corridor(body)))continue;
       const int other=held_[1-slot].index;
-      const mjtNum* reference=grip;
+      const mjtNum* reference=capture_mouth;
       if(other>=0) {
         const auto* at=data_->xpos+3*piece_body_[other];const auto* axis=data_->xmat+9*piece_body_[other];
         const auto* rotation=data_->xmat+9*body;mjtNum delta[3]{position[0]-at[0],position[1]-at[1],position[2]-at[2]};

@@ -198,9 +198,9 @@
       "damping_nm_s": 0.35,
       "_angle_note": "Team description of the Banshee Claw: perpendicular to the ground at start and for intake (-90), parallel to the ground when scoring (0), and 10 degrees above parallel for match loading (+10). A Pin enters the claw while it is perpendicular, then the claw rotates to parallel and the lift positions it to score. The earlier -40 to 60 range was an alignment guess and is superseded.",
       "grip_position_m": [
-        0,
-        0.08885,
-        0.01295
+        0.0002787339361218801,
+        0.08873232579216851,
+        0.06763593820542999
       ],
       "collision_boxes": [
         {
@@ -254,7 +254,8 @@
       ],
       "_collision_note": "Open rim proxy of CAD plate 313: measured outer bounds and 1.6002 mm thickness, 70x60 mm estimated aperture. Exact octagonal aperture/chamfers and bolt holes remain visual. Replaces the solid wrist slab that filled the Pin passage.",
       "floor_intake_direction": -1,
-      "_feed_note": "CAD floor intake modules are on negative Y, feeding through the chassis to the positive-Y claw. Grip centre is between the four wrist flexwheels at the plate aperture. Compliant belt feed remains a bounded force approximation; all four wrist wheels ride the lift and wrist."
+      "_feed_note": "The separate CAD floor intake is on negative Y, feeding through the open chassis to the positive-Y wrist. Capture occurs at the four wrist rollers; the retained centre is referenced to the source Pin placement through the plate. Belt transport, flexwheel deformation and exact roller contact remain bounded approximations.",
+      "_grip_reference": "Derived from the common source placement of CAD Pin halves 231/232 through plate 313, transformed into the claw frame. The anchor now follows the intended Pin centre, rather than the wheel axle plane 55 mm behind it. Holding force, exact roller contact and deformation remain estimates."
     }
   },
   "_collision": "Measured from the STEP export, not guessed. The intake throat is open: the two 1x1x9 angles that form it sit at x -0.0430 and +0.0430 in the robot frame, an 86.1 mm gap for an 80.3 mm Pin flange, and the corridor behind them is clear from the front bumper to the rear at z 0.005..0.140. A solid chassis box therefore made the intake physically impossible. The lower proxy is now two side rails leaving that throat open. The lift tower is two C-channel uprights at x +/-0.116, not a 300 mm cube: the old cube filled the entire volume the claw lifts a Pin through. The floor of the lowest box stays 18 mm above the wheel contact plane. See docs/BODY_MAPPING.md.",
@@ -1951,9 +1952,9 @@
       "chain_ratio": -1
     }
   ],
-  "_roller_polarity": "Floor and gripper opposed pairs have signed -1 couplings. Rear Toggle wheels are chained to the floor intake; rear/floor ratio +1 is explicitly a provisional placeholder pending the team measurement, adjustable through chain_ratio. Only floor_left and gripper_left receive modeled motor torque.",
+  "_roller_polarity": "Wheels on each shared shaft rotate together (+1); the lower claw shaft counterrotates relative to the upper (-1). Rear Toggle wheels are chained to the floor intake. Rear/floor ratio and polarity +1:1 remain provisional pending team measurement. Only floor_left and gripper_left receive modeled motor torque.",
   "physics_threads": 2,
-  "_physics_threads": "Measured on this scene: two workers ran the pickup route 5.2% faster than one over five interleaved runs (median 4.147 s against 4.374 s), with four workers in between. The shipped default stays 1; this is a per-profile measured choice.",
+  "_physics_threads": "1516X currently uses 2 workers; the generic engine default is 1. Repeated current-profile timings are needed before changing this setting. Earlier worker comparisons predate the complete claw/cascade mapping.",
   "sensors": {
     "imu": {
       "enabled": true,

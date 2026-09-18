@@ -1046,5 +1046,15 @@
     "Source CAD gear centres identify the wrist hinge; all original triangle records are copied unchanged.",
     "The equal stage deployment ratio and 25 mm minimum engagement are provisional until measured."
   ],
-  "mechanism_review": "Four 2-inch gray flexwheels belong to the wrist (upper shaft 125, lower shaft 22, support angles 98/361). Floor intake is the separate rear module: 24T sprockets 108/150, with the fixed vert-poly assemblies 52/129/165/324. The upper and lower claw shafts counter-rotate; the two wheels on each shaft share its rotation."
+  "mechanism_review": "Four 2-inch gray flexwheels belong to the wrist (upper shaft 125, lower shaft 22, support angles 98/361). Floor intake is the separate rear module: 24T sprockets 108/150, with the fixed vert-poly assemblies 52/129/165/324. The upper and lower claw shafts counter-rotate; the two wheels on each shaft share its rotation.",
+  "grip_reference_cad_m": [
+    -0.00145710606387812,
+    0.16551790370543,
+    0.0974338934078315
+  ],
+  "grip_reference_components": [
+    231,
+    232
+  ],
+  "grip_reference_note": "The two excluded Pin halves share this CAD placement origin through the wrist opening. It establishes a source geometry reference for the grip anchor, not a measured contact/compliance calibration."
 }
