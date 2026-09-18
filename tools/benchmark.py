@@ -27,9 +27,9 @@ ROW = re.compile(r'^\s{2,}(.+?):\s*median=([\d.]+)\s+p95=([\d.]+)\s+p99=([\d.]+)
 
 
 
-def one_run(profile, flags):
+def one_run(profile, flags, binary=ROOT/"build"/"vex-sim"):
     """Run the smoke route once and return its per-metric percentiles."""
-    result = subprocess.run([str(ROOT/'build'/'vex-sim'), str(profile), '--smoke', *flags],
+    result = subprocess.run([str(binary), str(profile), '--smoke', *flags],
                             cwd=ROOT, capture_output=True, text=True)
     if result.returncode != 0 or 'PASS' not in result.stdout:
         raise RuntimeError(f'smoke run failed: {(result.stdout+result.stderr).strip().splitlines()[-1:]}')
@@ -48,8 +48,8 @@ def one_run(profile, flags):
     return measured
 
 
-def measure(profile, flags, runs):
-    samples = [one_run(profile, flags) for _ in range(runs)]
+def measure(profile, flags, runs, binary=ROOT/"build"/"vex-sim"):
+    samples = [one_run(profile, flags, binary) for _ in range(runs)]
     summary = {}
     for metric in METRICS:
         values = [s[metric]['median'] for s in samples if metric in s]
@@ -99,6 +99,7 @@ if __name__ == '__main__':
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--profile', type=Path, default=ROOT/'robots/1516X/robot.json')
     parser.add_argument('--runs', type=int, default=5)
+    parser.add_argument('--binary',type=Path,default=ROOT/'build'/'vex-sim',help='compare an archived build against the current build')
     # Variants are taken as option values rather than positionals, because a
     # variant is usually itself a flag and argparse would claim it.
     parser.add_argument('--variant', action='append', default=[], dest='variants',
@@ -112,7 +113,7 @@ if __name__ == '__main__':
     for variant in variants:
         flags = shlex.split(variant)
         label = f'[{variant or "current build"}]'
-        results.append((label, measure(args.profile, flags, args.runs)))
+        results.append((label, measure(args.profile, flags, args.runs,args.binary)))
         report(label, results[-1][1])
     if len(results) > 1:
         for other in results[1:]:

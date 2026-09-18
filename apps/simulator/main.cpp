@@ -1,4 +1,5 @@
 #include "vexsim/simulation.hpp"
+#include "vexsim/frame_worker.hpp"
 #include "vexsim/chase_camera.hpp"
 #include "vexsim/driver.hpp"
 #include "vexsim/v5_input.hpp"
@@ -52,6 +53,7 @@ struct App {
   vexsim::ChaseCamera chase;
   enum class View { Follow, Overhead, Orbit };
   View view{View::Follow};
+  bool native_resolution{}; // F5 renders the scene at the window's full pixel count.
   bool effects{}; // F3 restores expensive shadows/reflections without changing CAD or physics.
   bool keyboard_only{}, load_cups{}, flipped_load{};
   bool paused{}, single_step{}, reset_requested{}, third_person{true}, collision_shapes{};
@@ -85,6 +87,7 @@ struct App {
     if(key==GLFW_KEY_F4){show_telemetry=!show_telemetry;show_help=false;return;}
     if(key==GLFW_KEY_TAB && show_help){help_field_page=!help_field_page;return;}
     if(key==GLFW_KEY_F3){effects=!effects;return;}
+    if(key==GLFW_KEY_F5){native_resolution=!native_resolution;return;}
     if(key==GLFW_KEY_F2){keyboard_only=!keyboard_only;pad=-1;previous_pad={};return;}
     if(sim.config().cad_preview && (key==GLFW_KEY_P || key==GLFW_KEY_SPACE || key==GLFW_KEY_N || key==GLFW_KEY_B || key==GLFW_KEY_V))return;
     if(key==GLFW_KEY_P || key==GLFW_KEY_SPACE){paused=!paused;accumulator=0;}
@@ -228,7 +231,7 @@ int main(int argc,char** argv){
   try {
     if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--smoke|--smoke-field|--skills] [--high-quality] [--serial-physics] [--show-smoke]");
     std::string v5_port,audit_dir;
-    bool smoke_field=false,smoke=false,skills_mode=false,high_quality=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false;
+    bool smoke_field=false,smoke=false,skills_mode=false,high_quality=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false,native_resolution=false,large_window=false,uncapped=false;
     for(int i=2;i<argc;++i){const std::string arg=argv[i];
       if(arg=="--v5-port"){
         if(++i>=argc)throw std::runtime_error("--v5-port requires the Brain user serial tty; see docs/V5_CONTROLLER.md");
@@ -246,9 +249,12 @@ int main(int argc,char** argv){
       else if(arg=="--high-quality")high_quality=true;
       else if(arg=="--serial-physics")serial_physics=true;
       else if(arg=="--show-smoke")show_smoke=true;
+      else if(arg=="--native-resolution")native_resolution=true;
+      else if(arg=="--large-window")large_window=true;
+      else if(arg=="--uncapped")uncapped=true;
       else throw std::runtime_error("Unknown option: "+arg);
     }
-    vexsim::Simulation sim(vexsim::load_config(argv[1]));App a(sim,v5_port);Resources r;a.effects=high_quality;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
+    vexsim::Simulation sim(vexsim::load_config(argv[1]));App a(sim,v5_port);Resources r;a.effects=high_quality;a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
     glfwSetErrorCallback([](int code,const char* message){std::cerr<<"GLFW "<<code<<": "<<message<<'\n';});
     if(!glfwInit())throw std::runtime_error("GLFW initialization failed; run from a macOS desktop session");
     mjcb_time=glfwGetTime;
@@ -266,6 +272,7 @@ int main(int argc,char** argv){
     r.window=glfwCreateWindow(1200,800,title.c_str(),nullptr,nullptr);
     if(!r.window)throw std::runtime_error("Could not create OpenGL window");
     glfwSetWindowSizeLimits(r.window,760,560,GLFW_DONT_CARE,GLFW_DONT_CARE);
+    if(large_window)glfwSetWindowSize(r.window,1600,1000);
     if(smoke&&controls_open)glfwSetWindowSize(r.window,760,560);
     if(audit_dir.empty()&&(!smoke||show_smoke))glfwFocusWindow(r.window);
     glfwMakeContextCurrent(r.window);glfwSwapInterval(1);glfwSetWindowUserPointer(r.window,&a);
@@ -337,8 +344,8 @@ int main(int argc,char** argv){
     // few live members step() never writes (brake, piece_active). Everything that
     // mutates the simulation - key callbacks, reset, Loader insertion, single
     // step - runs after finish_physics(), so at most one task exists at a time.
-    std::unique_ptr<mjData,decltype(&mj_deleteData)> render_snapshot(mj_makeData(sim.model()),mj_deleteData);
-    if(!render_snapshot)throw std::runtime_error("Could not allocate render snapshot");
+    std::unique_ptr<vexsim::FrameWorker> worker;
+    if(!serial_physics)worker=std::make_unique<vexsim::FrameWorker>();
     struct PhysicsFrame {double remainder,seconds;};
     // Per-frame samples, not just running means: a mean hides the stalls a driver
     // actually feels. The first frames are excluded because they carry one-time
@@ -348,6 +355,7 @@ int main(int argc,char** argv){
     constexpr int warmup_frames=30;
     double physics_total=0,render_total=0,swap_total=0,copy_total=0,scene_total=0;int measured_frames=0;
     double frame_physics=0,frame_render=0,frame_swap=0,frame_copy=0,frame_scene=0;
+    int last_scene_width=0,last_scene_height=0,last_width=0,last_height=0;
     double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false;
     while(!glfwWindowShouldClose(r.window)){
       const double now=glfwGetTime(),elapsed=now-previous;previous=now;glfwPollEvents();
@@ -374,19 +382,23 @@ int main(int argc,char** argv){
         if(a.skills_done)command={};   // The robot is dead at the buzzer.
       }
       if(!a.paused)a.accumulator+=elapsed;
-      const auto s=sim.state();
-      // The snapshot costs a full mjData copy every frame and is charged separately,
-      // so the overlap is never credited with time it actually spends copying.
-      const double copy_start=glfwGetTime();
-      mj_copyData(render_snapshot.get(),sim.model(),sim.data());
-      frame_copy=glfwGetTime()-copy_start;copy_total+=frame_copy;
-      frame_physics=frame_render=frame_swap=0;
+      const auto s=sim.state();const int visible_contacts=sim.data()->ncon;
+      // mjvScene owns the rendered poses. Build it before starting physics;
+      // mjr_render reads the scene and immutable model assets, never mjData.
+      // This avoids copying the entire solver workspace every frame.
+      if(a.third_person){a.chase.update(s,elapsed);a.camera=a.chase.view();}
+      int width,height;glfwGetFramebufferSize(r.window,&width,&height);
+      frame_physics=frame_render=frame_swap=frame_copy=frame_scene=0;
+      r.scene.flags[mjRND_SHADOW]=a.effects;r.scene.flags[mjRND_REFLECTION]=a.effects;
+      if(width>0&&height>0){const double scene_start=glfwGetTime();
+        mjv_updateScene(sim.model(),sim.render_data(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
+        frame_scene=glfwGetTime()-scene_start;scene_total+=frame_scene;}
+
       const bool paused=a.paused,single=a.single_step;a.single_step=false;
       const double remaining=a.accumulator;
       // Timing uses steady_clock rather than glfwGetTime: GLFW's clock is shared
       // mutable state, and this runs off the main thread.
-      auto physics=std::async(serial_physics?std::launch::deferred:std::launch::async,
-        [&sim,command,paused,single,remaining]{
+      auto advance=[&sim,command,paused,single,remaining]{
           const auto start=std::chrono::steady_clock::now();double rest=remaining;
           if(single)sim.step(command);
           int catchup=0;
@@ -394,7 +406,10 @@ int main(int argc,char** argv){
             sim.step(command);rest-=sim.config().timestep_s;++catchup;
           }
           return PhysicsFrame{rest,std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count()};
-        });
+        };
+      std::future<PhysicsFrame> physics;
+      if(single||(!paused&&remaining>=sim.config().timestep_s))
+        physics=serial_physics?std::async(std::launch::deferred,advance):worker->submit(advance);
       // Joins the task, publishes its leftover accumulator and charges its time.
       // Safe to call more than once per frame; the second call is a no-op.
       auto finish_physics=[&]{
@@ -402,20 +417,25 @@ int main(int argc,char** argv){
         const auto result=physics.get();
         a.accumulator=result.remainder;a.lag_s=result.remainder;physics_total+=result.seconds;frame_physics+=result.seconds;
       };
-      // Serial comparison mode keeps the same snapshot cost and the same one-frame
-      // render latency, so a measurement isolates overlap rather than both changes.
+      // Both modes render the same pre-step scene. Only job scheduling differs.
       if(serial_physics)finish_physics();
-      if(a.third_person){a.chase.update(s,elapsed);a.camera=a.chase.view();}
-      int width,height;glfwGetFramebufferSize(r.window,&width,&height);
       if(width>0&&height>0){
         const double render_start=glfwGetTime();
-        r.scene.flags[mjRND_SHADOW]=a.effects;r.scene.flags[mjRND_REFLECTION]=a.effects;
-        // Scene update walks every visible geom on the CPU; render submits the
-        // result. They are charged apart because they are fixed by different
-        // things: geom count against triangle count and driver submission.
-        mjv_updateScene(sim.model(),render_snapshot.get(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
-        const double submit_start=glfwGetTime();frame_scene=submit_start-render_start;scene_total+=frame_scene;
-        mjrRect viewport{0,0,width,height};mjr_render(viewport,&r.scene,&r.context);
+        mjrRect viewport{0,0,width,height};
+        // Bound scene pixel cost in large windows while drawing the interface
+        // at full resolution. Every CAD triangle remains in the scene.
+        const double pixels=double(width)*height;
+        const double scale=a.native_resolution||pixels<=1200000?1.:std::sqrt(600000./pixels);
+        const int scene_width=std::max(1,int(width*scale)),scene_height=std::max(1,int(height*scale));
+        last_width=width;last_height=height;last_scene_width=width;last_scene_height=height;
+        if(scale<1.&&r.context.offFBO){
+          last_scene_width=scene_width;last_scene_height=scene_height;
+          if(r.context.offWidth!=scene_width||r.context.offHeight!=scene_height)
+            mjr_resizeOffscreen(scene_width,scene_height,&r.context);
+          mjr_setBuffer(mjFB_OFFSCREEN,&r.context);const mjrRect source{0,0,scene_width,scene_height};
+          mjr_render(source,&r.scene,&r.context);mjr_blitBuffer(source,viewport,1,0,&r.context);
+          mjr_setBuffer(mjFB_WINDOW,&r.context);
+        }else mjr_render(viewport,&r.scene,&r.context);
         int ui_width,ui_height;glfwGetWindowSize(r.window,&ui_width,&ui_height);
         ui_width=std::max(1,ui_width);ui_height=std::max(1,ui_height);
         auto panel=[&](mjrRect bounds,const char* text){
@@ -444,7 +464,7 @@ int main(int argc,char** argv){
         }
         const bool focused=glfwGetWindowAttrib(r.window,GLFW_FOCUSED);
         std::snprintf(footer,sizeof(footer),"F1 controls   F4 telemetry   O camera   P pause   R reset\n%s  |  %s  |  Practice placements: %d",
-          focused?"Click / drag to look around":"Click simulator window to drive",a.effects?"Detailed lighting":"Balanced graphics",s.field.scored);
+          focused?"Click / drag to look around":"Click simulator window to drive",a.native_resolution?"Native scene resolution":a.effects?"Detailed lighting":"Balanced graphics",s.field.scored);
         panel({18,18,ui_width-36,50},footer);
         if(a.show_help) {
           const auto& drive=sim.config().drive_keys;const auto& keys=sim.config().mechanism_keys;
@@ -455,24 +475,25 @@ int main(int argc,char** argv){
             "Lift     %c up / %c down\n"
             "Wrist    %c parallel / %c perpendicular / both match-load\n"
             "Rollers  %c intake / %c eject (floor + claw + Toggle)\n\n"
-            "V5 USB: Controller -> Mac (no Brain)\n"
+            "V5 USB: Controller -> Mac\n"
             "R1/R2 lift; L1 parallel; L2 perpendicular\n"
             "L1+L2 match-load (+10 deg); Y intake; B eject\n\n"
-            "Floor: end-first Pins. Transfer needs lift down\n"
-            "and wrist perpendicular to the floor.\n"
-            "Claw capacity: one Pin, one Cup, or a Pin in a Cup.",
+            "Floor: end-first Pins; lift down + wrist perpendicular.\n"
+            "Claw: at most one Pin and one Cup.\n"
+            "Payload: partial lift, L1, then full lift.",
             drive[0],drive[1],drive[2],drive[3],drive[4],drive[5],keys[0],keys[1],keys[2],keys[3],keys[4],keys[5]);
           else std::snprintf(help,sizeof(help),
-            "FIELD & CAMERA  (Tab: robot controls; F1: close)\n\n"
-            "Loaders  1-4 insert   5-8 raise/lower\n"
-            "         M choose Pin/Cup   , flip orientation\n"
-            "Stock    Red %d Pins / %d Cups; Blue %d Pins / %d Cups\n\n"
-            "Camera   O cycle POV   F follow   C orbit\n"
-            "Mouse    left drag look   right drag pan   scroll zoom\n\n"
-            "Runtime  P pause   N single step   R reset\n"
-            "         B brake/coast   F2 keyboard/controller\n"
-            "Graphics F3 lighting   V collision geometry\n"
-            "Details  F4 telemetry; placements are practice counts",
+            "FIELD & VIEW  (Tab: robot; F1: close)\n\n"
+            "Loaders 1-4 add; 5-8 raise/lower\n"
+            "M choose Pin/Cup; , flip piece\n"
+            "Stock Red %d Pins / %d Cups; Blue %d Pins / %d Cups\n\n"
+            "O cycle POV; F follow; C orbit\n"
+            "Mouse: drag look; right drag pan; scroll zoom\n\n"
+            "P pause; N step; R reset\n"
+            "B brakes; F2 input mode\n"
+            "F3 lighting; F5 scene resolution\n"
+            "V collision geometry; F4 telemetry\n"
+            "Placements are practice counts",
             sim.match_stock(0,false),sim.match_stock(0,true),sim.match_stock(2,false),sim.match_stock(2,true));
           panel({18,90,std::min(ui_width-36,760),ui_height-200},help);
         }
@@ -500,10 +521,10 @@ int main(int argc,char** argv){
             s.wheels[1].encoder_rpm,s.wheels[1].voltage_v,s.wheels[1].load_n,
             s.wheels[2].encoder_rpm,s.wheels[2].voltage_v,s.wheels[2].load_n,
             s.wheels[3].encoder_rpm,s.wheels[3].voltage_v,s.wheels[3].load_n,
-            1/sim.config().timestep_s,1/sim.config().control_period_s,a.lag_s,render_snapshot->ncon,s.field.scored,s.field.pieces);
+            1/sim.config().timestep_s,1/sim.config().control_period_s,a.lag_s,visible_contacts,s.field.scored,s.field.pieces);
           panel({18,90,std::min(ui_width-36,620),ui_height-200},details);
         }
-        frame_render=glfwGetTime()-render_start;render_total+=frame_render;++measured_frames;
+        frame_render=frame_scene+glfwGetTime()-render_start;render_total+=frame_render;++measured_frames;
         // Every smoke assertion below reads live simulation state or drives the
         // keyboard, so the physics task is joined before any of them run.
         if(smoke&&(s.time_s>=6||sim.config().cad_preview))finish_physics();
@@ -539,6 +560,9 @@ int main(int argc,char** argv){
           const bool before_effects=a.effects;a.key(GLFW_KEY_F3);
           if(a.effects==before_effects)throw std::runtime_error("F3 effects toggle failure");
           a.key(GLFW_KEY_F3);
+          const bool before_resolution=a.native_resolution;a.key(GLFW_KEY_F5);
+          if(a.native_resolution==before_resolution)throw std::runtime_error("F5 scene resolution toggle failure");
+          a.key(GLFW_KEY_F5);
           const auto camera_ticks=sim.ticks();a.key(GLFW_KEY_F);
           for(int cycle=0;cycle<3;++cycle){
             a.key(GLFW_KEY_O);
@@ -569,7 +593,14 @@ int main(int argc,char** argv){
         samples.push_back({glfwGetTime()-now,frame_physics,frame_render,frame_swap,frame_copy,frame_scene});
       ++frames;if(now-fps_start>=.5){a.fps=frames/(now-fps_start);frames=0;fps_start=now;}
       if(width==0||height==0)glfwWaitEventsTimeout(.01);
+      else if(!smoke&&!uncapped){
+        // Give the GPU a 60 Hz workload instead of drawing millions of CAD
+        // triangles hundreds of times per second. Physics keeps its 500 Hz
+        // clock; events wake the wait early, with no worker running here.
+        const double wait=1./60-(glfwGetTime()-now);if(wait>0)glfwWaitEventsTimeout(wait);
+      }
     }
+    if(smoke)std::cout<<"Scene raster "<<last_scene_width<<"x"<<last_scene_height<<" -> window "<<last_width<<"x"<<last_height<<" pixels; offscreen samples="<<r.context.offSamples<<"\n";
     if(smoke&&!smoke_checked)throw std::runtime_error("Smoke window closed before completion");
     if(smoke&&measured_frames)std::cout<<"Frame timing (CPU + graphics submission/swap): physics="<<physics_total*1000/measured_frames
       <<"ms render="<<render_total*1000/measured_frames<<"ms swap="<<swap_total*1000/measured_frames<<"ms frames="<<measured_frames

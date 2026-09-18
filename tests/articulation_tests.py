@@ -15,6 +15,8 @@ assert {160,438}.issubset(bodies['lift']['components'])
 assert {209,306}.issubset(bodies['chassis']['components'])
 assert {267,295,313,125,22,98,361}.issubset(bodies['claw']['components'])
 offset=audit['cad_to_chassis_m'];lift=profile['mechanisms']['lift'];claw=profile['mechanisms']['claw']
+extension=claw.get('reach_extension_m',0.)
+assert 0<=extension<=.15
 def rot(p,angle):
  c,s=math.cos(math.radians(angle)),math.sin(math.radians(angle))
  return [p[0],c*p[1]-s*p[2],s*p[1]+c*p[2]]
@@ -33,17 +35,20 @@ for name,b in bodies.items():
    if name=='claw' or name.startswith('gripper'):
     relative=rot(relative,claw['start_angle_deg'])
     actual=[a+c+l for a,c,l in zip(relative,claw['position_m'],lift['position_m'])]
+    actual[1]+=extension
    else:actual=relative
   expected=[a+t for a,t in zip(point,offset)]
+  if name=='claw' or name.startswith('gripper'):expected[1]+=extension
   assert max(abs(a-b)for a,b in zip(actual,expected))<1e-8,(name,actual,expected)
 reference=audit['grip_reference_cad_m']
 actual=rot(claw['grip_position_m'],claw['start_angle_deg'])
 actual=[a+c+l for a,c,l in zip(actual,claw['position_m'],lift['position_m'])]
-expected=[a+t for a,t in zip(reference,offset)]
+actual[1]+=extension
+expected=[a+t for a,t in zip(reference,offset)];expected[1]+=extension
 assert max(abs(a-b) for a,b in zip(actual,expected))<1e-8, 'grip anchor must follow the source Pin placement'
 travel=lift['travel_m'];engagement=audit['minimum_rail_engagement_m']
 for fraction in [i/100 for i in range(101)]:
  middle=travel*fraction/2;final=travel*fraction
  assert .409014043-(.062386864+middle)>=engagement
  assert .430686829+middle-(.074024313+final)>=engagement
-print('PASS: 776 unique components, common CAD rest pose, 101 engaged lift poses, correct claw parent transforms')
+print('PASS: 776 unique components, source CAD rest pose plus configured wrist extension, 101 engaged lift poses, correct claw parent transforms')

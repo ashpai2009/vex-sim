@@ -115,7 +115,7 @@ std::string make_model(const Config& c) {
   x.imbue(std::locale::classic()); x << std::setprecision(17);
   x << "<mujoco model='vexsim'><compiler angle='radian'/><size nuserdata='3'/>"
     << "<statistic extent='4' center='0 0 0'/>"
-    << "<visual><global fovy='50'/><quality shadowsize='2048' numslices='40' numstacks='12' numquads='8'/>"
+    << "<visual><global fovy='50'/><quality offsamples='0' shadowsize='2048' numslices='40' numstacks='12' numquads='8'/>"
     << "<headlight ambient='.25 .25 .28' diffuse='.22 .22 .24' specular='.25 .25 .25'/></visual>"
     << "<option timestep='" << c.timestep_s << "' gravity='0 0 " << -c.gravity_m_s2
     << (c.has_field&&c.field.game=="Override"?"' sleep_tolerance='"+format(c.sleep_tolerance):"") << "' integrator='implicitfast' cone='elliptic' iterations='"<<(c.has_field&&c.field.game=="Override"?40:100)<<"' tolerance='"<<(c.has_field&&c.field.game=="Override"?"1e-6":"1e-10")<<"'>"<<(c.has_field&&c.field.game=="Override"?"<flag sleep='enable'/>":"")<<"</option>"
