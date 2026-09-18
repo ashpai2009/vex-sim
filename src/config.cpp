@@ -332,12 +332,12 @@ void Config::validate() const {
   for(const auto& mesh:visual_meshes){
     const bool roller=roller_names.count(mesh.body)!=0;
     const bool stage=mesh.body.rfind("lift_stage",0)==0 && mesh.body.size()==11 && mesh.body[10]>='1' && mesh.body[10]<='7';
-    if(mesh.body!="chassis" && mesh.body!="field" && mesh.body!="lift" && mesh.body!="claw" && !stage && !roller &&
+    if(mesh.body!="chassis" && mesh.body!="field" && mesh.body!="lift" && mesh.body!="claw" && mesh.body!="wrist_mount" && !stage && !roller &&
        mesh.body!="wheel0" && mesh.body!="wheel1" && mesh.body!="wheel2" && mesh.body!="wheel3")
-      throw std::runtime_error("visual mesh body must be chassis, field, lift, claw, lift_stage1..7, or wheel0..wheel3");
+      throw std::runtime_error("visual mesh body must be chassis, field, lift, claw, wrist_mount, lift_stage1..7, or wheel0..wheel3");
     if((mesh.body=="lift"||stage) && !lift.enabled)
       throw std::runtime_error("visual mesh names a lift body, but the profile has no lift mechanism");
-    if(mesh.body=="claw" && !claw.enabled)
+    if((mesh.body=="claw"||mesh.body=="wrist_mount") && !claw.enabled)
       throw std::runtime_error("visual mesh names the claw, but the profile has no claw mechanism");
     if(stage && static_cast<int>(mesh.body[10]-'0') >= lift.channels)
       throw std::runtime_error("visual mesh names a lift stage beyond mechanisms.lift.channels");

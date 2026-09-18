@@ -273,7 +273,7 @@
         ]
       },
       "reach_extension_m": 0.05,
-      "_reach_extension_note": "Practice adjustment requested for Goal reach: the full wrist, shafts, rollers and grip are mounted 50 mm farther forward on visible supports. Source STEP and source articulation map remain unchanged. Measure the real loaded wrist mount and scoring reach before using this extension to predict the real robot."
+      "_reach_extension_note": "Practice adjustment requested for Goal reach: the full wrist, shafts, rollers and grip are mounted 50 mm farther forward on visible supports. Source STEP and source articulation map remain unchanged. Measure the real loaded wrist mount and scoring reach before using this extension to predict the real robot. Fixed wrist motor, pinion, hinge supports and bearing hardware also shift on the mount; final rails and their lower sliders retain their source positions."
     }
   },
   "_collision": "Measured from the STEP export, not guessed. The intake throat is open: the two 1x1x9 angles that form it sit at x -0.0430 and +0.0430 in the robot frame, an 86.1 mm gap for an 80.3 mm Pin flange, and the corridor behind them is clear from the front bumper to the rear at z 0.005..0.140. A solid chassis box therefore made the intake physically impossible. The lower proxy is now two side rails leaving that throat open. The lift tower is two C-channel uprights at x +/-0.116, not a 300 mm cube: the old cube filled the entire volume the claw lifts a Pin through. The floor of the lowest box stays 18 mm above the wheel contact plane. See docs/BODY_MAPPING.md. Fixed tower proxies now match CAD rail pair 209/306 (about 14 x 25.4 x 393.7 mm), replacing overly deep 320 mm tower slabs. Lower frame contacts now use oriented CAD member envelopes; hollow sections, bolt holes and detailed housings remain simplified.",
@@ -980,7 +980,7 @@
   "visual_meshes": [
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-00-00.stl",
+      "file": "local-assets/articulated-v4/chassis-00-00.stl",
       "rgba": [
         0.854993,
         0.026241,
@@ -1000,7 +1000,7 @@
     },
     {
       "body": "claw",
-      "file": "local-assets/articulated-v3/claw-00-00.stl",
+      "file": "local-assets/articulated-v4/claw-00-00.stl",
       "rgba": [
         0.854993,
         0.026241,
@@ -1020,7 +1020,7 @@
     },
     {
       "body": "floor_left",
-      "file": "local-assets/articulated-v3/floor_left-00-00.stl",
+      "file": "local-assets/articulated-v4/floor_left-00-00.stl",
       "rgba": [
         0.854993,
         0.026241,
@@ -1040,7 +1040,7 @@
     },
     {
       "body": "floor_right",
-      "file": "local-assets/articulated-v3/floor_right-00-00.stl",
+      "file": "local-assets/articulated-v4/floor_right-00-00.stl",
       "rgba": [
         0.854993,
         0.026241,
@@ -1060,7 +1060,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-01-00.stl",
+      "file": "local-assets/articulated-v4/chassis-01-00.stl",
       "rgba": [
         0.0185,
         0.021219,
@@ -1080,7 +1080,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-01-01.stl",
+      "file": "local-assets/articulated-v4/chassis-01-01.stl",
       "rgba": [
         0.0185,
         0.021219,
@@ -1100,7 +1100,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-01-02.stl",
+      "file": "local-assets/articulated-v4/chassis-01-02.stl",
       "rgba": [
         0.0185,
         0.021219,
@@ -1116,31 +1116,11 @@
         0.00173584,
         -0.001328542,
         -0.014145742
-      ]
-    },
-    {
-      "body": "lift",
-      "file": "local-assets/articulated-v3/lift-01-00.stl",
-      "rgba": [
-        0.0185,
-        0.021219,
-        0.023153,
-        1.0
-      ],
-      "rotation_deg": [
-        0,
-        0,
-        0
-      ],
-      "position_m": [
-        0.00173584,
-        0.058671457999999996,
-        -0.13414574199999998
       ]
     },
     {
       "body": "claw",
-      "file": "local-assets/articulated-v3/claw-01-00.stl",
+      "file": "local-assets/articulated-v4/claw-01-00.stl",
       "rgba": [
         0.0185,
         0.021219,
@@ -1159,8 +1139,28 @@
       ]
     },
     {
+      "body": "wrist_mount",
+      "file": "local-assets/articulated-v4/wrist_mount-01-00.stl",
+      "rgba": [
+        0.0185,
+        0.021219,
+        0.023153,
+        1.0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "position_m": [
+        0.00173584,
+        0.058671457999999996,
+        -0.13414574199999998
+      ]
+    },
+    {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-02-00.stl",
+      "file": "local-assets/articulated-v4/chassis-02-00.stl",
       "rgba": [
         0.450786,
         0.450786,
@@ -1180,7 +1180,7 @@
     },
     {
       "body": "lift",
-      "file": "local-assets/articulated-v3/lift-02-00.stl",
+      "file": "local-assets/articulated-v4/lift-02-00.stl",
       "rgba": [
         0.450786,
         0.450786,
@@ -1200,7 +1200,7 @@
     },
     {
       "body": "claw",
-      "file": "local-assets/articulated-v3/claw-02-00.stl",
+      "file": "local-assets/articulated-v4/claw-02-00.stl",
       "rgba": [
         0.450786,
         0.450786,
@@ -1216,11 +1216,31 @@
         0.00173584,
         0.1861662192,
         -0.0978819655
+      ]
+    },
+    {
+      "body": "wrist_mount",
+      "file": "local-assets/articulated-v4/wrist_mount-02-00.stl",
+      "rgba": [
+        0.450786,
+        0.450786,
+        0.450786,
+        1.0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "position_m": [
+        0.00173584,
+        0.058671457999999996,
+        -0.13414574199999998
       ]
     },
     {
       "body": "lift_stage1",
-      "file": "local-assets/articulated-v3/lift_stage1-02-00.stl",
+      "file": "local-assets/articulated-v4/lift_stage1-02-00.stl",
       "rgba": [
         0.450786,
         0.450786,
@@ -1240,7 +1260,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-03-00.stl",
+      "file": "local-assets/articulated-v4/chassis-03-00.stl",
       "rgba": [
         0.791298,
         0.791298,
@@ -1260,7 +1280,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-03-01.stl",
+      "file": "local-assets/articulated-v4/chassis-03-01.stl",
       "rgba": [
         0.791298,
         0.791298,
@@ -1280,7 +1300,7 @@
     },
     {
       "body": "lift",
-      "file": "local-assets/articulated-v3/lift-03-00.stl",
+      "file": "local-assets/articulated-v4/lift-03-00.stl",
       "rgba": [
         0.791298,
         0.791298,
@@ -1300,7 +1320,7 @@
     },
     {
       "body": "claw",
-      "file": "local-assets/articulated-v3/claw-03-00.stl",
+      "file": "local-assets/articulated-v4/claw-03-00.stl",
       "rgba": [
         0.791298,
         0.791298,
@@ -1319,8 +1339,28 @@
       ]
     },
     {
+      "body": "wrist_mount",
+      "file": "local-assets/articulated-v4/wrist_mount-03-00.stl",
+      "rgba": [
+        0.791298,
+        0.791298,
+        0.791298,
+        1.0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "position_m": [
+        0.00173584,
+        0.058671457999999996,
+        -0.13414574199999998
+      ]
+    },
+    {
       "body": "lift_stage1",
-      "file": "local-assets/articulated-v3/lift_stage1-03-00.stl",
+      "file": "local-assets/articulated-v4/lift_stage1-03-00.stl",
       "rgba": [
         0.791298,
         0.791298,
@@ -1340,7 +1380,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-04-00.stl",
+      "file": "local-assets/articulated-v4/chassis-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -1360,7 +1400,7 @@
     },
     {
       "body": "wheel0",
-      "file": "local-assets/articulated-v3/wheel0-04-00.stl",
+      "file": "local-assets/articulated-v4/wheel0-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -1380,7 +1420,7 @@
     },
     {
       "body": "wheel1",
-      "file": "local-assets/articulated-v3/wheel1-04-00.stl",
+      "file": "local-assets/articulated-v4/wheel1-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -1400,7 +1440,7 @@
     },
     {
       "body": "wheel2",
-      "file": "local-assets/articulated-v3/wheel2-04-00.stl",
+      "file": "local-assets/articulated-v4/wheel2-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -1420,7 +1460,7 @@
     },
     {
       "body": "wheel3",
-      "file": "local-assets/articulated-v3/wheel3-04-00.stl",
+      "file": "local-assets/articulated-v4/wheel3-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -1439,28 +1479,8 @@
       ]
     },
     {
-      "body": "lift",
-      "file": "local-assets/articulated-v3/lift-04-00.stl",
-      "rgba": [
-        0.603827,
-        0.603827,
-        0.603827,
-        1.0
-      ],
-      "rotation_deg": [
-        0,
-        0,
-        0
-      ],
-      "position_m": [
-        0.00173584,
-        0.058671457999999996,
-        -0.13414574199999998
-      ]
-    },
-    {
       "body": "claw",
-      "file": "local-assets/articulated-v3/claw-04-00.stl",
+      "file": "local-assets/articulated-v4/claw-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -1479,8 +1499,28 @@
       ]
     },
     {
+      "body": "wrist_mount",
+      "file": "local-assets/articulated-v4/wrist_mount-04-00.stl",
+      "rgba": [
+        0.603827,
+        0.603827,
+        0.603827,
+        1.0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "position_m": [
+        0.00173584,
+        0.058671457999999996,
+        -0.13414574199999998
+      ]
+    },
+    {
       "body": "gripper_left",
-      "file": "local-assets/articulated-v3/gripper_left-04-00.stl",
+      "file": "local-assets/articulated-v4/gripper_left-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -1500,7 +1540,7 @@
     },
     {
       "body": "gripper_right",
-      "file": "local-assets/articulated-v3/gripper_right-04-00.stl",
+      "file": "local-assets/articulated-v4/gripper_right-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -1520,7 +1560,7 @@
     },
     {
       "body": "gripper_lower_left",
-      "file": "local-assets/articulated-v3/gripper_lower_left-04-00.stl",
+      "file": "local-assets/articulated-v4/gripper_lower_left-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -1540,7 +1580,7 @@
     },
     {
       "body": "gripper_lower_right",
-      "file": "local-assets/articulated-v3/gripper_lower_right-04-00.stl",
+      "file": "local-assets/articulated-v4/gripper_lower_right-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -1560,7 +1600,7 @@
     },
     {
       "body": "toggle_left",
-      "file": "local-assets/articulated-v3/toggle_left-04-00.stl",
+      "file": "local-assets/articulated-v4/toggle_left-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -1580,7 +1620,7 @@
     },
     {
       "body": "toggle_right",
-      "file": "local-assets/articulated-v3/toggle_right-04-00.stl",
+      "file": "local-assets/articulated-v4/toggle_right-04-00.stl",
       "rgba": [
         0.603827,
         0.603827,
@@ -1600,7 +1640,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-05-00.stl",
+      "file": "local-assets/articulated-v4/chassis-05-00.stl",
       "rgba": [
         0.051269,
         0.051269,
@@ -1620,7 +1660,7 @@
     },
     {
       "body": "claw",
-      "file": "local-assets/articulated-v3/claw-05-00.stl",
+      "file": "local-assets/articulated-v4/claw-05-00.stl",
       "rgba": [
         0.051269,
         0.051269,
@@ -1640,7 +1680,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-06-00.stl",
+      "file": "local-assets/articulated-v4/chassis-06-00.stl",
       "rgba": [
         0.552011,
         0.760525,
@@ -1660,7 +1700,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-08-00.stl",
+      "file": "local-assets/articulated-v4/chassis-08-00.stl",
       "rgba": [
         0.132868,
         0.132868,
@@ -1680,7 +1720,7 @@
     },
     {
       "body": "lift",
-      "file": "local-assets/articulated-v3/lift-08-00.stl",
+      "file": "local-assets/articulated-v4/lift-08-00.stl",
       "rgba": [
         0.132868,
         0.132868,
@@ -1700,7 +1740,7 @@
     },
     {
       "body": "claw",
-      "file": "local-assets/articulated-v3/claw-08-00.stl",
+      "file": "local-assets/articulated-v4/claw-08-00.stl",
       "rgba": [
         0.132868,
         0.132868,
@@ -1719,8 +1759,28 @@
       ]
     },
     {
+      "body": "wrist_mount",
+      "file": "local-assets/articulated-v4/wrist_mount-08-00.stl",
+      "rgba": [
+        0.132868,
+        0.132868,
+        0.132868,
+        1.0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "position_m": [
+        0.00173584,
+        0.058671457999999996,
+        -0.13414574199999998
+      ]
+    },
+    {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-09-00.stl",
+      "file": "local-assets/articulated-v4/chassis-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -1740,7 +1800,7 @@
     },
     {
       "body": "wheel0",
-      "file": "local-assets/articulated-v3/wheel0-09-00.stl",
+      "file": "local-assets/articulated-v4/wheel0-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -1760,7 +1820,7 @@
     },
     {
       "body": "wheel1",
-      "file": "local-assets/articulated-v3/wheel1-09-00.stl",
+      "file": "local-assets/articulated-v4/wheel1-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -1780,7 +1840,7 @@
     },
     {
       "body": "wheel2",
-      "file": "local-assets/articulated-v3/wheel2-09-00.stl",
+      "file": "local-assets/articulated-v4/wheel2-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -1800,7 +1860,7 @@
     },
     {
       "body": "wheel3",
-      "file": "local-assets/articulated-v3/wheel3-09-00.stl",
+      "file": "local-assets/articulated-v4/wheel3-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -1820,7 +1880,7 @@
     },
     {
       "body": "claw",
-      "file": "local-assets/articulated-v3/claw-09-00.stl",
+      "file": "local-assets/articulated-v4/claw-09-00.stl",
       "rgba": [
         0.074214,
         0.074214,
@@ -1840,7 +1900,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-10-00.stl",
+      "file": "local-assets/articulated-v4/chassis-10-00.stl",
       "rgba": [
         0.822786,
         0.822786,
@@ -1860,7 +1920,7 @@
     },
     {
       "body": "lift",
-      "file": "local-assets/articulated-v3/lift-10-00.stl",
+      "file": "local-assets/articulated-v4/lift-10-00.stl",
       "rgba": [
         0.822786,
         0.822786,
@@ -1880,7 +1940,7 @@
     },
     {
       "body": "claw",
-      "file": "local-assets/articulated-v3/claw-10-00.stl",
+      "file": "local-assets/articulated-v4/claw-10-00.stl",
       "rgba": [
         0.822786,
         0.822786,
@@ -1899,8 +1959,28 @@
       ]
     },
     {
+      "body": "wrist_mount",
+      "file": "local-assets/articulated-v4/wrist_mount-10-00.stl",
+      "rgba": [
+        0.822786,
+        0.822786,
+        0.822786,
+        1.0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "position_m": [
+        0.00173584,
+        0.058671457999999996,
+        -0.13414574199999998
+      ]
+    },
+    {
       "body": "lift_stage1",
-      "file": "local-assets/articulated-v3/lift_stage1-10-00.stl",
+      "file": "local-assets/articulated-v4/lift_stage1-10-00.stl",
       "rgba": [
         0.822786,
         0.822786,
@@ -1920,7 +2000,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-11-00.stl",
+      "file": "local-assets/articulated-v4/chassis-11-00.stl",
       "rgba": [
         0.376262,
         0.376262,
@@ -1940,7 +2020,7 @@
     },
     {
       "body": "claw",
-      "file": "local-assets/articulated-v3/claw-11-00.stl",
+      "file": "local-assets/articulated-v4/claw-11-00.stl",
       "rgba": [
         0.376262,
         0.376262,
@@ -1960,7 +2040,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-12-00.stl",
+      "file": "local-assets/articulated-v4/chassis-12-00.stl",
       "rgba": [
         0.938686,
         0.242281,
@@ -1980,7 +2060,7 @@
     },
     {
       "body": "claw",
-      "file": "local-assets/articulated-v3/claw-12-00.stl",
+      "file": "local-assets/articulated-v4/claw-12-00.stl",
       "rgba": [
         0.938686,
         0.242281,
@@ -2000,7 +2080,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-13-00.stl",
+      "file": "local-assets/articulated-v4/chassis-13-00.stl",
       "rgba": [
         0.955973,
         0.597202,
@@ -2020,7 +2100,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-14-00.stl",
+      "file": "local-assets/articulated-v4/chassis-14-00.stl",
       "rgba": [
         0.318547,
         0.318547,
@@ -2039,28 +2119,8 @@
       ]
     },
     {
-      "body": "lift",
-      "file": "local-assets/articulated-v3/lift-14-00.stl",
-      "rgba": [
-        0.318547,
-        0.318547,
-        0.318547,
-        1.0
-      ],
-      "rotation_deg": [
-        0,
-        0,
-        0
-      ],
-      "position_m": [
-        0.00173584,
-        0.058671457999999996,
-        -0.13414574199999998
-      ]
-    },
-    {
       "body": "claw",
-      "file": "local-assets/articulated-v3/claw-14-00.stl",
+      "file": "local-assets/articulated-v4/claw-14-00.stl",
       "rgba": [
         0.318547,
         0.318547,
@@ -2079,8 +2139,28 @@
       ]
     },
     {
+      "body": "wrist_mount",
+      "file": "local-assets/articulated-v4/wrist_mount-14-00.stl",
+      "rgba": [
+        0.318547,
+        0.318547,
+        0.318547,
+        1.0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "position_m": [
+        0.00173584,
+        0.058671457999999996,
+        -0.13414574199999998
+      ]
+    },
+    {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-15-00.stl",
+      "file": "local-assets/articulated-v4/chassis-15-00.stl",
       "rgba": [
         0.376262,
         0.23074,
@@ -2100,7 +2180,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-16-00.stl",
+      "file": "local-assets/articulated-v4/chassis-16-00.stl",
       "rgba": [
         1.0,
         1.0,
@@ -2120,7 +2200,7 @@
     },
     {
       "body": "lift",
-      "file": "local-assets/articulated-v3/lift-16-00.stl",
+      "file": "local-assets/articulated-v4/lift-16-00.stl",
       "rgba": [
         1.0,
         1.0,
@@ -2140,7 +2220,7 @@
     },
     {
       "body": "claw",
-      "file": "local-assets/articulated-v3/claw-16-00.stl",
+      "file": "local-assets/articulated-v4/claw-16-00.stl",
       "rgba": [
         1.0,
         1.0,
@@ -2159,8 +2239,28 @@
       ]
     },
     {
+      "body": "wrist_mount",
+      "file": "local-assets/articulated-v4/wrist_mount-16-00.stl",
+      "rgba": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rotation_deg": [
+        0,
+        0,
+        0
+      ],
+      "position_m": [
+        0.00173584,
+        0.058671457999999996,
+        -0.13414574199999998
+      ]
+    },
+    {
       "body": "lift_stage1",
-      "file": "local-assets/articulated-v3/lift_stage1-16-00.stl",
+      "file": "local-assets/articulated-v4/lift_stage1-16-00.stl",
       "rgba": [
         1.0,
         1.0,
@@ -2180,7 +2280,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-17-00.stl",
+      "file": "local-assets/articulated-v4/chassis-17-00.stl",
       "rgba": [
         0.191202,
         0.102242,
@@ -2200,7 +2300,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-18-00.stl",
+      "file": "local-assets/articulated-v4/chassis-18-00.stl",
       "rgba": [
         0.000607,
         0.208637,
@@ -2220,7 +2320,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-19-00.stl",
+      "file": "local-assets/articulated-v4/chassis-19-00.stl",
       "rgba": [
         0.337164,
         0.62396,
@@ -2240,7 +2340,7 @@
     },
     {
       "body": "claw",
-      "file": "local-assets/articulated-v3/claw-19-00.stl",
+      "file": "local-assets/articulated-v4/claw-19-00.stl",
       "rgba": [
         0.337164,
         0.62396,
@@ -2260,7 +2360,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-20-00.stl",
+      "file": "local-assets/articulated-v4/chassis-20-00.stl",
       "rgba": [
         0.947307,
         0.036889,
@@ -2279,8 +2379,28 @@
       ]
     },
     {
-      "body": "lift",
-      "file": "local-assets/articulated-v3/lift-20-00.stl",
+      "body": "claw",
+      "file": "local-assets/articulated-v4/claw-20-00.stl",
+      "rgba": [
+        0.947307,
+        0.036889,
+        0.036889,
+        1.0
+      ],
+      "rotation_deg": [
+        90,
+        0,
+        0
+      ],
+      "position_m": [
+        0.00173584,
+        0.1861662192,
+        -0.0978819655
+      ]
+    },
+    {
+      "body": "wrist_mount",
+      "file": "local-assets/articulated-v4/wrist_mount-20-00.stl",
       "rgba": [
         0.947307,
         0.036889,
@@ -2299,28 +2419,8 @@
       ]
     },
     {
-      "body": "claw",
-      "file": "local-assets/articulated-v3/claw-20-00.stl",
-      "rgba": [
-        0.947307,
-        0.036889,
-        0.036889,
-        1.0
-      ],
-      "rotation_deg": [
-        90,
-        0,
-        0
-      ],
-      "position_m": [
-        0.00173584,
-        0.1861662192,
-        -0.0978819655
-      ]
-    },
-    {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-21-00.stl",
+      "file": "local-assets/articulated-v4/chassis-21-00.stl",
       "rgba": [
         0.000607,
         0.000911,
@@ -2339,8 +2439,8 @@
       ]
     },
     {
-      "body": "lift",
-      "file": "local-assets/articulated-v3/lift-22-00.stl",
+      "body": "wrist_mount",
+      "file": "local-assets/articulated-v4/wrist_mount-22-00.stl",
       "rgba": [
         0.783538,
         0.462077,
@@ -2360,7 +2460,7 @@
     },
     {
       "body": "chassis",
-      "file": "local-assets/articulated-v3/chassis-23-00.stl",
+      "file": "local-assets/articulated-v4/chassis-23-00.stl",
       "rgba": [
         1.0,
         0.0,

@@ -219,12 +219,15 @@ int main(int argc, char** argv) {
         }
         const int wrist=mj_name2id(m,mjOBJ_BODY,"claw"),carriage=mj_name2id(m,mjOBJ_BODY,"lift");
         require(m->body_parentid[wrist]==carriage&&std::abs(m->body_pos[3*wrist+1]-base.claw.position_m[1]-base.claw.reach_extension_m)<1e-9,"the entire wrist moves forward on its carriage mount");
+        const int mount=mj_name2id(m,mjOBJ_BODY,"wrist_mount");
+        require(mount>=0&&m->body_parentid[mount]==carriage&&m->body_jntnum[mount]==0,"fixed wrist drive hardware translates with final carriage without rotating");
+        require(std::abs(m->body_pos[3*mount+1]-base.claw.reach_extension_m)<1e-9,"fixed drive hardware shares wrist extension");
         for(const auto&r:base.rollers)if(r.parent=="claw"){
           const int b=mj_name2id(m,mjOBJ_BODY,r.name.c_str());
           require(m->body_parentid[b]==wrist&&std::abs(m->body_pos[3*b+1]-r.position_m[1])<1e-9,"all wrist shafts keep their relative positions on the extended mount");}
         for(const char*name:{"wrist_mount_extension-1","wrist_mount_extension1"}){
           const int g=mj_name2id(m,mjOBJ_GEOM,name);require(g>=0&&m->geom_bodyid[g]==carriage,"visible support belongs to final lift stage");
-          require(m->geom_pos[3*g+1]-m->geom_size[3*g+1]<=base.claw.position_m[1]&&m->geom_pos[3*g+1]+m->geom_size[3*g+1]>=base.claw.position_m[1]+base.claw.reach_extension_m,"support bridges source mount and new wrist hinge");}
+          require(m->geom_pos[3*g+1]-m->geom_size[3*g+1]<=base.claw.position_m[1]-.03&&m->geom_pos[3*g+1]+m->geom_size[3*g+1]>=base.claw.position_m[1]-.03+base.claw.reach_extension_m,"support bridges source mount and new wrist hinge");}
         auto invalid=base;invalid.lift.stage_collision_boxes[0].size_m[1]=-1;bool rejected=false;
         try{invalid.validate();}catch(...){rejected=true;}require(rejected,"negative moving rail extent is rejected");
       }

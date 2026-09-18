@@ -226,12 +226,16 @@ std::string make_model(const Config& c) {
       // there is no detached visual or invisible grip-site reach adjustment.
       if(w.reach_extension_m>0)for(int side:{-1,1}){
         x<<"<geom name='wrist_mount_extension"<<side<<"' type='box' pos='"
-          <<w.position_m[0]+side*.083<<' '<<w.position_m[1]+w.reach_extension_m/2<<' '<<w.position_m[2]
+          <<w.position_m[0]+side*.112<<' '<<w.position_m[1]-.03+w.reach_extension_m/2<<' '<<w.position_m[2]-.0127
           <<"' size='.006 "<<w.reach_extension_m/2+ .006<<" .006' rgba='.62 .64 .68 1' material='aluminum' mass='0' contype='4' conaffinity='17' group='1'/>";
-        for(int end:{0,1})x<<"<geom type='sphere' pos='"<<w.position_m[0]+side*.083<<' '
-          <<w.position_m[1]+end*w.reach_extension_m<<' '<<w.position_m[2]+.007
+        for(int end:{0,1})x<<"<geom type='sphere' pos='"<<w.position_m[0]+side*.112<<' '
+          <<w.position_m[1]-.03+end*w.reach_extension_m<<' '<<w.position_m[2]-.0057
           <<"' size='.0035' rgba='.17 .18 .19 1' mass='0' contype='0' conaffinity='0' group='1'/>";
       }
+      // Fixed motor/pinion/hinge hardware shares the wrist mount translation
+      // while the claw alone rotates. Keep the supplied gear mesh alignment.
+      x<<"<body name='wrist_mount' pos='0 "<<w.reach_extension_m<<" 0'>"
+        <<mesh_geoms(c,"wrist_mount")<<"</body>";
       const double claw_thickness=.03;
       double roller_mass=0;for(const auto& r:c.rollers)if(r.parent=="claw")roller_mass+=r.mass_kg;
       const double claw_mass=w.mass_kg-roller_mass;
