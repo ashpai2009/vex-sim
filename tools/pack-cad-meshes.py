@@ -2,7 +2,7 @@
 """Split binary STL visual batches for MuJoCo's 200,000-face/file limit.
 
 Copies every triangle unchanged and keeps source metadata/colors. Output must be
-new; no geometry is optimized or deleted. Native profiles allow at most 64 files.
+new; no geometry is optimized or deleted. Native profiles allow at most 96 files.
 With a map-assembly.py body manifest, batches are also split by body so wheel
 geometry can be attached to the wheel bodies that rotate.
 """
@@ -75,7 +75,7 @@ def pack(assembly, output, max_faces=190000, exclude_components=(), bodies=None)
             continue
         if count:plans.append((mesh,path,count,records,mesh['body'],index))
     needed=sum((count+max_faces-1)//max_faces for _,_,count,_,_,_ in plans)
-    if needed>64:raise ValueError(f'{needed} files required; optimize further or reduce source palette to fit 64')
+    if needed>96:raise ValueError(f'{needed} files required; optimize further or reduce source palette to fit 96')
     output.mkdir(parents=True)
     assets=[]
     for index,(mesh,path,count,filtered,body,material) in enumerate(plans):

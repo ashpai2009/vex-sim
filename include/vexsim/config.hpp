@@ -72,6 +72,7 @@ struct ClawConfig {
   double start_angle_deg{-90};                  // Stowed at the floor by default.
   std::array<double,3> position_m{0, .14, 0};
   double intake_reach_m{.09}, hold_force_n{60};
+  std::array<double,3> grip_position_m{}; // Zero uses the generic mouth centre.
   // The floor intake draws Pins horizontally into a claw that is pointing at the
   // ground; the claw does not reach out for them. feed_reach_m is how far in
   // front of the grip the rollers can still drag a Pin, and feed_force_n how hard.

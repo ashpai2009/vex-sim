@@ -177,6 +177,7 @@ void Config::validate() const {
     if(claw.min_angle_deg<-180||claw.max_angle_deg>180)throw std::runtime_error("claw angle range must be within +/-180 degrees");
     if(!std::isfinite(claw.start_angle_deg)||claw.start_angle_deg<claw.min_angle_deg||claw.start_angle_deg>claw.max_angle_deg)
       throw std::runtime_error("claw.start_angle_deg must lie inside the claw angle range");
+    for(double value:claw.grip_position_m)if(!std::isfinite(value)||std::abs(value)>.6)throw std::runtime_error("claw.grip_position_m must be finite and within +/-0.6 m");
     if(claw.capacity<1||claw.capacity>4)throw std::runtime_error("claw.capacity must be 1..4");
     if(claw.length_m>.6||claw.width_m>.6)throw std::runtime_error("claw size must be at most 0.6 m");
     for(double value:claw.position_m)if(!std::isfinite(value)||std::abs(value)>2)throw std::runtime_error("claw.position_m must be finite and within +/-2 m");
@@ -275,7 +276,7 @@ void Config::validate() const {
   if(provisional.size()>32)throw std::runtime_error("provisional supports at most 32 named parameters");
   for(const auto& entry:provisional)
     if(entry.empty()||entry.size()>64)throw std::runtime_error("each provisional entry must name a parameter in 1..64 characters");
-  if(visual_meshes.size()>64)throw std::runtime_error("visual_meshes supports at most 64 meshes");
+  if(visual_meshes.size()>96)throw std::runtime_error("visual_meshes supports at most 96 meshes");
   std::uintmax_t total_bytes=0;
   for(const auto& mesh:visual_meshes){
     const bool roller=roller_names.count(mesh.body)!=0;
@@ -408,6 +409,7 @@ Config load_config(const std::filesystem::path& path) {
         claw.feed_reach_m=v.value("feed_reach_m",claw.feed_reach_m);
         claw.feed_force_n=v.value("feed_force_n",claw.feed_force_n);claw.hold_force_n=v.value("hold_force_n",claw.hold_force_n);
         claw.capacity=v.value("capacity",claw.capacity);
+        if(v.contains("grip_position_m"))claw.grip_position_m=v.at("grip_position_m").get<std::array<double,3>>();
         if(v.contains("position_m"))claw.position_m=v.at("position_m").get<std::array<double,3>>();
       }
     }
@@ -498,7 +500,7 @@ Config load_config(const std::filesystem::path& path) {
     }
     if(j.contains("visual_meshes")){
       const auto& meshes=j.at("visual_meshes");
-      if(!meshes.is_array() || meshes.size()>64)throw std::runtime_error("visual_meshes must be an array of at most 64 meshes");
+      if(!meshes.is_array() || meshes.size()>96)throw std::runtime_error("visual_meshes must be an array of at most 96 meshes");
       for(const auto& entry:meshes){
         VisualMesh mesh;mesh.body=entry.at("body").get<std::string>();
         const auto text=entry.at("file").get<std::string>();

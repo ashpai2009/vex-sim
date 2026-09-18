@@ -25,7 +25,7 @@ static std::string format(double value){
 static std::string mesh_assets(const Config& c){
   std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17);
   for(size_t i=0;i<c.visual_meshes.size();++i){const auto& mesh=c.visual_meshes[i];
-    out<<"<mesh name='imported"<<i<<"' file='"<<mesh_vfs_name(mesh,i)<<"' scale='"<<mesh.scale[0]<<' '<<mesh.scale[1]<<' '<<mesh.scale[2]<<"'/>";
+    out<<"<mesh inertia='shell' name='imported"<<i<<"' file='"<<mesh_vfs_name(mesh,i)<<"' scale='"<<mesh.scale[0]<<' '<<mesh.scale[1]<<' '<<mesh.scale[2]<<"'/>";
   }
   return out.str();
 }
@@ -197,7 +197,7 @@ std::string make_model(const Config& c) {
             +format(w.length_m*.2)+" .03' rgba='.85 .35 .12 1' contype='0' conaffinity='0' mass='0' group='1'/>")
         << (has_mesh(c,"claw")?"<geom name='claw_collision' type='box' pos='0 "+format(w.length_m/2)+" 0' size='"+format(w.width_m/2)+" "+format(w.length_m/2)+" .012' contype='"+claw_contype+"' conaffinity='"+claw_conaffinity+"' mass='0' group='3'/>":std::string{})
         << flex_rollers(c,"claw")
-        << "<site name='claw_grip' pos='0 " << w.length_m*.85 << " 0' size='.01' rgba='.2 .9 .3 .35' group='3'/>"
+        << "<site name='claw_grip' pos='" << w.grip_position_m[0] << ' ' << (w.grip_position_m==std::array<double,3>{}?w.length_m*.85:w.grip_position_m[1]) << ' ' << w.grip_position_m[2] << "' size='.01' rgba='.2 .9 .3 .35' group='3'/>"
         << "</body>";
     }
     x << "</body>";
