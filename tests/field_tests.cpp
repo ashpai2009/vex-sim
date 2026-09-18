@@ -1,5 +1,6 @@
 #include "vexsim/simulation.hpp"
 #include "vexsim/override_geometry.hpp"
+#include <json.hpp>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -202,6 +203,53 @@ int main(int argc, char** argv) {
       require(sim.state().mechanisms.held==2,"both pieces remain carried through the wrist sweep");
       Command eject;eject.intake=-1;sim.step(eject);
       require(sim.held_pin()<0&&sim.held_cup()<0,"B releases both members of the pair");
+    });
+    test("1516X rigid aperture carries and physically releases Cup payloads", [&] {
+      const auto folder=std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X";
+      nlohmann::json source;{std::ifstream f(folder/"robot.json");f>>source;}
+      source["visual_meshes"]=nlohmann::json::array();source["model_cache"]=false;
+      {std::ifstream f(folder/"field.json");std::ofstream out(temp.root/"field.json");out<<f.rdbuf();}
+      {std::ofstream out(temp.root/"actual.json");out<<source;}
+      const auto base=load_config(temp.root/"actual.json");
+      for(bool nested:{false,true}){
+        auto c=base;c.claw.start_angle_deg=-90;
+        int cup=-1,pin=-1;
+        for(size_t i=0;i<c.field.pieces.size();++i){auto& p=c.field.pieces[i];
+          if(!p.match_load&&p.type=="cup"&&cup<0)cup=int(i);
+          if(!p.match_load&&p.type=="pin"&&pin<0)pin=int(i);}
+        const auto& g=c.claw.grip_position_m;
+        const double x=c.start_x_m+c.lift.position_m[0]+c.claw.position_m[0]+g[0];
+        const double seat=c.claw.aperture_frame.position_m[2]-.1645/2-.005;
+        double mouth_y=0;int rollers=0;
+        for(const auto& r:c.rollers)if(r.command=="gripper"&&r.parent=="claw"){mouth_y+=r.position_m[1];++rollers;}
+        mouth_y/=rollers;
+        const double y=c.start_y_m+c.lift.position_m[1]+c.claw.position_m[1]+seat;
+        const double z=c.wheel_radius_m+c.lift.position_m[2]+c.claw.position_m[2]-mouth_y;
+        // Staged direct claw loading on its accessible shaft face, not a Cup
+        // teleported through the rigid aperture or supplied by floor intake.
+        auto& cup_piece=c.field.pieces[cup];cup_piece.position_m={x,y,z-.0401};cup_piece.roll_deg=90;cup_piece.heading_deg=0;
+        if(nested){auto& p=c.field.pieces[pin];p.position_m={x,y-.09,z-.04015};p.roll_deg=90;p.heading_deg=0;}
+        Simulation sim(c);Command input;input.intake=1;
+        for(int i=0;i<20;++i)sim.step(input);
+        require(sim.held_cup()==cup,"direct claw capture retains Cup");
+        if(nested)require(sim.held_pin()==pin,"nested Pin occupies the other slot");
+        const int body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(cup)).c_str());
+        const double before=sim.data()->xpos[3*body+2];input.lift=1;
+        for(int i=0;i<500;++i)sim.step(input);
+        require(sim.held_cup()==cup&&sim.data()->xpos[3*body+2]>before+.1,"Cup rises with final carriage");
+        input.lift=0;input.wrist_pose=WristPose::MatchLoading;
+        for(int i=0;i<500;++i)sim.step(input);
+        require(sim.held_cup()==cup&&std::abs(sim.data()->xmat[9*body+8])>.9,"Cup stays aligned through match-loading wrist pose");
+        if(nested)require(sim.held_pin()==pin,"both members stay carried through the wrist sweep");
+        input.intake=-1;input.wrist_pose=WristPose::Parallel;
+        for(int i=0;i<1000;++i)sim.step(input);
+        const int site=mj_name2id(sim.model(),mjOBJ_SITE,"claw_grip");
+        const double separation=mju_dist3(sim.data()->xpos+3*body,sim.data()->site_xpos+3*site);
+        std::cout<<"  actual Cup nested="<<nested<<" release separation="<<separation<<"m\n";
+        require(sim.held_cup()<0&&sim.held_pin()<0&&separation>.2,"B physically ejects Cup payload instead of trapping it on the plate");
+        if(nested){const int pin_body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(pin)).c_str());
+          require(mju_dist3(sim.data()->xpos+3*pin_body,sim.data()->site_xpos+3*site)>.2,"released nested Pin also separates from the claw");}
+      }
     });
     test("a piece resting in a zone scores its alliance", [&] {
       auto config = load_config(write_profile(field_json(0.6, 0), ""));

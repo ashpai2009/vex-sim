@@ -551,6 +551,15 @@ void Simulation::apply_grip(const Command& command) {
         mju_mulMatTVec(held.offset.data(),wrist,delta,3,3);
         held.seating=claw.aperture_radius_m>0;
       }
+      if(slot==1 && held_[0].index<0 && wrist_rollers && claw.aperture_radius_m>0){
+        // Grip the flared Cup end on the roller side. Its 80.2 mm rim cannot
+        // pass through the 63.5 mm plate opening; using the Pin's front-face
+        // anchor straddled the rigid plate and prevented physical ejection.
+        mjtNum delta[3],local[3];mju_sub3(delta,capture_mouth,grip);
+        mju_mulMatTVec(held.offset.data(),wrist,delta,3,3);
+        mju_sub3(delta,grip,data_->xpos+3*claw_body_);mju_mulMatTVec(local,wrist,delta,3,3);
+        held.offset[2]=claw.aperture_frame.position_m[2]-type->height_m/2-.005-local[2];
+      }
       if(held_[1-slot].index>=0) {
         const auto* p=data_->xpos+3*piece_body_[candidate];mjtNum delta[3]{p[0]-grip[0],p[1]-grip[1],p[2]-grip[2]};
         mju_mulMatTVec(held.offset.data(),wrist,delta,3,3);
@@ -581,7 +590,9 @@ void Simulation::apply_grip(const Command& command) {
       const auto* type=config_.field.find_type(config_.field.pieces[index].type);
       const double lateral=std::hypot(local[0]-claw.aperture_frame.position_m[0],local[1]-claw.aperture_frame.position_m[1]);
       if(lateral<.008 && aligned>.98)held.seating=false;
-      else local_target[2]=claw.aperture_frame.position_m[2]-type->height_m/2-.005-config_.claw.grip_position_m[2];
+      else {mjtNum grip_delta[3],grip_local[3];mju_sub3(grip_delta,grip,data_->xpos+3*claw_body_);
+        mju_mulMatTVec(grip_local,wrist,grip_delta,3,3);
+        local_target[2]=claw.aperture_frame.position_m[2]-type->height_m/2-.005-grip_local[2];}
     }
     // Compliance guides the flange up on the intake face before the narrow
     // end enters the opening. All movement still comes from bounded forces.
