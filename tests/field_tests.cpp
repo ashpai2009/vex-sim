@@ -49,6 +49,30 @@ int main(int argc, char** argv) {
       catch (const std::exception& e) { ++failures; std::cerr << "FAIL " << name << ": " << e.what() << '\n'; }
     };
 
+    test("actual Override preset gives every field object its own physical identity", [&] {
+      auto c=load_config(argv[1]);c.has_field=true;
+      c.field=load_field(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/field.json");
+      c.field_side_m=c.field.field_side_m;c.start_y_m=-1.2;Simulation sim(c);const auto* m=sim.model();
+      require(c.field.pieces.size()==115,"73 starting objects plus 42 finite reserve objects");
+      int pins=0,cups=0,active=0;
+      for(size_t i=0;i<c.field.pieces.size();++i){const auto& p=c.field.pieces[i];
+        const int b=mj_name2id(m,mjOBJ_BODY,("piece"+std::to_string(i)).c_str());
+        const int j=mj_name2id(m,mjOBJ_JOINT,("piece"+std::to_string(i)+"_free").c_str());
+        require(b>=0&&j>=0&&m->body_jntnum[b]==1&&m->jnt_type[j]==mjJNT_FREE,"every Pin/Cup keeps an independent free joint");
+        require(std::abs(m->body_mass[b]-c.field.find_type(p.type)->mass_kg)<1e-9,"individual mass is configured");
+        if(!p.match_load){++active;(p.type=="pin"?pins:cups)++;}
+      }
+      require(active==73&&pins==37&&cups==36,"drawing-based starting inventory is retained");
+      int goals=0,loaders=0;
+      for(const auto& object:c.field.structures){const int b=mj_name2id(m,mjOBJ_BODY,object.name.c_str());
+        require(b>=0,"named field structure exists");
+        if(object.shape=="override_goal"){++goals;require(m->body_jntnum[b]==0,"Goal is individually anchored");}
+        if(object.shape=="override_loader"){++loaders;require(mj_name2id(m,mjOBJ_JOINT,(object.name+"_slide").c_str())>=0,"Loader chute has its own slide");}
+      }
+      require(goals==9&&loaders==4&&c.field.toggles.size()==4,"nine Goals, four Loaders, four Toggles");
+      for(const auto& t:c.field.toggles)require(mj_name2id(m,mjOBJ_JOINT,(t.name+"_hinge").c_str())>=0,"Toggle has independent rotary state");
+      require(sim.match_stock(0,false)==11&&sim.match_stock(0,true)==10&&sim.match_stock(2,false)==11&&sim.match_stock(2,true)==10,"finite alliance stock is present");
+    });
     test("game pieces load as free bodies and rest on the floor", [&] {
       Simulation sim(load_config(write_profile(field_json(0.6, 0), "")));
       for (int i = 0; i < 500; ++i) sim.step({});
@@ -371,6 +395,39 @@ int main(int argc, char** argv) {
       require(hard<.5,"a hard spin topples it past horizontal");
       std::cout<<"  Pin max tilt: 3 rad/s "<<std::acos(gentle)*180/pi<<" deg, 8 rad/s "
         <<std::acos(firm)*180/pi<<" deg, 12 rad/s topples\n";
+    });
+    test("four Pin/Cup pairs settle into the middle Goal without welds", [&] {
+      std::ostringstream field;
+      field<<R"({"schema_version":1,"game":"Override","piece_types":{
+        "pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,"rolling_friction":0.01},
+        "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045,"rolling_friction":0.01}},
+        "structures":[{"name":"middle","shape":"override_goal","position_m":[0.8,0.8,0],"size_m":[0.1425,0.1425,0.2227]}],"pieces":[)";
+      for(int i=0;i<8;++i){if(i)field<<',';
+        const bool cup=i%2;const double half=cup?.08225:.0825;
+        const double center=.2227+.008+.0835*i+.003*(i+1);
+        field<<"{\"type\":\""<<(cup?"cup":"pin")<<"\",\"position_m\":[0.8,0.8,"<<center-half<<"]}";
+      }
+      field<<"]}";Simulation sim(load_config(write_profile(field.str(),"")));
+      for(int i=0;i<2500;++i)sim.step({});
+      double last=.2227,top=0;
+      for(int i=0;i<8;++i){const int b=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(i)).c_str());
+        const double z=sim.data()->xpos[3*b+2];
+        require(i==0?(z>last+.004&&z<last+.025):(z>last+.06&&z<last+.105),"each independent piece seats into the previous object");
+        require(sim.data()->xmat[9*b+8]>.95,"a centered stack remains upright under contact alone");
+        last=z;top=z+(i%2?.08225:.0825);
+      }
+      require(top>.85&&top<1.02,"four modeled pairs fit a plausible middle-Goal stack height");
+      std::cout<<"  Four-pair modeled stack top="<<top<<"m ("<<top/.0254<<"in); physical seating measurement pending\n";
+    });
+    test("Cup inertia reflects the hollow tapered walls and central web", [&] {
+      const auto inertia=override_cup_inertia(.045);
+      require(inertia[0]>0&&inertia[2]>0&&std::abs(inertia[0]-inertia[1])<1e-12,"Cup inertia remains symmetric and positive");
+      require(inertia[2]>.045*.0401*.0401/2,"hollow walls put more mass away from the long axis than a solid cylinder");
+      const std::string field=R"({"schema_version":1,"game":"Override",
+        "piece_types":{"cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045}},
+        "pieces":[{"type":"cup","position_m":[0.8,0.8,0]}]})";
+      Simulation sim(load_config(write_profile(field,"")));const int body=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+      for(int i=0;i<3;++i)require(std::abs(sim.model()->body_inertia[3*body+i]-inertia[i])<1e-9,"the hollow-shell estimate reaches the compiled body");
     });
     test("narrow Pin ends topple beyond their balance angle despite side rolling drag", [&] {
       const std::string field=R"({"schema_version":1,"game":"Override",

@@ -102,6 +102,22 @@ std::array<double,3> override_pin_inertia(double mass_kg){
   }
   return {mass_kg*transverse/volume,mass_kg*transverse/volume,mass_kg*axial/volume};
 }
+std::array<double,3> override_cup_inertia(double mass_kg){
+  // Symmetric tapered hollow shell plus the middle web. The drawn external
+  // dimensions are fixed; 1.5 mm wall/2 mm web thickness remain estimates.
+  constexpr double web_radius=.028,web_thickness=.002;
+  double volume=pi*web_radius*web_radius*web_thickness;
+  double transverse=volume*(3*web_radius*web_radius+web_thickness*web_thickness)/12;
+  double axial=volume*web_radius*web_radius/2;
+  constexpr int slices=4096;const double dz=(.08225-.001)/slices;
+  for(int i=0;i<slices;++i){
+    const double z=.001+(i+.5)*dz,outer=.0295+.0106*z/.08225,inner=outer-.0015;
+    const double dv=2*pi*(outer*outer-inner*inner)*dz;
+    volume+=dv;transverse+=dv*(z*z+(outer*outer+inner*inner)/4);
+    axial+=dv*(outer*outer+inner*inner)/2;
+  }
+  return {mass_kg*transverse/volume,mass_kg*transverse/volume,mass_kg*axial/volume};
+}
 std::string override_assets(){
   auto s=stream();
   for(int half=0;half<2;++half){
