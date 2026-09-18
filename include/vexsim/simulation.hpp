@@ -124,7 +124,9 @@ class Simulation {
   };
   std::array<HeldPiece,2> held_{}; // One Pin and one Cup; both remain free bodies.
   bool is_held(int index) const { return held_[0].index==index || held_[1].index==index; }
-  void release_piece();
+  void release_piece(bool eject=false);
+  std::array<int,2> ejecting_{-1,-1}, eject_direction_{-1,-1};
+  double eject_started_s_{};
   std::vector<bool> piece_active_;
   std::vector<int> loader_body_, loader_dof_, loader_qpos_;
   std::vector<double> loader_target_;

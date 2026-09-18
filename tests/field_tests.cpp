@@ -232,7 +232,7 @@ int main(int argc, char** argv) {
         double mouth_y=0;int rollers=0;
         for(const auto& r:c.rollers)if(r.command=="gripper"&&r.parent=="claw"){mouth_y+=r.position_m[1];++rollers;}
         mouth_y/=rollers;
-        const double y=c.start_y_m+c.lift.position_m[1]+c.claw.position_m[1]+seat;
+        const double y=c.start_y_m+c.lift.position_m[1]+c.claw.position_m[1]+c.claw.reach_extension_m+seat;
         const double z=c.wheel_radius_m+c.lift.position_m[2]+c.claw.position_m[2]-mouth_y;
         // Staged direct claw loading on its accessible shaft face, not a Cup
         // teleported through the rigid aperture or supplied by floor intake.
@@ -257,8 +257,15 @@ int main(int argc, char** argv) {
           require(std::abs(axis[2]*pin_axis[2]+axis[5]*pin_axis[5]+axis[8]*pin_axis[8])>.97,"both carried members share their orientation");
         };
         check_pair();
-        const double before=sim.data()->xpos[3*body+2];input.lift=1;
-        for(int i=0;i<1000;++i){sim.step(input);if(i%100==99)check_pair();}
+        const double before=sim.data()->xpos[3*body+2];
+        // Clear the fixed upper tower braces before raising a horizontal Cup.
+        // Partial lift clears the nested Pin's lower tip during the wrist sweep.
+        for(int i=0;i<400;++i){input.lift=sim.state().mechanisms.lift_height_m<.10?1:0;sim.step(input);}
+        input.lift=0;input.wrist_pose=WristPose::Parallel;
+        for(int i=0;i<800;++i)sim.step(input);
+        input.lift=1;
+        for(int i=0;i<1200;++i){sim.step(input);if(i%100==99)check_pair();}
+        std::cout<<"  full-field nested="<<nested<<" heldCup="<<sim.held_cup()<<" lift="<<sim.state().mechanisms.lift_height_m<<" cupZ="<<sim.data()->xpos[3*body+2]<<" before="<<before<<"\n";
         require(sim.held_cup()==cup&&sim.state().mechanisms.lift_height_m>.60&&sim.data()->xpos[3*body+2]>before+.1,"Cup reaches full carriage travel with render-only meshes omitted");
         input.lift=0;input.wrist_pose=WristPose::MatchLoading;
         for(int i=0;i<500;++i){sim.step(input);if(i%100==99)check_pair();}

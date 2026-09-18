@@ -324,7 +324,8 @@ void Simulation::step(Command command) {
   }
   if(config_.controls.coupled_intakes){command.gripper=command.intake;command.toggle_roller=command.intake;}
   data_->userdata[0]=grasp_userdata_tag;
-  for(int i=0;i<2;++i)data_->userdata[1+i]=held_[i].index>=0?piece_body_[held_[i].index]+1:0;
+  for(int i=0;i<2;++i){const int index=held_[i].index>=0?held_[i].index:ejecting_[i];
+    data_->userdata[1+i]=index>=0?piece_body_[index]+1:0;}
   const auto step1_start=std::chrono::steady_clock::now();
   mj_step1(model_.get(), data_.get());
   profile_.collision_s+=std::chrono::duration<double>(std::chrono::steady_clock::now()-step1_start).count();
@@ -432,7 +433,21 @@ void Simulation::apply_mechanisms(const Command& command) {
   data_->qfrc_applied[claw_dof_] += claw_torque;
   mechanisms_.claw_voltage_v = claw_voltage;
 }
-void Simulation::release_piece() {held_={};data_->userdata[1]=data_->userdata[2]=0;}
+void Simulation::release_piece(bool eject) {
+  if(eject){
+    bool started=false;
+    for(int slot=0;slot<2;++slot)if(held_[slot].index>=0){
+      ejecting_[slot]=held_[slot].index;started=true;
+      mjtNum delta[3],local[3];
+      mju_sub3(delta,data_->xpos+3*piece_body_[ejecting_[slot]],data_->xpos+3*claw_body_);
+      mju_mulMatTVec(local,data_->xmat+9*claw_body_,delta,3,3);
+      eject_direction_[slot]=local[2]<config_.claw.aperture_frame.position_m[2]?-1:1;
+    }
+    if(started)eject_started_s_=data_->time;
+  }else ejecting_={-1,-1};
+  held_={};
+  for(int slot=0;slot<2;++slot)data_->userdata[slot+1]=ejecting_[slot]>=0?piece_body_[ejecting_[slot]]+1:0;
+}
 void Simulation::apply_grip(const Command& command) {
   if(grip_site_<0 || piece_body_.empty())return;
   const auto& claw=config_.claw;
@@ -442,7 +457,7 @@ void Simulation::apply_grip(const Command& command) {
   const double gripper=config_.controls.coupled_intakes?command.intake:
     (command.gripper!=0?command.gripper:command.intake); // Older generic profiles use one intake axis.
   mechanisms_.intake_command=command.intake;
-  if(gripper<0)release_piece();
+  if(gripper<0)release_piece(true);
   const bool floor_ready=lift_qpos_>=0 && data_->qpos[lift_qpos_]<=.008 &&
     std::abs(data_->qpos[claw_qpos_]-radians(-90))<=radians(6);
   mjtNum floor_mouth[3]{};int rollers=0;
@@ -460,6 +475,31 @@ void Simulation::apply_grip(const Command& command) {
     for(int a=0;a<3;++a)capture_mouth[a]+=data_->xpos[3*body+a];++wrist_rollers;
   }
   for(int a=0;a<3;++a)capture_mouth[a]=wrist_rollers?capture_mouth[a]/wrist_rollers:grip[a];
+  // Flexible rubber does not turn rigid at button release. Keep only the
+  // departing member's flexwheel contacts compliant during the short exit,
+  // applying motor-limited belt traction and equal reaction, without changing
+  // any pose or disabling the plate/field contacts. Held flags clear at B.
+  int source=-1;for(size_t r=0;r<config_.rollers.size();++r)
+    if(config_.rollers[r].command=="gripper"&&config_.rollers[r].linked_to.empty()){source=int(r);break;}
+  mjtNum wrist_velocity[6]{};mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,claw_body_,wrist_velocity,0);
+  for(int slot=0;slot<2;++slot){const int index=ejecting_[slot];if(index<0)continue;
+    const int body=piece_body_[index];const auto* position=data_->xpos+3*body;
+    const auto* type=config_.field.find_type(config_.field.pieces[index].type);
+    if(gripper>=0||source<0||data_->time-eject_started_s_>.45||mju_dist3(position,capture_mouth)>type->height_m/2+.055){ejecting_[slot]=-1;continue;}
+    const auto& roller=config_.rollers[source];const double sign=roller.reversed?-1:1;
+    const double speed=std::clamp(-sign*data_->qvel[roller_dof_[source]]*roller.radius_m,0.,roller.cartridge_rpm*2*pi/60*roller.radius_m);
+    mjtNum velocity[6]{},delta[3],spin[3];mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,body,velocity,0);
+    mju_sub3(delta,position,data_->xipos+3*claw_body_);mju_cross(spin,wrist_velocity,delta);
+    const double direction=eject_direction_[slot];
+    const double along=direction*((velocity[3]-wrist_velocity[3]-spin[0])*wrist[2]+(velocity[4]-wrist_velocity[4]-spin[1])*wrist[5]+(velocity[5]-wrist_velocity[5]-spin[2])*wrist[8]);
+    const double limit=std::min(claw.hold_force_n/2,cartridge_stall(roller.cartridge_rpm)*.85/roller.radius_m/2);
+    const double traction=std::clamp(model_->body_mass[body]*60*(speed-along),-limit,limit);
+    data_->qfrc_applied[roller_dof_[source]]+=sign*traction*roller.radius_m;
+    mjtNum force[3]{direction*wrist[2]*traction,direction*wrist[5]*traction,direction*wrist[8]*traction};
+    mj_applyFT(model_.get(),data_.get(),force,nullptr,position,body,data_->qfrc_applied);
+    for(auto& value:force)value=-value;
+    mj_applyFT(model_.get(),data_.get(),force,nullptr,position,claw_body_,data_->qfrc_applied);
+  }
   double grip_lever=.025;
   if(wrist_rollers){
     mjtNum delta[3],centre[3];mju_sub3(delta,capture_mouth,data_->xpos+3*claw_body_);
@@ -624,7 +664,7 @@ void Simulation::apply_grip(const Command& command) {
     mjtNum force[3];
     for(int a=0;a<3;++a)force[a]=mass*omega*omega*(target[a]-position[a])-2*mass*omega*(velocity[3+a]-grip_velocity[3+a]-offset_velocity[a]);
     const double magnitude=mju_norm3(force),limit=claw.hold_force_n/std::max(1,mechanisms_.held);
-    if(magnitude>3*limit){release_piece();break;}
+    if(magnitude>3*limit||mju_dist3(target,position)>std::max(.08,claw.intake_reach_m)){release_piece();break;}
     if(magnitude>limit)mju_scl3(force,force,limit/magnitude);
     mjtNum desired[4],inverse[4],error[4],rotation_error[3],torque[3];
     mju_mulQuat(desired,data_->xquat+4*claw_body_,held.relative_quat.data());
