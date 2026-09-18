@@ -1,31 +1,51 @@
 # Physics and realism
 
-The goal is realistic, measurable drive response. V0 is a physically motivated model with provisional parameters, not a calibrated prediction for an unknown competition robot.
+The simulator uses measured CAD/drawing geometry with provisional dynamics. Native checks establish stability and modeled behavior; they do not establish agreement with the real 1516X robot. [Measurement protocol](MEASUREMENT_PROTOCOL.md) lists the data needed for calibration.
 
-## Coordinates and units
+## Integration and coordinates
 
-SI throughout: meters, kg, seconds, radians, N, N·m, V. World/body at zero yaw: +X right, +Y forward, +Z up. Positive yaw is counterclockwise viewed from above (nose turns toward -X). Wheel rolling direction is unit vector d; positive wheel angular velocity means positive rolling speed along d (bottom surface velocity is opposite d). Axle a = (-d.y, d.x, 0). CSV headings are radians; display converts explicitly to degrees. External ratio G means motor-output revolutions per wheel revolution, so speed is divided by G and torque multiplied by G.
+Units are meters, kilograms, seconds, radians, newtons and N·m. At zero heading, +X is right, +Y forward and +Z up; positive yaw is counterclockwise. External drivetrain ratio is motor-output revolutions per wheel revolution. Reduction divides wheel speed and multiplies torque.
 
-## Bodies and integration
+MuJoCo 3.4.0 integrates the free chassis, four wheels, moving lift stages, wrist, eight rollers, Pins/Cups and articulated field elements. The profile runs 2 ms physics and 10 ms control with implicit-fast integration. Override contacts use an elliptic solver with 40 iterations and 1e−6 tolerance; generic profiles retain their stricter defaults. Rendering quality changes no timestep, geometry or controller cadence. Stepping and drawing use separate data snapshots and an immutable shared model.
 
-MuJoCo handles a free six-degree chassis, gravity, wall/body collisions, and four hinged wheels. Total profile mass includes wheel mass; chassis mass is the remainder. Chassis box dimensions initially determine its inertia, which must later be replaced by measured/CAD-derived mass properties. Wheel inertia includes configurable reflected drivetrain inertia. Contact support uses a spherical envelope so omni-wheel roller detail does not cause chatter; visible wheel cylinders are visual only. This envelope is an approximation, especially against walls/obstacles.
+Settled Override pieces may sleep at the unchanged 0.005 m/s tolerance. Reserves initialize asleep; insertion and impacts wake them. The robot remains awake. Contact settling, wake and reset are tested. Simulation does not skip time to conceal a backlog.
 
-Default fixed dt = 0.002 s, control dt = 0.010 s, implicit-fast integration. Validate smaller dt before accepting drive parameters. Collision solver settings are centralized and documented in the profile. No direct pose/velocity setting during driving.
+## Motors and omniwheel traction
 
-## Motor
+The shaft law is `tau = stall_torque * (voltage/nominal_voltage − motor_speed/free_speed)`, capped by configured torque. Gearing and efficiency convert shaft torque to wheel or mechanism load. Coast disconnects electrical damping; brake retains back-EMF damping. Fixed supply, provisional torque/efficiency and omitted current regulation, heating, backlash and exact V5 firmware limit transfer accuracy.
 
-Initial output-shaft law: tau = stall_torque * (voltage / nominal_voltage - motor_speed / free_speed), limited by configurable maximum torque. Motor speed = wheel speed * G. Wheel drive torque = tau * G * efficiency. This represents back EMF and finite torque; it is not an exact V5 firmware model. Zero voltage in coast mode disconnects electrical braking; brake mode retains back-EMF damping. Mechanical bearing drag is configurable. Supply is fixed. V0 omits current regulation, thermal limiting, gear backlash and hold-position firmware. Parameters are versioned/calibratable, and provisional values are explicitly labeled.
+Wheel support uses a spherical contact envelope; omni roller details are visual. Native normal forces determine available directional traction. Smooth driven/passive slip forces are limited to a friction ellipse and applied at the real contact point, with wheel reaction torque. Airborne wheels do not propel the chassis. Normal load comes from the preceding completed tick, gated by current floor contact, giving a known one-timestep lag. Reflected drivetrain inertia remains configurable.
 
-VEX lists 100/200/600 RPM cartridges and 11W motors, but those labels alone do not define a measured torque-speed/firmware curve. Do not present provisional stall torque as an official spec. Native MuJoCo DC motor modeling is a future option when electrical/firmware measurements justify it; the initial configurable shaft law is intentionally smaller.
+## Connected lift and wrist
 
-## Omni contact model
+1516X has fixed, intermediate and final rail pairs. The final carriage rises 640 mm and the intermediate rises half that distance provisionally; equality constraints transfer intermediate mass and load. CAD engagement remains at least 27 mm /37 mm. Thin paired rail proxies replace the filled central carriage and overly deep fixed tower slabs. The lower chassis/frame contacts are still broad envelopes and need tighter CAD proxies for Goal approach clearances.
 
-Use native normal contact forces with wheel-floor tangential friction disabled to avoid double-counting. At a currently active wheel-floor contact, compute contact-point velocity, rim speed, and slip along the projected wheel drive direction. Driven force Fd = mu_d * N * tanh(slip / slip_speed). Passive roller resistance Fr = -mu_r * N * tanh(v_roller / roller_slip_speed). Limit combined force to an ellipse. Add configurable rolling resistance opposing contact speed. Apply the tangential force at the physical contact point to the wheel body: MuJoCo carries both chassis translation and wheel reaction torque. Motor torque acts on the hinge. Slip changes wheel speed; airborne wheels spin without ground propulsion.
+The 8 kg total robot mass includes wheels, rollers and the 2 kg moving assembly; the 0.25 kg intermediate pair and 0.8 kg claw are not counted twice. Moving-stage COM and inertia use CAD group bounds as estimates, not actual component mass properties. Lift holding includes gravity feedforward, intermediate deployment and station keeping. The wrist uses capped motor response and gravity holding with latched −90°, 0° and +10° presets. Payload contact/reaction contributes load; no mechanism pose is teleported by driver input.
 
-N is the previous completed tick's wheel-floor normal force, gated by current contact, so normal-load coupling has one timestep lag. Cold-start contacts acquire load after one tick. This explicit approximation needs convergence tests and is a known limit for impacts/fast load transfer. Reject propulsion on walls and inactive contact gaps. Loads are never permanently assumed to equal mg/4. World gravity supplies normal support; measured contact loads permit load transfer.
+The four small wrist wheels belong to two shafts: wheels on one shaft rotate together, upper/lower shafts oppose. Floor and large rear Toggle wheels share a motor through joint coupling, transmitting load. Rear chain ratio/polarity remain provisional +1:1.
 
-## Validation and known limits
+## Intake, claw and release
 
-Test forward/strafe/yaw symmetry, lower-friction traction limits, no airborne traction, speed response, coast versus brake, gravity/rest, wall stopping, deterministic reruns, and dt halving. A smooth slip law permits low-speed creep and requires measured fitting. Tire compliance, roller impacts, uneven terrain and real V5 closed-loop firmware are omitted. The empty 12-foot square is a development field, not an accurate Override layout.
+Floor intake can spin in any pose. Transfer assistance applies to lying, end-first Pins only with lift ≤8 mm and wrist within 6° of perpendicular. Its narrow corridor excludes broad-side and upright Pins and Cups. Loaded transport approaches a bounded surface speed with capped force, equal chassis reaction and source shaft load. This approximates belt/flexwheel contact.
 
-Sources: [MuJoCo contact/solver model](https://mujoco.readthedocs.io/en/latest/computation/), [MuJoCo native simulation API](https://mujoco.readthedocs.io/en/latest/programming/simulation.html), [VEX cartridges](https://www.vexrobotics.com/276-4840.html), [VEX motor performance](https://kb.vex.com/hc/en-us/articles/360044325872-Understanding-V5-Smart-Motor-11W-Performance).
+Claw capture has one Pin slot and one Cup slot. A second object must satisfy radial, axial and orientation checks for nesting. Each remains a free body; contact between the pair and with the field stays active. A mass-scaled spring/damper supplies retention, capped by a shared 60 N estimated pressure budget. Angular resistance uses the actual roller span and a capped torque budget. Equal and opposite reaction loads the robot. Strong external displacement can strip a piece free.
+
+The blue plate has a CAD-measured 63.5 mm round opening and 1.6002 mm thickness, represented by sixteen convex sectors. Its rigid contacts remain active while carrying. Scoped per-data filtering substitutes compliance only for the flexwheels; it never changes shared collision masks. Floor-fed Pin guiding first clears the flange on the intake face, then seats its narrow end. A Cup is held by its flared end on the roller side so its 80.2 mm rim is not pulled through the smaller opening. Nested offsets are preserved. These guiding/seating paths, grip force and rubber deformation still need bench validation.
+
+B restores full roller contact and releases both slots. Acceptance checks require spatial separation as well as an empty held flag. The native full-field Pin cycle and staged actual-profile Cup/pair checks exercise carrying, wrist presentation and physical release. They do not prove a complete real-Goal scoring route or real loaded eject direction/speed.
+
+## Pins, Cups and field contact
+
+Pins use the official symmetric tapered profile, 165 mm long with an 80.3 mm flange and 35.6 mm tips. At the provisional 60 g mass, uniform-density integration gives transverse inertia 0.00010068 and axial 0.00002169 kg·m². Hollow-wall mass distribution and elasticity are unmeasured. Faceted tip colliders settle more reliably than the trial analytic cylinders.
+
+Cups use tapered hollow wall boxes and an estimated central web. Inertia integrates a provisional 1.5 mm shell and 2 mm web at 45 g; actual thickness, material and mass need measurement. Ends remain open and nesting comes from contact, not welds. Goal sockets also remain open. An independent four-Pin/four-Cup middle-Goal stack settles through contact only; its seating depths are modeled.
+
+Piece contacts use `condim=6`. Rolling/torsional friction parameters have units of length in MuJoCo. The practice field uses broad-side rolling resistance 0.03 m and narrow Pin tip resistance 0.001 m, allowing settling without resisting tip-over excessively. Native checks keep a 10° Pin stable and allow a 16° Pin to fall; geometry alone estimates a 12.2° balance limit. These thresholds and drag coefficients are not measured real-material values.
+
+Every field piece has its own free body. Goals are anchored independently, Loaders slide with finite-stock gravity insertion and obstruction refusal, and Toggles rotate from physical roller contact. Rotary Toggle detents/seated states are uncalibrated. Placement counts are practice diagnostics; official scoring and match phases are future work.
+
+## Accuracy gates
+
+Measure mass/COM, shaft ratios, lift deployment, wrist alignment, slip, piece inertia, nesting depths, impact bounce, rubber pressure and loaded feed/ejection first. Fit against one set of measured runs and validate on independent drive/mechanism/stack runs. Check smaller timesteps for the actual populated robot and payload, not just the example drivetrain. Tire compliance, plastic flexibility, chain/cable slack, detailed V5 firmware, real sensor delay/noise and GPU-side/input latency remain limitations.
+
+Sources: [MuJoCo computation](https://mujoco.readthedocs.io/en/stable/computation/), [MuJoCo simulation API](https://mujoco.readthedocs.io/en/stable/programming/simulation.html), [VEX Override drawings](OVERRIDE_IMPLEMENTATION.md), [V5 motor performance](https://kb.vex.com/hc/en-us/articles/360044325872-Understanding-V5-Smart-Motor-11W-Performance).
