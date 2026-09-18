@@ -193,6 +193,15 @@ void Config::validate() const {
       if(!std::isfinite(box.size_m[axis])||box.size_m[axis]<=0||box.size_m[axis]>.6||
          !std::isfinite(box.position_m[axis])||std::abs(box.position_m[axis])>.6)
         throw std::runtime_error("claw collision proxy sizes must be positive and finite, with positions within +/-0.6 m");
+    if(!std::isfinite(claw.aperture_radius_m)||claw.aperture_radius_m<0)throw std::runtime_error("claw aperture radius must be finite and nonnegative");
+    if(claw.aperture_radius_m>0){
+      if(!claw.collision_boxes.empty())throw std::runtime_error("choose claw collision_boxes or collision_aperture, not both");
+      for(int a=0;a<3;++a)if(!std::isfinite(claw.aperture_frame.size_m[a])||claw.aperture_frame.size_m[a]<=0||claw.aperture_frame.size_m[a]>.6||
+        !std::isfinite(claw.aperture_frame.position_m[a])||std::abs(claw.aperture_frame.position_m[a])>.6)
+        throw std::runtime_error("claw aperture frame must have finite positive dimensions and bounded position");
+      if(claw.aperture_radius_m>=std::min(claw.aperture_frame.size_m[0],claw.aperture_frame.size_m[1])/2-.001)
+        throw std::runtime_error("claw aperture must leave a positive frame around its opening");
+    }
     if(claw.capacity<1||claw.capacity>4)throw std::runtime_error("claw.capacity must be 1..4");
     if(claw.length_m>.6||claw.width_m>.6)throw std::runtime_error("claw size must be at most 0.6 m");
     for(double value:claw.position_m)if(!std::isfinite(value)||std::abs(value)>2)throw std::runtime_error("claw.position_m must be finite and within +/-2 m");
@@ -446,6 +455,12 @@ Config load_config(const std::filesystem::path& path) {
           const auto& boxes=v.at("collision_boxes");
           if(!boxes.is_array()||boxes.size()>16)throw std::runtime_error("claw.collision_boxes must be an array of at most 16 proxies");
           for(const auto& box:boxes)claw.collision_boxes.push_back({box.at("size_m").get<std::array<double,3>>(),box.at("position_m").get<std::array<double,3>>()});
+        }
+        if(v.contains("collision_aperture")){
+          const auto& a=v.at("collision_aperture");
+          claw.aperture_radius_m=a.at("radius_m").get<double>();
+          claw.aperture_frame={a.at("size_m").get<std::array<double,3>>(),a.at("position_m").get<std::array<double,3>>()};
+          if(claw.aperture_radius_m<=0)throw std::runtime_error("collision_aperture radius_m must be positive");
         }
         if(v.contains("grip_position_m"))claw.grip_position_m=v.at("grip_position_m").get<std::array<double,3>>();
         if(v.contains("position_m"))claw.position_m=v.at("position_m").get<std::array<double,3>>();

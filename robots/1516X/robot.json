@@ -202,60 +202,23 @@
         0.08873232579216851,
         0.06763593820542999
       ],
-      "collision_boxes": [
-        {
-          "size_m": [
-            0.0401735047,
-            0.0799171602,
-            0.0016002009999999955
-          ],
-          "position_m": [
-            -0.055200147750000005,
-            0.0888553363,
-            0.042735299999999976
-          ]
-        },
-        {
-          "size_m": [
-            0.07,
-            0.009958580100000003,
-            0.0016002009999999955
-          ],
-          "position_m": [
-            -0.00011339540000000303,
-            0.053876046250000004,
-            0.042735299999999976
-          ]
-        },
-        {
-          "size_m": [
-            0.0401735047,
-            0.0799171602,
-            0.0016002009999999955
-          ],
-          "position_m": [
-            0.05497335695,
-            0.0888553363,
-            0.042735299999999976
-          ]
-        },
-        {
-          "size_m": [
-            0.07,
-            0.009958580100000003,
-            0.0016002009999999955
-          ],
-          "position_m": [
-            -0.00011339540000000303,
-            0.12383462635,
-            0.042735299999999976
-          ]
-        }
-      ],
-      "_collision_note": "Open rim proxy of CAD plate 313: measured outer bounds and 1.6002 mm thickness, 70x60 mm estimated aperture. Exact octagonal aperture/chamfers and bolt holes remain visual. Replaces the solid wrist slab that filled the Pin passage.",
+      "_collision_note": "Source OBJ component 313 front-face boundary gives a 63.5 mm round opening and 1.6002 mm plate thickness. Sixteen convex sectors preserve a circular clearance in the wrist-local XY plane. Outer rectangle/chamfers and bolt holes remain simplified contact geometry; original CAD visuals are unchanged.",
       "floor_intake_direction": -1,
       "_feed_note": "The separate CAD floor intake is on negative Y, feeding through the open chassis to the positive-Y wrist. Capture occurs at the four wrist rollers; the retained centre is referenced to the source Pin placement through the plate. Belt transport, flexwheel deformation and exact roller contact remain bounded approximations.",
-      "_grip_reference": "Derived from the common source placement of CAD Pin halves 231/232 through plate 313, transformed into the claw frame. The anchor now follows the intended Pin centre, rather than the wheel axle plane 55 mm behind it. Holding force, exact roller contact and deformation remain estimates."
+      "_grip_reference": "Derived from the common source placement of CAD Pin halves 231/232 through plate 313, transformed into the claw frame. The anchor now follows the intended Pin centre, rather than the wheel axle plane 55 mm behind it. Holding force, exact roller contact and deformation remain estimates.",
+      "collision_aperture": {
+        "radius_m": 0.03175,
+        "size_m": [
+          0.1503470094,
+          0.0799171602,
+          0.001600201
+        ],
+        "position_m": [
+          -0.0001133954,
+          0.0888553363,
+          0.0427353
+        ]
+      }
     }
   },
   "_collision": "Measured from the STEP export, not guessed. The intake throat is open: the two 1x1x9 angles that form it sit at x -0.0430 and +0.0430 in the robot frame, an 86.1 mm gap for an 80.3 mm Pin flange, and the corridor behind them is clear from the front bumper to the rear at z 0.005..0.140. A solid chassis box therefore made the intake physically impossible. The lower proxy is now two side rails leaving that throat open. The lift tower is two C-channel uprights at x +/-0.116, not a 300 mm cube: the old cube filled the entire volume the claw lifts a Pin through. The floor of the lowest box stays 18 mm above the wheel contact plane. See docs/BODY_MAPPING.md.",

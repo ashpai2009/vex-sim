@@ -143,6 +143,19 @@ int main(int argc, char** argv) {
       require(open>rim+.02,"the centre passes through, while the measured rim remains solid");
       require(mj_name2id(sim.model(),mjOBJ_GEOM,"claw_frame0")>=0,"frame colliders belong to the moving wrist");
     });
+    test("round wrist aperture clears the tip and blocks oversized flange corners", [&] {
+      auto c=load_config(write_profile(field_json(.8,0),mechanisms));c.claw.start_angle_deg=0;
+      c.claw.aperture_radius_m=.03175;c.claw.aperture_frame={{.150,.080,.0016},{0,.08,.04}};
+      Simulation sim(c);const int claw=mj_name2id(sim.model(),mjOBJ_BODY,"claw");
+      mjtByte groups[6]{0,0,0,1,0,0};mjtNum direction[3]{0,0,-1};const auto* p=sim.data()->xpos+3*claw;
+      for(double offset:{.020,.024}){mjtNum origin[3]{p[0]+offset,p[1]+.08+offset,p[2]+.2};int hit=-1;
+        mj_ray(sim.model(),sim.data(),origin,direction,groups,1,-1,&hit);
+        const bool frame=hit>=0&&sim.model()->geom_bodyid[hit]==claw;
+        require(frame==(offset==.024),"the aperture uses circular rather than rectangular diagonal clearance");
+      }
+      auto invalid=c;invalid.claw.aperture_radius_m=.05;bool rejected=false;
+      try{invalid.validate();}catch(...){rejected=true;}require(rejected,"an opening larger than its frame is rejected");
+    });
     test("Override floor transfer requires end-first Pin, bottom lift and vertical wrist", [&] {
       const std::string field=R"({"schema_version":1,"game":"Override",
         "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06}},

@@ -85,6 +85,8 @@ struct ClawConfig {
   int floor_intake_direction{1}; // Outward chassis Y direction; actual floor intake is rear-facing.
   int capacity{1};
   std::vector<CollisionBox> collision_boxes; // Wrist-local open frame proxies.
+  CollisionBox aperture_frame; // Thin frame with a round opening, in wrist XY.
+  double aperture_radius_m{}; // Zero leaves the round-aperture proxy disabled.
 };
 struct RollerConfig {
   std::string name, parent{"chassis"}, command{"intake"};

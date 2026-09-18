@@ -46,8 +46,28 @@ static std::string mesh_geoms(const Config& c,const std::string& body){
 // grip point otherwise sits 1-3 cm inside them, which the solver cannot resolve.
 static constexpr const char* claw_contype = "8";
 static constexpr const char* claw_conaffinity = "5";
+static std::string claw_aperture_assets(const Config& c){
+  const auto& w=c.claw;if(w.aperture_radius_m<=0)return {};
+  std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17);
+  constexpr int sectors=16;const double inner=w.aperture_radius_m/std::cos(pi/sectors);
+  for(int i=0;i<sectors;++i){
+    out<<"<mesh name='claw_aperture"<<i<<"' vertex='";
+    for(int end:{-1,1})for(int edge=0;edge<2;++edge)for(int outer=0;outer<2;++outer){
+      const double a=2*pi*(i+edge)/sectors+pi/sectors,x=std::cos(a),y=std::sin(a);
+      const double r=outer?std::min(w.aperture_frame.size_m[0]/(2*std::abs(x)),w.aperture_frame.size_m[1]/(2*std::abs(y))):inner;
+      out<<r*x<<' '<<r*y<<' '<<end*w.aperture_frame.size_m[2]/2<<' ';
+    }
+    out<<"'/>";
+  }
+  return out.str();
+}
 static std::string claw_proxies(const Config& c){
   std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17);
+  if(c.claw.aperture_radius_m>0){const auto& p=c.claw.aperture_frame.position_m;
+    for(int i=0;i<16;++i)out<<"<geom name='claw_frame"<<i<<"' type='mesh' mesh='claw_aperture"<<i
+      <<"' pos='"<<p[0]<<' '<<p[1]<<' '<<p[2]<<"' contype='8' conaffinity='5' mass='0' group='3'/>";
+    return out.str();
+  }
   for(size_t i=0;i<c.claw.collision_boxes.size();++i){const auto& b=c.claw.collision_boxes[i];
     out<<"<geom name='claw_frame"<<i<<"' type='box' pos='"<<b.position_m[0]<<' '<<b.position_m[1]<<' '<<b.position_m[2]
       <<"' size='"<<b.size_m[0]/2<<' '<<b.size_m[1]/2<<' '<<b.size_m[2]/2<<"' contype='8' conaffinity='5' mass='0' group='3'/>";
@@ -91,7 +111,7 @@ std::string make_model(const Config& c) {
     << "<default><geom solref='" << c.contact_time_s << " 1' friction='" << c.collision_friction
     << " 0.005 0.0001'/></default><asset>"
     << "<texture name='floor_tex' type='2d' builtin='flat' rgb1='.4 .4 .4' width='512' height='512'/>"
-    << "<material name='floor_mat' texture='floor_tex' texrepeat='1 1' texuniform='true' specular='.08' shininess='.1'/>" << visual_materials() << robot.assets << (c.has_field?field_assets(c.field):std::string{}) << mesh_assets(c) << "</asset><worldbody>"
+    << "<material name='floor_mat' texture='floor_tex' texrepeat='1 1' texuniform='true' specular='.08' shininess='.1'/>" << visual_materials() << robot.assets << (c.has_field?field_assets(c.field):std::string{}) << mesh_assets(c) << claw_aperture_assets(c) << "</asset><worldbody>"
     << "<light pos='-2 -2 3.7' dir='.25 .25 -1' directional='true' diffuse='.65 .63 .6' specular='.55 .55 .55' castshadow='true'/>"
     << "<light pos='2 1.5 3.5' dir='-.3 -.2 -1' directional='true' diffuse='.3 .34 .4' specular='.2 .2 .25' castshadow='false'/>"
     << (has_mesh(c,"field")?mesh_geoms(c,"field"):field_visuals(c)) << practice_room_visuals()
@@ -202,7 +222,7 @@ std::string make_model(const Config& c) {
         // Mouth opens along +Y at 0 degrees, and points at the floor at -90.
         << (has_mesh(c,"claw")?mesh_geoms(c,"claw")
             :"<geom name='claw_mouth' type='box' pos='0 "+format(w.length_m/2)+" 0' size='"+format(w.width_m/2)+" "
-             +format(w.length_m/2)+" .012' rgba='.85 .35 .12 1' contype='"+(w.collision_boxes.empty()?claw_contype:"0")+"' conaffinity='"+(w.collision_boxes.empty()?claw_conaffinity:"0")+"' mass='0' group='"+(cad_robot?"3":"1")+"'/>")
+             +format(w.length_m/2)+" .012' rgba='.85 .35 .12 1' contype='"+(w.collision_boxes.empty()&&w.aperture_radius_m==0?claw_contype:"0")+"' conaffinity='"+(w.collision_boxes.empty()&&w.aperture_radius_m==0?claw_conaffinity:"0")+"' mass='0' group='"+(cad_robot?"3":"1")+"'/>")
         << (has_mesh(c,"claw")||cad_robot?std::string{}:
             "<geom name='claw_finger0' type='box' pos='"+format(w.width_m/2)+" "+format(w.length_m*.8)+" .03' size='.006 "
             +format(w.length_m*.2)+" .03' rgba='.85 .35 .12 1' contype='0' conaffinity='0' mass='0' group='1'/>"

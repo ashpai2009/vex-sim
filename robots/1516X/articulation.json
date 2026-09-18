@@ -1056,5 +1056,7 @@
     231,
     232
   ],
-  "grip_reference_note": "The two excluded Pin halves share this CAD placement origin through the wrist opening. It establishes a source geometry reference for the grip anchor, not a measured contact/compliance calibration."
+  "grip_reference_note": "The two excluded Pin halves share this CAD placement origin through the wrist opening. It establishes a source geometry reference for the grip anchor, not a measured contact/compliance calibration.",
+  "wrist_plate_aperture_diameter_m": 0.0635,
+  "wrist_plate_component": 313
 }
