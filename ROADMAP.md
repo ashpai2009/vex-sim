@@ -1,6 +1,6 @@
 # Development plan
 
-Build a native, measurable VEX V5 simulator in small working slices. The supplied project brief is design input; the user's priority is realistic driving physics and frequent GitHub commits. No robot-specific behavior is claimed until measured calibration.
+Build a native, measurable VEX V5 simulator in small working slices. The supplied project brief is design input; the user's priority is realistic driving physics and frequent GitHub commits. Implemented model behavior is tested; predictive real-world accuracy requires measured calibration.
 
 ## Commit milestones
 
@@ -31,11 +31,17 @@ Commit and push after each completed subtask, including documentation, camera be
 - [x] Add a field definition format with game pieces, structures, toggles and scoring zones, and driver skills against a clock.
 - [x] Match the team's driver model: drive curves, field-centric control, heading hold and USB gamepad input.
 - [x] Replace the placeholder field with published Override drawing geometry and starting positions, including hollow sockets, Loaders, rotary Toggles and finite practice loads.
-- [x] Power and animate the six actual CAD flexwheels; conserve robot mass and preserve mechanism collision proxies.
+- [x] Articulate eight CAD rollers: four wrist flexwheels, two separate rear floor sprockets and two large Toggle wheels; transmit loads through shaft/chain constraints.
 - [x] Fix idle-gamepad keyboard interference and report focus/commands.
-- [ ] Map the remaining structural lift/wrist CAD to their moving bodies.
+- [x] Map fixed/middle/final paired rails and the complete wrist/claw hardware to connected bodies; verify 776 component transforms, 101 engagement poses and native motor-driven render poses.
+- [x] Implement confirmed L1/L2 three-state wrist and R1/R2 lift, shared Y/B intake/eject, floor interlocks and separate free-body Pin/Cup capacity.
+- [x] Implement V5 Controller→Brain USB serial input, controller-only bridge firmware and watchdog tests; hardware verification remains open.
+- [x] Refine paired rail /round aperture contacts, shaft-side Cup seat, narrow-tip tipping and hollow Cup inertia; check actual payload carrying and physical release.
+- [x] Simplify HUD with paged controls /optional telemetry, continuous POV cycling and actual-CAD default launcher; measure repeated native timings.
+- [ ] Tighten lower frame contact proxies and validate complete low/middle/high Goal placement and four-pair reach against the real robot.
+- [ ] Build readable bot configuration/calibration UI and a bounded team-code/autonomous workspace.
 - [ ] Implement official Override scoring and a separate Skills layout.
-- [ ] Add IMU and odometry models so autonomous routines can be practised.
+- [x] Add IMU, encoder and odometry telemetry; actual noise/drift/latency and the team's exact EKF remain uncalibrated.
 - [ ] Calibrate the drivetrain against measured acceleration, speed, turning, coast and brake runs; confirm cartridge, gearing, motor count and mass with the team.
 - [ ] Build and benchmark a richer material/rendering path if required to meet the user's ultra-realistic appearance target.
 

@@ -1,0 +1,82 @@
+# Validation ledger — September 18, 2026
+
+These checks establish behavior of the current model, not measured agreement with the real robot. No dynamics have been fitted to a real 1516X dataset. [Measurement protocol](MEASUREMENT_PROTOCOL.md) and [validation workflow](VALIDATION.md) describe the next accuracy gate and exact commands.
+
+## Revision and host
+
+Tested physical code/profile revision: `f133304` (paired CAD rail contacts and populated timestep acceptance). Driver/physics/measurement documentation checkpoints: `ceabcc9`, `0d7073c`, `a3b2de4`. Branch is `master`; each completed subtask was committed and pushed separately. Later ledger/documentation commits do not change the tested model.
+
+| Item | Local validation host |
+| --- | --- |
+| CPU /memory | Intel i7-7820HQ, 2.90 GHz /16 GiB |
+| Graphics | Radeon Pro 560 /Intel HD Graphics 630; active GPU timing not measured |
+| OS | macOS 13.7.8, build 22H730 |
+| Build | Release, Apple Clang 15, CMake 3.15.5, MuJoCo 3.4.0 /GLFW 3.4 |
+| Profile | `robots/1516X/robot.json`, full Override field, 2 physics workers |
+| CAD pack | ignored `local-assets/articulated-v3`, 70 batches, 776 components, 23 colors, 1,847,127 triangles |
+
+The source STEP and generated meshes remain local/ignored. Hardware inputs have not been verified with a connected V5 Controller/Brain. V5 bridge parser/PTY checks and the earlier local team-SDK firmware syntax check passed; no hardware firmware was uploaded.
+
+## Final automated evidence
+
+| Check | Result |
+| --- | --- |
+| Nine native CTest suites | 9/9 pass, 23.44 s on final physical code; includes V5 serial and actual-profile payload/rail fixtures |
+| Six offline CAD suites | Conversion, optimization, packing, assembly mapping, profile generation and articulation all pass |
+| Component/rail audit | 776 unique component frames; common source rest pose; 101 engaged lift positions |
+| Actual full-field Pin cycle, 8 s | Capture 1.112 s, carried center 0.854016 m, upright presentation, physical release 0.870959 m from claw |
+| Actual-profile direct Cup fixture | Full lift travel and match-load pose, released Cup separation 0.879928 m |
+| Actual-profile nested pair fixture | Both members stay carried and physically release; Cup separation 0.855563 m; Pin also >0.2 m |
+| Independent four-Pin/four-Cup stack | Separate free bodies, contact-only centered middle-Goal stack; modeled top 0.89445 m (35.21 in) |
+| Piece balance/settling | 10° Pin stable, 16° falls; full-field pieces sleep naturally and wake/reset tests pass |
+
+The Pin cycle stages one existing loose Pin before simulation construction; all 115 pieces, structures and reserves remain. Cup/pair fixtures stage direct loading on the accessible roller face and omit render-only meshes. These checks do not demonstrate a complete untouched-field drive-to-Goal scoring route. The heuristic `pickup` planner can be blocked by a starting Cup/Goal cluster.
+
+## Populated-robot timestep check
+
+The same full-field force-driven cycle was run with private visual meshes omitted, maintaining physical proxies/mass/motors and 100 Hz controller cadence. All traces finite, upright presentation and physical release pass:
+
+| Physics timestep | Capture time | Maximum carried center |
+| --- | --- | --- |
+| 2 ms | 1.112 s | 0.854016 m |
+| 1 ms | 1.113 s | 0.854015 m |
+| 0.5 ms | 1.1125 s | 0.854015 m |
+
+Final chassis differences: 2→1 ms, 1.826 mm /0.267°; 1→0.5 ms, 0.169 mm /0.014°. Carry-height difference is ≤0.001 mm at the printed precision. This convergence applies to this staged cycle, not every impact/stack condition. The check exposed and fixed residual contact on a fallback carriage visual; omission of CAD now preserves full payload travel.
+
+## Native rendering and UI
+
+Five motor-driven audit poses passed and wrote actual application framebuffers:
+
+| Pose | Final lift /wrist |
+| --- | --- |
+| Lowered | ~0 m /−90.009° |
+| Mid lift | 0.317012 m /−90.009° |
+| Raised parallel | 0.637000 m /−0.345027° |
+| Raised match-load | 0.637347 m /9.690950° |
+| Lowered again | 0.002904 m /−90.009° |
+
+Intermediate deployment was checked within 2 mm of half final travel. Raised-parallel and match-load frames were inspected; all four small flexwheels and shaft/support hardware follow the wrist, while rear floor/Toggle components stay on the chassis. The declared hierarchy and source transforms are connected; flexible chain/cable paths and every collision surface still need refinement.
+
+Final visible balanced smoke with controls at 760×560 passed force-driven motion (1.05466 m), pause, step and reset. Controls/HUD fit without clipping. The final app framebuffer and pose captures are local under `/private/tmp/vex-go-final-*`; CTest details are in ignored `build/Testing/Temporary/LastTest.log`. Earlier minimum-window help and Retina telemetry layout checks also passed. HQ was not benchmarked at this final revision.
+
+## Repeated performance
+
+Three sequential hidden balanced smoke runs per variant, complete CAD/full field, 815 submitted geoms. Values below are median of run medians, the range of those medians and median of run p95s, in milliseconds. The benchmark refuses failed routes or fewer than 30 warm frames.
+
+| Metric | Overlapped median (range) /p95 | Serial median (range) /p95 |
+| --- | --- | --- |
+| Frame | 5.21 (5.11–5.23) /9.46 | 6.35 (5.80–6.70) /21.39 |
+| Graphics +swap | 4.25 (4.03–4.30) /7.51 | 2.82 (2.77–3.38) /6.78 |
+| Physics | 2.21 (2.12–2.25) /8.26 | 1.91 (1.72–2.09) /16.70 |
+| Snapshot copy | 0.53 (0.50–0.54) /0.78 | 0.52 (0.51–0.53) /0.75 |
+
+Default overlap improves end-to-end median frame time by 1.14 ms in this sample. Per-phase CPU contention makes serial graphics submission faster; phase times should not be added for the overlapped path. These ranges are descriptive measurements, not statistical confidence intervals.
+
+One separate visible 760×560 balanced smoke measured 588 warm frames: frame median 8.764 ms, p95 12.935 ms, p99 13.224 ms, max 38.233 ms. Physics median 3.653 ms; graphics+swap 4.841 ms; copy 0.504 ms; final backlog 1.94 ms. This is one visible-window sample at a smaller resolution, not a sustained FPS guarantee. Hidden and visible runs, window size, display synchronization and host load differ. GPU execution time and human input latency are unmeasured. Preserve 500 Hz physics/100 Hz control when optimizing further.
+
+Reproduce with `./sim bench --runs 3 --variant= --variant=--serial-physics`. Historical startup and FPS figures from earlier mesh packs/physics settings are superseded; no current cold/warm startup benchmark is recorded here.
+
+## Remaining limits
+
+Real mass/COM/inertia, material/impact behavior, plastic/rubber flexibility, motor firmware response, loaded guiding/seating and ejection, cascade ratio/travel and rear chain ratio need measured calibration. The lower chassis proxies remain broad and complete Goal approach/four-pair placement is unverified. Official scoring/match phases/Skills layout, Toggle seating physics, real V5 hardware/latency, exact EKF/sensor delay, bot configuration UI and team-code editor remain future work. Public guides and the ignored local Claude plan distinguish implemented model behavior from these open tasks.
