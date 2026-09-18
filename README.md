@@ -1,106 +1,73 @@
-# VEX V5 simulator
+# VEX V5 Override simulator
 
-Native C++20/MuJoCo simulator under incremental development. See [ROADMAP.md](ROADMAP.md) for the plan and [docs/PHYSICS.md](docs/PHYSICS.md) for the realistic-drive model, assumptions and accuracy gates.
+Native C++20/MuJoCo practice simulator with the 1516X STEP robot, a following third-person camera, articulated lift and claw, and a drawing-based Override field. Physical geometry and motor response are modeled; mass, materials and flexwheel compliance have not been calibrated against the real robot.
 
-The example robot is provisional and is not yet a calibrated digital twin.
+## Run the latest CAD robot
 
-## macOS build
+From this repository:
 
-Install Xcode Command Line Tools (`xcode-select --install`) and CMake 3.15+ (`brew install cmake`). Then:
+```sh
+./sim                 # build and drive 1516X on the Override field
+./sim skills          # practice timer, current practice layout
+./sim hq              # full Retina rendering and lighting effects
+./sim example         # explicitly choose the example robot
+./sim preview         # static CAD inspection, driving disabled
+./sim test            # build and run all nine native suites
+./sim smoke           # automatic native rendering/motion/reset check
+./sim audit /tmp/poses # five motor-driven lift/wrist pose captures
+./sim bench --runs 3 --variant= --variant=--serial-physics
+```
+
+Double-click `run-1516X.command` for the same default launch. Close an older simulator window first, then click the new window to drive. Private CAD assets must exist locally: the active profile is `robots/1516X/robot.json`, using `local-assets/articulated-v3`. A fresh clone does not contain private STEP files or generated meshes; see [CAD import](docs/CAD_IMPORT.md).
+
+The default balanced graphics setting keeps every CAD triangle, reduces framebuffer resolution and disables expensive lighting effects. F3 switches lighting effects; F4 opens detailed telemetry. Physics always runs at 500 Hz with 100 Hz control. `--serial-physics` provides a comparison without overlapping stepping and drawing. Benchmark results are host dependent.
+
+## Controls
+
+| Keyboard | Action |
+| --- | --- |
+| W/S, D/A, Q/E | Forward/reverse, strafe, turn |
+| I/K | Lift up/down; hold height when released |
+| J, L, J+L | Wrist parallel, perpendicular, +10° match-loading pose |
+| G/H | Intake/eject floor and claw; chained rear Toggle wheels also spin |
+| O | Follow → overhead → orbit → follow, continuously |
+| F, C, mouse | Recenter follow, field orbit, drag/scroll to look/zoom |
+| F1, Tab | Open controls; switch robot and field/camera pages |
+| F2, F3, F4, V | Keyboard/gamepad detection, lighting, telemetry, collision proxies |
+| P/Space, N, R, B | Pause/resume, paused step, reset, brake/coast |
+| 1–4, 5–8 | Insert finite practice match loads; raise/lower Loaders |
+| M, comma | Choose Pin/Cup; flip next load |
+
+1516X defaults to automatic gamepad detection; held keyboard input takes priority. A compatible GLFW gamepad uses R1/R2 for the lift, L1/L2 for wrist presets, L1+L2 for +10°, and Y/B for both intakes. A real V5 Controller uses the [Brain USB bridge](docs/V5_CONTROLLER.md):
+
+```sh
+./sim --v5-port /dev/cu.usbmodemYOUR_USER_PORT
+```
+
+The bridge includes controller-only PROS firmware, validated serial framing and a disconnect watchdog. Hardware verification is pending; do not confuse the Brain User port with other serial ports.
+
+## Robot and field behavior
+
+The fixed rail pair stays on the chassis; the middle pair and final pair extend together, and the complete four-flexwheel claw rides on the final pair. The final travel is provisionally 640 mm, with channel engagement checked throughout. Upper and lower claw shafts counterrotate. The rear floor intake is separate; its motor also drives the large rear Toggle wheels through a provisional +1:1 coupling.
+
+The floor intake may spin in any pose, but transferring an end-first Pin to the claw requires the lift fully down and the wrist perpendicular. The claw accepts one Pin, one Cup, or a nested Pin/Cup. Objects remain separate free bodies, using capped compliant retention and physical release. This approximates rubber deformation rather than reproducing it.
+
+The field contains nine separate Goals, four articulated Loaders, four rotary Toggles and 115 independent Pins/Cups including finite reserves. Open Cup ends and Goal sockets use compound colliders. Field dimensions and locations come from [VEX Override drawings](docs/OVERRIDE_IMPLEMENTATION.md). The middle Goal itself is 222.7 mm (8.77 in), not a 38-inch tower. A modeled four-pair stack is not a measured robot reach claim.
+
+Practice placement counts and the timer are implemented. Official scoring, match phases, four-robot Preloads and a separate Skills layout remain in the [roadmap](ROADMAP.md). The bot configuration UI and team-code editor are future work; editable JSON and headless CSV are available now.
+
+## Build and verify
+
+Install Xcode Command Line Tools and CMake 3.15+. `./sim` locates common macOS CMake installations. For a manual build:
 
 ```sh
 ./tools/bootstrap-macos.sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j 4
 (cd build && ctest --output-on-failure)
+./build/vex-sim-headless robots/1516X/robot.json mechanics-cycle 8 /tmp/cycle.csv
 ```
 
-Bootstrap downloads checksum-verified MuJoCo 3.4.0 universal2, GLFW 3.4 source and nlohmann/json 3.11.3 into `.deps/`. It does not install global packages. See [DEPENDENCIES.md](DEPENDENCIES.md). To omit the window, configure with `-DVEXSIM_BUILD_GUI=OFF`.
+Bootstrap pins checksum-verified MuJoCo 3.4.0, GLFW 3.4 and JSON 3.11.3 locally. See [dependencies](DEPENDENCIES.md). CMake 3.15 CTest must run inside `build`; running it at the repository root discovers no tests. A headless-only build uses `-DVEXSIM_BUILD_GUI=OFF`.
 
-## Launch and controls
-
-Double-click `run-1516X.command` in Finder, or run `./run-1516X.command` from the repository directory. It builds the latest version and always selects your CAD bot and Override field. Close an older window first.
-
-To launch an already built executable:
-
-```sh
-./build/vex-sim robots/1516X/robot.json  # current CAD bot and Override field
-./build/vex-sim robots/example/robot.json # generic example
-```
-
-| Keys | Action |
-| --- | --- |
-| W / S | Forward / reverse |
-| D / A | Strafe right / left |
-| Q / E | Counterclockwise / clockwise turn |
-| P or Space | Pause / resume |
-| N | One physics step while paused |
-| R | Reset robot, wheels and simulation clock |
-| B | Toggle electrical brake / coast |
-| O / C | Cycle chase → overhead → orbit → chase / direct orbit |
-| F | Third-person chase camera / recenter behind the robot |
-| Left drag / right drag | Orbit / pan |
-| Scroll or middle drag | Zoom |
-| I / K, J / L, G / H | Lift up/down, claw out/down, intake/eject |
-| T / Y | Rear Toggle rollers forward / reverse |
-| 1–4, M, comma | Practice match loads, piece type, flip |
-| 5–8 | Raise / lower Loaders |
-| F2 | Switch keyboard-only / gamepad detection |
-| V | Show collision proxies |
-| Esc | Quit |
-
-The 1516X profile defaults to keyboard input. F2 enables gamepad detection; held keyboard axes take priority. A USB gamepad can also be enabled in the profile, with sticks, buttons and drive curves set by the profile. A V5 controller plugged into a computer is a serial device rather than a gamepad, so it cannot drive the simulator yet; see [driver setup](docs/DRIVER_SETUP.md). Drive bindings and sensitivity come from the robot JSON; other keys are app controls. Focus the simulator window for keyboard input. Telemetry displays ground truth, wheel RPM/voltage/load, physics/control rates, FPS and pending simulation backlog. Positive heading is counterclockwise; +Y is forward at zero heading.
-
-The default view follows behind the robot at a low third-person angle and follows its heading. Left-drag orbits around the robot, scrolling zooms, and F recenters behind it. C and O retain optional free/overhead debugging views. Camera smoothing uses elapsed render time and never changes physics. The optional `camera` object in the profile saves distance, elevation, target height, lookahead and smoothing time.
-
-The desktop smoke run launches, moves, verifies pause/step/reset and exits automatically:
-
-```sh
-./build/vex-sim robots/example/robot.json --smoke
-```
-
-It writes the app's framebuffer to `/private/tmp/vex-sim-smoke.ppm`. It does not capture your desktop.
-
-## Headless physics / telemetry
-
-```sh
-./build/vex-sim-headless robots/example/robot.json forward 2 /tmp/forward.csv
-./build/vex-sim-headless robots/example/robot.json strafe 2
-./build/vex-sim-headless robots/example/robot.json turn 2
-./build/vex-sim-headless robots/example/robot.json brake 2 /tmp/brake.csv
-./build/vex-sim-headless robots/example/robot.json coast 2 /tmp/coast.csv
-```
-
-Headless runs settle for 0.25 s; coast/brake modes disconnect commands at t=1 s. CSV records ground truth and per-wheel voltage, encoder angle/speed, torque, normal load, force and slip at 100 Hz. Determinism is tested on the same build/platform; cross-platform bit identity is not promised.
-
-See [current Override implementation](docs/OVERRIDE_IMPLEMENTATION.md) for drawing sources, physics and limitations. Private CAD meshes must be present locally to launch the 1516X profile.
-
-## Game field, mechanisms and skills
-
-A profile can load a field definition with game pieces, structures, hinged toggles and scoring zones, and can describe a cascade lift and a rotating claw that intakes, carries and releases pieces. Pieces are free rigid bodies: they tip, roll and stack from contact alone. `--skills` runs driver skills against a clock with a live score. Every field element records whether its dimensions are confirmed against official drawings, and unconfirmed ones are listed at startup. See [field definitions](docs/FIELD.md) and [driver setup](docs/DRIVER_SETUP.md).
-
-## Physics accuracy and next milestone
-
-The current model includes six-degree rigid-body motion, articulated wheel inertia, voltage/torque/speed response, gearing, contact-derived traction limits, slip, roller resistance and coast/brake behavior. All physical material/motor values in the example are provisional. It does not yet reproduce V5 firmware, arbitrary COM/inertia, mechanisms, sensors, gamepads, PROS or official Override structures/game pieces. Local OBJ/binary STL visual meshes are supported. This is a working driving slice, not a measured digital twin.
-
-## Visual detail and CAD
-
-The example now uses a detailed open-frame robot with electronics/cables, rotating roller-style omni wheels, a textured foam field, metal/acrylic perimeter and a lit practice room. Collision proxies remain simple and independent from those visuals. V reveals the physical proxies.
-
-To use actual exported robot/field geometry, add `visual_meshes` to the profile. Keep files beneath its directory, such as `robots/user/local-assets/`; OBJ and binary STL are supported with explicit scale/alignment/colors. Optional offline STEP conversion preserves assembly placements, component names and colors; static CAD preview profiles disable provisional physics until a body mapping is verified. Read [CAD import instructions](docs/CAD_IMPORT.md). This does not infer mechanism joints or physical properties from CAD.
-
-Imported CAD can be mapped onto simulated bodies. `tools/map-assembly.py` proposes a checked chassis/wheel manifest from a converted assembly, `tools/pack-cad-meshes.py --bodies` splits the packed meshes per body so the wheels rotate, and `tools/make-robot-profile.py` builds a driving profile from that manifest plus explicit cartridge, gearing and mass inputs it cannot read from CAD. Unmeasured values are named in the profile and shown in the overlay. Read [body mapping](docs/BODY_MAPPING.md).
-
-The generic model is more detailed, but **ultra-realistic appearance is still an open goal**. It needs actual robot/field geometry, better material data and an appropriate rendering path; accurate motion separately needs real-robot calibration. See [visual realism target](docs/VISUAL_REALISM.md). Commit/push after every completed subtask is now the project working policy.
-
-See [configuration reference](docs/ROBOT_CONFIG.md), [physics assumptions](docs/PHYSICS.md), [validation results](docs/VALIDATION.md) and [calibration plan](docs/CALIBRATION.md). Next: enter real robot dimensions/mass/gearing and compare acceleration, stopping, turning and strafing against measured runs.
-
-On the validation host, CMake was already installed but not on PATH. It can be used without reinstalling:
-
-```sh
-export PATH="/usr/local/Cellar/cmake/3.15.5/bin:$PATH"
-```
-
-The documented build is tested with Apple Clang 15 on Intel. The universal MuJoCo framework also includes Apple Silicon, but that architecture has not been executed locally. Keep the repository `.deps/` directory in place: V0 uses a local build rpath rather than a packaged/distributable app bundle.
-
-The native renderer defaults to balanced mode while preserving all CAD components. F3 toggles shadows/reflections; `./run-1516X.command --high-quality` enables Retina resolution, 4× multisampling and effects. Stepping overlaps drawing: each frame renders a snapshot while one physics task runs, and joins it before any input, pause, reset or Loader action. `--serial-physics` steps before drawing for comparison. Smoke runs print physics/render/swap/copy timings.
+Read [driver setup](docs/DRIVER_SETUP.md), [profile reference](docs/ROBOT_CONFIG.md), [physics assumptions](docs/PHYSICS.md), [validation](docs/VALIDATION.md), [validation ledger](docs/VALIDATION_LEDGER.md) and [measurement protocol](docs/MEASUREMENT_PROTOCOL.md). Native tests establish model behavior; held-out real-robot measurements are required before claiming predictive accuracy.

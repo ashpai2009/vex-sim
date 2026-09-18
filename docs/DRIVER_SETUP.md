@@ -1,68 +1,51 @@
 # Driving 1516X on Override
 
-Double-click `run-1516X.command` to build and launch the current version. It also locates this Mac's existing CMake installation. Or use the commands below.
+Run `./sim` from the repository, or double-click `run-1516X.command`. This builds and opens `robots/1516X/robot.json` with the articulated-v3 CAD pack. `./sim preview` is a static inspection mode; `./sim example` explicitly selects the example. Close an older simulator window, focus the new window, and press P if paused.
 
-Run the current driveable CAD profile, rather than `robots/example/robot.json` or a static preview:
+## Controls
 
-```sh
-cd /Users/ashmit/Documents/code/Projects/vex-sim
-./tools/bootstrap-macos.sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j 4
-./build/vex-sim robots/1516X/robot.json
-```
-
-Close an older simulator window before trying the rebuilt version. Click the new window; its title contains `1516X — Override practice`. Keyboard control is the profile default. A held keyboard axis takes priority over a connected gamepad, so an idle controller cannot swallow driving keys. F2 switches keyboard-only / gamepad detection. The overlay reports focus, command values, pause state, and backlog. P resumes a paused simulation. Static CAD previews intentionally cannot drive.
-
-| Keys | Action |
-| --- | --- |
-| W / S | Forward / reverse |
-| D / A | Strafe right / left |
-| Q / E | Turn |
-| I / K | Lift up / down |
-| J / L | Wrist up / down; holds its angle when released |
-| G / H | Floor and wrist Pin rollers intake / eject |
-| T / Y | Rear Toggle rollers forward / reverse |
-| 1 / 2 | Introduce a practice load through either red Loader |
-| 3 / 4 | Introduce a practice load through either blue Loader |
-| M / comma | Select Pin or Cup / flip the next load |
-| 5–8 | Raise / lower the corresponding Loader |
-| O | Cycle third-person chase → overhead → orbit → chase |
-| F / C | Recenter chase / field orbit |
-| P / N / R / B | Pause / step while paused / reset / brake or coast |
-| F2 / V / Esc | Toggle input mode / collision proxies / quit |
-
-The chase camera follows robot position and heading; drag to orbit and scroll to zoom. Loads have finite alliance stock, enter above the Loader, and fall under gravity. A blocked Loader mouth refuses another load. Reset restores stock, mechanism positions, Loader height, held-piece state, and the clock.
-
-## Code-backed configuration
-
-The current [robot program](https://github.com/Omk-Anand/hololib-omkar/blob/f02236e0a0f5424741f2f65c32065ef17ebd871a/src/main.cpp) was inspected at commit `f02236e0a0f5424741f2f65c32065ef17ebd871a`. Profile ports supersede the older setup notes:
-
-| Mechanism | Port(s) | Cartridge |
+| Mechanism | V5 / compatible gamepad | Keyboard |
 | --- | --- | --- |
-| Front-left / front-right drive | 11 / 12 | 600 RPM |
-| Back-left / back-right drive | 20 / 17 | 600 RPM |
-| Lift | 6 / reversed 7 | 600 RPM |
-| Wrist rotation | reversed 9 | 200 RPM |
-| Wrist gripper | 10 | 200 RPM |
-| Floor intake | 8 | 600 RPM |
-| IMU, recorded but not simulated | 18 | — |
-| Rear Toggle rollers | Wiring needs team confirmation | Provisional 600 RPM |
+| Drive | Left stick forward/strafe; right X turn | W/S, D/A, Q/E |
+| Lift | R1 up, R2 down | I/K |
+| Parallel wrist | L1 | J |
+| Perpendicular wrist | L2 | L |
+| Match-loading wrist | L1+L2 | J+L |
+| Both intakes inward | Y | G |
+| Both intakes outward | B | H |
 
-The current program drives robot-centrically without heading correction. The profile matches that and the current joystick curves. It uses four blue drive motors with 2:1 external reduction, a 0.28-inch lift spool radius with direct gearing, and 12/60 wrist gearing. Code wrist positions are relative to boot/tare; the simulator's initial −40° world pose remains an alignment assumption. Keyboard and gamepad wrist controls jog continuously rather than implementing the exact L1/L2 preset sequence.
+Wrist presets latch after release: parallel 0°, perpendicular −90°, match-loading +10°. Combined L1+L2 takes priority. Lift motion stops and holds when released; opposing lift commands cancel. Keyboard B changes brake/coast; it is distinct from the controller's B eject button.
 
-Edit `robots/1516X/robot.json` to change controls or physics and restart. The linked program defines intake port +8, applying negative voltage for intake while gripper +10 receives positive voltage. Motor reversal means electrical polarity on the real robot; simulated roller axes are defined mechanically. The rear Toggle rollers currently have independent T/Y controls because their wiring is not declared in the linked program. No smart-port assignment has been invented for them. AI Vision is commented out in the current program.
+The floor intake always spins when commanded. Floor-to-claw transfer accepts lying, end-first Pins only when the lift is at the bottom and the claw is perpendicular. Cups are not taken through the floor intake. Direct claw capture can retain one Cup and/or one Pin, including a compatible nested pair. B releases both. Capped spring/damper forces approximate the flexwheels; physical contact and robot reaction remain active.
 
-A GLFW-compatible USB gamepad can be enabled with F2 or `controls.device`. Sticks and button mappings live in the profile. A V5-controller serial bridge is still future work.
+F1 opens controls and Tab switches between robot and field/camera pages. F4 opens telemetry. O repeatedly cycles follow → overhead → orbit → follow. F recenters behind the bot; C selects orbit; drag and scroll adjust the camera. F2 switches keyboard-only/gamepad detection. Held keyboard inputs override the corresponding gamepad input, including mechanism buttons.
 
-## Physics and scope
+P/Space pauses, N steps while paused, R resets and Esc exits. V shows collision proxies. Keys 1–4 introduce a finite load through each Loader, 5–8 raise/lower them, M chooses Pin/Cup, and comma flips the next load. Blocked Loader mouths refuse insertion. Reset restores piece poses, stock, lift, wrist, held state and practice clock.
 
-The chassis, wheels, lift, wrist and six rollers are physical bodies. Roller rotation comes from a torque–speed motor model and frictional contact; pressing the rear rollers against a Toggle rotates its bar. Cup openings and Goal sockets are hollow compound colliders. Pins and Cups can tip, fall, slide and contact one another. The grip helper captures Pins only, including while the lift moves; Cups may be bumped physically but are never captured.
+## Actual V5 controller
 
-Pin retention uses a capped spring/damper, not a measured flexwheel deformation model. Robot mass, COM, inertia, grip force, rubber friction, piece masses, absolute wrist calibration, and actual cascade travel still need measurements. Most lift/wrist structural CAD remains bound to the chassis; the six real flexwheel components and four drive wheels animate on their own bodies. Full moving mechanism CAD mapping remains open.
+A real V5 Controller is not a standard GLFW USB gamepad. The implemented path is paired Controller → V5 Brain radio → Brain USB User port. The [bridge guide](V5_CONTROLLER.md) includes controller-only PROS firmware, build/upload instructions and serial framing. Launch with `./sim --v5-port /dev/cu.usbmodemYOUR_USER_PORT`. Invalid, disconnected or stale frames neutralize commands within 200 ms. No physical controller/Brain has been verified on this host.
 
-`--skills` provides a practice timer with generic zone counts. It does not implement the official Override Skills layout or official game scoring. See [Override implementation](OVERRIDE_IMPLEMENTATION.md) for field sources, verification, and remaining rules work.
+For ordinary GLFW gamepads the profile includes X brake, A recenter, Back reset and Start pause. Serial bridge input currently maps drive and mechanism controls; serial edge shortcuts remain future work. Controller USB alone needs a separate documented UserFifo adapter.
 
-Rendering defaults to balanced mode: full CAD geometry, normal-resolution framebuffer, no multisampling, shadows or reflections. F3 toggles shadows/reflections while running. Launch `./run-1516X.command --high-quality` for Retina resolution, 4× multisampling and effects. Physics timing and geometry are identical in both modes.
+## Ports, gearing and CAD
 
-Physics and drawing overlap by default. Each frame copies the simulation into a separate render snapshot, starts one stepping task, draws only the snapshot, and joins that task before the next input, pause, reset or Loader action. The physical timestep stays 500 Hz and control stays 100 Hz; what changes is that the frame being drawn is the state from the start of the frame rather than the end. `--serial-physics` waits for stepping before drawing instead, keeping the same snapshot cost and the same one-frame latency, so a comparison between the two isolates the overlap itself.
+| Mechanism | Smart ports | Cartridge / gearing |
+| --- | --- | --- |
+| Front-left / front-right drive | 11 /12 | 600 RPM, external 2:1 reduction |
+| Back-left / back-right drive | 20 /19 | 600 RPM, external 2:1 reduction |
+| Lift | 6 /reversed 7 | 600 RPM, 7.112 mm spool estimate from team code |
+| Wrist | reversed 9 | 200 RPM, 12/60 gearing |
+| Claw rollers | 10 | 200 RPM; upper/lower shafts counterrotate |
+| Floor intake and chained Toggle wheels | 8 | 600 RPM; rear ratio/polarity pending |
+| IMU | 18 | 100 Hz modeled update |
+
+The real-robot HoloLib `ashmitBranch` supplied the port map and drive settings; its template `main` branch differs. The owner's later confirmed controls supersede older program button bindings. Drive is robot-centric with heading correction disabled. IMU noise, drift and calibration delay remain zero until measured; encoder odometry is separate from ground truth and is not the team's exact EKF.
+
+All three rail pairs are mapped: fixed 209/306, middle 134/144, final 160/438. The complete claw, four small gray flexwheels, shafts and supports follow the final carriage and wrist. The separate floor module and large rear Toggle wheels remain on the chassis. Final travel 640 mm, middle travel 320 mm and 8 kg total mass are provisional; CAD rail engagement is checked, but real travel and masses still need measurement.
+
+## Graphics and practice scope
+
+Balanced graphics retain the complete CAD geometry while disabling Retina resolution, multisampling and lighting effects. F3 toggles effects; `./sim hq` enables the expensive settings. The compact HUD keeps controls and telemetry off the main view until requested. Physics stays at 500 Hz and control at 100 Hz in either setting. Use `./sim bench --runs 3 --variant= --variant=--serial-physics` for repeated native timings rather than a single FPS sample.
+
+`./sim skills` is a practice timer with placement diagnostics. Official Override scoring and a separate Skills layout are pending. See [field implementation](OVERRIDE_IMPLEMENTATION.md), [physics](PHYSICS.md) and [measurements](MEASUREMENT_PROTOCOL.md) for the limits of the current model.
