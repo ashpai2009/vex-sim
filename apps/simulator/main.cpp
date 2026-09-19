@@ -477,10 +477,11 @@ int main(int argc,char** argv){
         for(unsigned char ch:sim.config().name)if(ch<128)robot_name+=char(ch);
         if(robot_name.size()>42)robot_name=robot_name.substr(0,39)+"...";
         char header[384],robot_status[320],footer[512];
-        if(a.skills)std::snprintf(header,sizeof(header),"%s\n%s  |  %s  |  %.1f s %s\n%s view  |  %.0f FPS",
-          robot_name.c_str(),a.paused?"Paused":"Running",source,a.skills_remaining_s,a.skills_done?"Run complete":"Practice timer",view,a.fps);
-        else std::snprintf(header,sizeof(header),"%s\n%s  |  %s\n%s view  |  %.0f FPS",
-          robot_name.c_str(),sim.config().cad_preview?"CAD preview":a.paused?"Paused":"Running",source,view,a.fps);
+        const char* response=a.low_latency?"LIVE":"OVERLAP";
+        if(a.skills)std::snprintf(header,sizeof(header),"%s\n%s  |  %s  |  %.1f s %s\n%s view  |  %.0f FPS  |  %s",
+          robot_name.c_str(),a.paused?"Paused":"Running",source,a.skills_remaining_s,a.skills_done?"Run complete":"Practice timer",view,a.fps,response);
+        else std::snprintf(header,sizeof(header),"%s\n%s  |  %s\n%s view  |  %.0f FPS  |  %s",
+          robot_name.c_str(),sim.config().cad_preview?"CAD preview":a.paused?"Paused":"Running",source,view,a.fps,response);
         card({18,ui_height-100,std::min(320,ui_width-305),82},header,
           a.paused?std::array<float,3>{.96f,.62f,.16f}:std::array<float,3>{.15f,.83f,.58f});
         if(!sim.config().cad_preview && sim.config().claw.enabled && !a.show_help && !a.show_telemetry) {
