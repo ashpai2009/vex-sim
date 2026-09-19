@@ -755,7 +755,13 @@ bool Simulation::introduce_match_load(int loader,bool cup,bool flipped){
     const double z=mouth[2]+.365+type->height_m/2+.01;
     for(size_t other=0;other<piece_active_.size();++other)if(piece_active_[other]){
       const auto* location=data_->xpos+3*piece_body_[other];
-      if(std::hypot(location[0]-mouth[0],location[1]-mouth[1])<.09 && std::abs(location[2]-z)<.17)return false;
+      const auto* other_type=config_.field.find_type(config_.field.pieces[other].type);
+      const double relative_z=location[2]-mouth[2],half_height=other_type->height_m/2;
+      // Keep a new Match Load out while another object occupies the open throat
+      // or its bottom opening. The driver must let the first object leave through
+      // the bottom, as SG11 requires, instead of spawning objects through it.
+      if(std::hypot(location[0]-mouth[0],location[1]-mouth[1])<.07 &&
+         relative_z>-half_height && relative_z<.365+half_height)return false;
     }
     auto* pose=data_->qpos+piece_qpos_[i];pose[0]=mouth[0];pose[1]=mouth[1];pose[2]=z;
     pose[3]=flipped?0:1;pose[4]=flipped?1:0;pose[5]=pose[6]=0;

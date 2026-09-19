@@ -423,6 +423,22 @@ int main(int argc, char** argv) {
       require(std::abs(sim.data()->xpos[3*mount+2]-mount_z)<1e-9,"Loader bracket stays fixed while chute raises");
       sim.reset();require(sim.match_stock(0,false)==1 && sim.held_piece()==-1 && sim.ticks()==0,"reset restores stock, grip and clock");
     });
+    test("a Loader refuses another Match Load while its chute is occupied", [&] {
+      const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06}},
+        "pieces":[{"type":"pin","alliance":"red","match_load":true,"position_m":[0,0,0]},
+          {"type":"pin","alliance":"red","match_load":true,"position_m":[0,0,0]}],
+        "structures":[{"name":"loader","shape":"override_loader","position_m":[-1,-0.8,0],"size_m":[0.095,0.1021,0.365]}]})";
+      Simulation sim(load_config(write_profile(field,"")));
+      require(sim.introduce_match_load(0,false),"first Pin enters the Loader");
+      for(int i=0;i<100;++i)sim.step({});
+      require(!sim.introduce_match_load(0,false),"occupied chute rejects overlapping Pin");
+      for(int i=0;i<500;++i)sim.step({});
+      require(!sim.introduce_match_load(0,false),"Pin beneath the bottom opening still blocks another load");
+      const int joint=mj_name2id(sim.model(),mjOBJ_JOINT,"piece0_free");
+      sim.render_data()->qpos[sim.model()->jnt_qposadr[joint]]+=.3;mj_forward(sim.model(),sim.render_data());
+      require(sim.introduce_match_load(0,false),"next Pin is accepted after the bottom opening clears");
+    });
     test("a settled Override Pin sleeps and wakes when the robot strikes it", [&] {
       auto config=load_config(write_profile(R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
         "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06}},
