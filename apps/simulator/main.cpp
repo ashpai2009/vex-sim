@@ -63,6 +63,8 @@ struct App {
   bool help_field_page{};
   double skills_remaining_s{}, best_score{};
   double mouse_x{}, mouse_y{}, accumulator{}, lag_s{}, fps{};
+  double notice_until{};
+  std::string notice;
   vexsim::DriverInput driver;
   std::unique_ptr<vexsim::V5SerialInput> v5;
   std::unique_ptr<vexsim::V5UsbInput> v5_usb;
@@ -80,7 +82,13 @@ struct App {
   void key(int key) {
     if(key>=GLFW_KEY_1&&key<=GLFW_KEY_4){
       const int loader=key-GLFW_KEY_1;
-      sim.introduce_match_load(loader,load_cups,flipped_load);return;
+      const int stock=sim.match_stock(loader,load_cups);
+      const bool loaded=sim.introduce_match_load(loader,load_cups,flipped_load);
+      notice="Loader "+std::to_string(loader+1)+": ";
+      if(loaded)notice+=load_cups?"Cup introduced":"Pin introduced";
+      else if(stock==0)notice+=load_cups?"Cup stock depleted":"Pin stock depleted";
+      else notice+="blocked - clear the chute and bottom opening";
+      notice_until=glfwGetTime()+3;return;
     }
     if(key>=GLFW_KEY_5&&key<=GLFW_KEY_8){sim.toggle_loader(key-GLFW_KEY_5);return;}
     if(key==GLFW_KEY_M){load_cups=!load_cups;return;}
@@ -498,9 +506,10 @@ int main(int argc,char** argv){
             std::array<float,3>{.15f,.83f,.58f}:std::array<float,3>{.80f,.27f,.96f});
         }
         const bool focused=glfwGetWindowAttrib(r.window,GLFW_FOCUSED);
-        std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [O] CAMERA   [P] PAUSE   [R] RESET\n%s  |  %s  |  Practice placements %d",
-          focused?"Click / drag to look around":"Click simulator window to drive",a.native_resolution?"Native scene resolution":a.effects?"Detailed lighting":"Balanced graphics",s.field.scored);
-        card({18,18,ui_width-36,54},footer,{.96f,.69f,.13f});
+        std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [O] CAMERA   [P] PAUSE   [R] RESET\n%s  |  %s  |  Practice placements %d%s%s",
+          focused?"Click / drag to look around":"Click simulator window to drive",a.native_resolution?"Native scene resolution":a.effects?"Detailed lighting":"Balanced graphics",s.field.scored,
+          now<a.notice_until?"\n":"",now<a.notice_until?a.notice.c_str():"");
+        card({18,18,ui_width-36,now<a.notice_until?72:54},footer,{.96f,.69f,.13f});
         if(a.show_help) {
           const auto& drive=sim.config().drive_keys;const auto& keys=sim.config().mechanism_keys;
           char help[1800];
@@ -619,6 +628,8 @@ int main(int argc,char** argv){
           if(!a.paused||!a.single_step)throw std::runtime_error("pause/step smoke failure");
           sim.step({});a.single_step=false;
           if(std::abs(sim.state().time_s-time-sim.config().timestep_s)>1e-9)throw std::runtime_error("step clock failure");
+          a.key(GLFW_KEY_1);
+          if(a.notice.empty()||a.notice_until<=glfwGetTime())throw std::runtime_error("Loader feedback smoke failure");
           a.key(GLFW_KEY_R);sim.reset();a.reset_requested=false;
           if(sim.ticks()!=0)throw std::runtime_error("reset smoke failure");
           smoke_checked=true;glfwSetWindowShouldClose(r.window,1);
