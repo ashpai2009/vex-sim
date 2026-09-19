@@ -64,6 +64,9 @@ int main(int argc, char** argv) {
         if(!p.match_load){++active;(p.type=="pin"?pins:cups)++;}
       }
       require(active==73&&pins==37&&cups==36,"drawing-based starting inventory is retained");
+      require(sim.combined_assemblies()==8,"all eight upright nested starting Loader Pin/Cup pairs are compound objects");
+      require(sim.combined_with(8)==6&&sim.combined_with(6)==8,"the near-center Pin and Cup identify one another as one assembly");
+      require(sim.combined_with(5)<0&&sim.combined_with(7)<0,"adjacent unoccupied Cups remain separate objects");
       int goals=0,loaders=0;
       for(const auto& object:c.field.structures){const int b=mj_name2id(m,mjOBJ_BODY,object.name.c_str());
         require(b>=0,"named field structure exists");
@@ -84,6 +87,36 @@ int main(int argc, char** argv) {
         require(sim.data()->body_awake[b]==mjS_ASLEEP,"stationary starting objects and reserve stock settle naturally");
       }
     });
+    test("upright Pin and Cup act as one object, then separate when knocked down", [&] {
+      const std::string combined=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06},
+                       "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045}},
+        "pieces":[{"type":"cup","position_m":[1,1,0]},
+                  {"type":"pin","position_m":[1,1,0.08225]}]})";
+      Simulation sim(load_config(write_profile(combined,"")));const auto* m=sim.model();auto* d=sim.render_data();
+      require(sim.combined_with(0)==1&&sim.combined_with(1)==0&&sim.combined_assemblies()==1,"upright nested pair begins as one compound object");
+      for(int piece=0;piece<2;++piece){const int body=mj_name2id(m,mjOBJ_BODY,("piece"+std::to_string(piece)).c_str());
+        require(m->body_jntnum[body]==1&&m->jnt_type[m->body_jntadr[body]]==mjJNT_FREE,"compound members retain independent free bodies");}
+      const int cup=mj_name2id(m,mjOBJ_BODY,"piece0"),pin=mj_name2id(m,mjOBJ_BODY,"piece1");
+      const int cup_joint=mj_name2id(m,mjOBJ_JOINT,"piece0_free"),pin_joint=mj_name2id(m,mjOBJ_JOINT,"piece1_free");
+      auto set_tilt=[&](double degrees){const double angle=radians(degrees),a=angle/2;
+        auto* cup_q=d->qpos+m->jnt_qposadr[cup_joint];auto* pin_q=d->qpos+m->jnt_qposadr[pin_joint];
+        cup_q[0]=1;cup_q[1]=1;cup_q[2]=.5;
+        pin_q[0]=1;pin_q[1]=1-.08225*std::sin(angle);pin_q[2]=.5+.08225*std::cos(angle);
+        for(auto* q:{cup_q,pin_q}){q[3]=std::cos(a);q[4]=std::sin(a);q[5]=q[6]=0;}
+        mj_forward(m,d);sim.step({});};
+      set_tilt(30);
+      require(sim.combined_with(0)==1&&std::abs(d->xmat[9*cup+8]-d->xmat[9*pin+8])<.01,
+              "upright pair remains one aligned object below the knock-down threshold");
+      set_tilt(50);
+      require(sim.combined_with(0)<0&&sim.combined_with(1)<0,"both members become separate once knocked down");
+      const double before=mju_dist3(d->xpos+3*cup,d->xpos+3*pin);
+      d->qvel[m->jnt_dofadr[cup_joint]]=-2;d->qvel[m->jnt_dofadr[pin_joint]]=2;
+      for(int i=0;i<30;++i)sim.step({});
+      require(mju_dist3(d->xpos+3*cup,d->xpos+3*pin)>before+.02,"separated members can move independently");
+      sim.reset();require(sim.combined_with(0)==1,"reset restores the upright compound assembly");
+    });
+
     test("game pieces load as free bodies and rest on the floor", [&] {
       Simulation sim(load_config(write_profile(field_json(0.6, 0), "")));
       for (int i = 0; i < 500; ++i) sim.step({});
