@@ -417,14 +417,22 @@ int main(int argc,char** argv){
           return PhysicsFrame{rest,std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count()};
         };
       std::future<PhysicsFrame> physics;
-      if(single||(!paused&&remaining>=sim.config().timestep_s))
-        physics=serial_physics?std::async(std::launch::deferred,advance):worker->submit(advance);
+      auto publish_physics=[&](const PhysicsFrame& result){
+        a.accumulator=result.remainder;a.lag_s=result.remainder;
+        physics_total+=result.seconds;frame_physics+=result.seconds;
+      };
+      if(single||(!paused&&remaining>=sim.config().timestep_s)){
+        // Latest-state mode has to wait before scene construction, so running
+        // the batch here avoids a worker wake/future round trip with no useful
+        // overlap. F6 keeps the persistent worker for pre-step rendering.
+        if(a.low_latency)publish_physics(advance());
+        else physics=serial_physics?std::async(std::launch::deferred,advance):worker->submit(advance);
+      }
       // Joins the task, publishes its leftover accumulator and charges its time.
       // Safe to call more than once per frame; the second call is a no-op.
       auto finish_physics=[&]{
         if(!physics.valid())return;
-        const auto result=physics.get();
-        a.accumulator=result.remainder;a.lag_s=result.remainder;physics_total+=result.seconds;frame_physics+=result.seconds;
+        publish_physics(physics.get());
       };
       // The optional overlap mode renders the pre-step scene; response mode joins first.
       if(serial_physics||a.low_latency)finish_physics();
@@ -623,7 +631,7 @@ int main(int argc,char** argv){
     if(smoke&&measured_frames)std::cout<<"Frame timing (CPU + graphics submission/swap): physics="<<physics_total*1000/measured_frames
       <<"ms render="<<render_total*1000/measured_frames<<"ms swap="<<swap_total*1000/measured_frames<<"ms frames="<<measured_frames
       <<" scene="<<scene_total*1000/measured_frames<<"ms copy="<<copy_total*1000/measured_frames<<"ms quality="<<(high_quality?"high":"balanced")
-      <<" step="<<(serial_physics?"calling thread":a.low_latency?"worker joined before scene":"worker overlaps scene")<<"\n";
+      <<" step="<<(a.low_latency?"calling thread":serial_physics?"deferred on calling thread":"worker overlaps scene")<<"\n";
     if(smoke&&!samples.empty()){
       auto quantile=[&](double FrameSample::*field,double fraction){
         std::vector<double> values;values.reserve(samples.size());
