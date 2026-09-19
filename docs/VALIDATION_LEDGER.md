@@ -1,4 +1,4 @@
-# Validation ledger — September 18, 2026
+# Validation ledger — September 19, 2026
 
 These checks establish behavior of the current model, not measured agreement with the real robot. No dynamics have been fitted to a real 1516X dataset. [Measurement protocol](MEASUREMENT_PROTOCOL.md) and [validation workflow](VALIDATION.md) describe the next accuracy gate and exact commands.
 
@@ -6,10 +6,10 @@ These checks establish behavior of the current model, not measured agreement wit
 
 Tested branch: `codex/scoring-and-lag` through `7201937`; compound-piece physics is `224cb55`. The complete native suite passes **12/12 in 46.50 s**. The active ignored `articulated-v4` pack has 75 render batches, 776 components, 23 colors and 1,847,127 triangles. Source STEP geometry remains preserved.
 
-- Compatible upright Pin/Cup pairs are conditional compound assemblies while standing. Eight Loader pairs begin grouped in the current starting layout. They retain separate free bodies, split past 45° when unheld, and may regroup after about 200 ms of stable upright contact. The claw acquires both members of a compatible pair within its one-Pin/one-Cup capacity and releases both physically.
-- The field-side Driver camera stands outside the near perimeter at a low angle. T selects it directly; O cycles Follow → Driver → Overhead → Orbit. Dragging the fixed view enters orbit.
+- Every field Pin and Cup remains an independent free body with no field equality welds. Contact alone controls loose pairs; the claw can retain one Pin and one Cup in separate bounded slots and releases both physically.
+- The field-side Driver camera is centered outside the near perimeter at a 1.35 m eye height. T selects it directly; O cycles Follow → Driver → Overhead → Orbit. Dragging the fixed view enters orbit.
 - Default latest-state response joins physics before scene construction; one native smoke measured 0 ms median/p95 displayed state age. Optional `--overlap-render` measured 6 ms median and 10 ms p95 in one comparison run. Those are simulation-state presentation measurements, not Controller-to-display latency. The same samples measured frame medians 5.58 ms and 6.03 ms respectively; host load and GPU scheduling make one run insufficient for an FPS claim.
-- CAD member contacts, the supported 50 mm practice wrist extension, bounded flexwheel exit traction and the partial-lift brace-clearance sequence allow all nine staged Pin/Cup/pair × Goal-height placements to pass. The source STEP mount reach is unchanged; real reach, added support mass, grip behavior and eject speed remain unmeasured.
+- CAD member contacts, the supported 70 mm practice wrist extension, bounded flexwheel exit traction and the partial-lift brace-clearance sequence allow all nine staged Pin/Cup/pair × Goal-height placements to pass. The source STEP mount reach is unchanged; real reach, added support mass, grip behavior and eject speed remain unmeasured. The HUD reports nearest-Goal offset and marks a held payload ready inside 25 mm.
 - The current full-field Pin fixture captures at about 1.068 s and carries the center to about 0.8646 m. Earlier 2/1/0.5 ms convergence differs by 0.173 mm then 0.011 mm in carried height. This validates numerical consistency of that fixture, not real-world accuracy.
 
 Direct pushes to `master` were rejected by automatic approval review, so these completed subtasks were pushed to the feature branch. No merge was performed.
@@ -97,7 +97,7 @@ Reproduce with `./sim bench --runs 3 --variant= --variant=--serial-physics`. His
 
 ## Remaining limits
 
-Real mass/COM/inertia, material/impact behavior, plastic/rubber flexibility, motor firmware response, loaded guiding/seating and ejection, cascade ratio/travel and rear chain ratio need measured calibration. The lower chassis proxies remain broad and complete Goal approach/four-pair placement is unverified. Official scoring/match phases/Skills layout, Toggle seating physics, Brain/radio verification, direct USB reconnect acceptance/input latency, exact EKF/sensor delay, bot configuration UI and team-code editor remain future work. Public guides and the ignored local Claude plan distinguish implemented model behavior from these open tasks.
+Real mass/COM/inertia, material/impact behavior, plastic/rubber flexibility, motor firmware response, loaded guiding/seating and ejection, cascade ratio/travel and rear chain ratio need measured calibration. The lower chassis proxies remain broad and complete Goal approach/four-pair placement is unverified. Official scoring/match phases, Toggle seating physics, Brain/radio verification, direct USB reconnect acceptance/input latency, exact EKF/sensor delay, bot configuration UI and team-code editor remain future work. The v2.0 RSC4 Skills inventory and red-Loader access are implemented; scoring remains diagnostic.
 
 ## Direct V5 USB follow-up — September 18
 
@@ -112,6 +112,6 @@ Real mass/COM/inertia, material/impact behavior, plastic/rubber flexibility, mot
 
 Nested capture now shares the leading member's retention frame and seating path, with Cup-first engagement to keep its oversized rim on the accessible roller face. Actual-profile tests check coaxial spacing and orientation through full lift travel and match-load wrist rotation. B releases both; force overload releases the pair together.
 
-A force-driven diagnostic reproduced the original middle-Goal failure: filled chassis slabs stopped the release center 87 mm short. Forty CAD member envelopes improve that to 36 mm short. A configurable 50 mm forward wrist mount extension, with visible connected supports, permits centered placement. This is a requested practice geometry adjustment; the supplied STEP is unchanged and real reach is still unmeasured. `scoring-tests` covers low/intermediate/middle Goals with Pin, Cup and nested pair payloads. It stages loading before construction and uses only motor commands thereafter, checking centered upright settling, Goal support contact during landing, release and reset. This does not yet establish an untouched-field pickup/planning route.
+A force-driven diagnostic reproduced the original middle-Goal failure: filled chassis slabs stopped the release center 87 mm short. Forty CAD member envelopes improve that to 36 mm short. A configurable 70 mm forward wrist mount extension, with visible connected supports, gives manual driving additional placement margin. This is a requested practice geometry adjustment; the supplied STEP is unchanged and real reach is still unmeasured. `scoring-tests` covers low/intermediate/middle Goals with Pin, Cup and nested pair payloads. It stages loading before construction and uses only motor commands thereafter, checking centered upright settling, Goal support contact during landing, release and reset. This does not yet establish an untouched-field pickup/planning route.
 
 All nine Goal placement cases pass after the bounded compliant exit correction. Pure Pins settle within 1 mm of center; Cup/pair members within 6 mm in this staged fixture. The full-field Cup fixture reaches 641 mm carriage travel and releases >0.83 m from the grip; the nested case releases >0.87 m. It uses partial lift and parallel wrist presentation to clear the newly modeled fixed brace. Retention now releases a payload displaced beyond the physical capture reach.

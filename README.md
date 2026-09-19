@@ -8,7 +8,7 @@ From this repository:
 
 ```sh
 ./sim                 # build and drive 1516X on the Override field
-./sim skills          # practice timer, current practice layout
+./sim skills          # 60 s practice with the Override v2.0 RSC4 field inventory
 ./sim hq              # full Retina rendering and lighting effects
 ./sim example         # explicitly choose the example robot
 ./sim preview         # static CAD inspection, driving disabled
@@ -36,7 +36,7 @@ The balanced setting keeps the complete active CAD pack, reduces the scene raste
 | F1, Tab | Open controls; switch robot and field/camera pages |
 | F2–F6, V | Input, lighting, telemetry, scene resolution, response mode, collision proxies |
 | P/Space, N, R, B | Pause/resume, paused step, reset, brake/coast |
-| 1–4, 5–8 | Insert finite practice match loads; raise/lower Loaders |
+| 1–4, 5–8 | Insert finite Match Loads; raise/lower Loaders (Skills uses red 1–2) |
 | M, comma | Choose Pin/Cup; flip next load |
 
 1516X automatically detects a real **V5 Controller connected directly to the Mac by micro USB**. Turn the Controller on and run `./sim`; the HUD shows **V5 USB connected**. No Brain or firmware upload is needed. Use `./sim controller` for an input-only connection check. Held keyboard input takes priority; F2 selects keyboard-only or automatic input.
@@ -47,11 +47,11 @@ Controller controls are R1/R2 lift, L1 parallel wrist, L2 perpendicular, L1+L2 +
 
 The fixed rail pair stays on the chassis; the middle pair and final pair extend together, and the complete four-flexwheel claw rides on the final pair. The final travel is provisionally 640 mm, with channel engagement checked throughout. Upper and lower claw shafts counterrotate. The rear floor intake is separate; its motor also drives the large rear Toggle wheels through a provisional +1:1 coupling.
 
-The floor intake may spin in any pose, but transferring an end-first Pin to the claw requires the lift fully down and the wrist perpendicular. The claw accepts one Pin, one Cup, or a nested Pin/Cup. Compatible upright Pin/Cup pairs act as one assembly until tipped past 45°, but both members keep separate free bodies and become independently physical when knocked down. Capped compliant retention carries a nested pair together and B physically releases both. This approximates rubber deformation rather than reproducing it.
+The floor intake may spin in any pose, but transferring an end-first Pin to the claw requires the lift fully down and the wrist perpendicular. The claw accepts one Pin, one Cup, or a nested Pin/Cup. Every field Pin and Cup remains an independent free body; the claw's bounded two-slot retention carries a captured nested pair together and B physically releases both. This approximates rubber deformation rather than reproducing it.
 
-The field contains nine separate Goals, four articulated Loaders, four rotary Toggles and 115 persistent Pin/Cup bodies including finite reserves. Open Cup ends and Goal sockets use compound colliders. Field dimensions and locations come from [VEX Override drawings](docs/OVERRIDE_IMPLEMENTATION.md). The middle Goal itself is 222.7 mm (8.77 in), not a 38-inch tower. A modeled four-pair stack is not a measured robot reach claim.
+The head-to-head field contains nine separate Goals, four articulated Loaders, four rotary Toggles and 115 Pin/Cup bodies including finite reserves. `./sim skills` applies the version 2.0 RSC4 setup with empty starting Goals and 14 Match Loads, for 82 bodies total. Open Cup ends and Goal sockets use compound colliders. A Loader refuses new insertion while its chute or bottom opening is occupied and reports success, blockage or depleted stock in the HUD. Field dimensions and locations come from [VEX Override drawings](docs/OVERRIDE_IMPLEMENTATION.md).
 
-Practice placement counts and the timer are implemented. Official scoring, match phases, four-robot Preloads and a separate Skills layout remain in the [roadmap](ROADMAP.md). The bot configuration UI and team-code editor are future work; editable JSON and headless CSV are available now.
+The 60-second Skills timer, RSC4 inventory and red-Loader access are implemented. Placement counts remain a practice diagnostic; official scoring, match phases and robot Preloads remain in the [roadmap](ROADMAP.md). While carrying, the robot card shows distance to the nearest Goal and turns green within the tested 25 mm release tolerance. The bot configuration UI and team-code editor are future work; editable JSON and headless CSV are available now.
 
 ## Build and verify
 

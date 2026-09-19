@@ -19,7 +19,7 @@ Updated September 18, 2026. The active profile uses the owner's STEP robot and g
 | Toggle | Four 660.2 mm triangular bars with longitudinal rotation, mounts and axle |
 | Loader | Four acrylic chutes, 86 mm throat, 365 mm lower height and 218.5 mm sliding travel |
 
-Inside-wall span is 3566.4 mm. Field locations, tape and object headings are drawing based. Starting objects contain 37 Pins and 36 Cups; off-field finite stock adds 22 Pins and 20 Cups. All 115 pieces are independent free bodies. Goals are separate anchored bodies, with independent Loaders and Toggles. Four robot Preload Pins are not automatically attached, and Skills uses the current practice layout.
+Inside-wall span is 3566.4 mm. Field locations, tape and object headings are drawing based. The head-to-head setup contains 37 starting Pins and 36 Cups; off-field finite stock adds 22 Pins and 20 Cups. All 115 pieces are independent free bodies. Goals are separate anchored bodies, with independent Loaders and Toggles. Four robot Preload Pins are not automatically attached. `./sim skills` applies version 2.0 RSC4: five pre-placed Goal Pins are removed and the reserve becomes three red/yellow Pins, four blue/yellow Pins and seven Cups routed through the red Loaders, for 82 bodies total.
 
 Sparse compound contacts preserve hollow Cup ends, Goal sockets and Pin nesting. Render meshes batch taper/ribs and shell halves separately from collisions. Raised Goal pedestals have full casing rather than open corner posts. Molded surface patterns and marker plates are decorative approximations, not exact official graphics or valid AprilTags. Acrylic brackets, bolt details and Toggle detents need further refinement.
 
@@ -45,6 +45,6 @@ Native pose audit drives all five lift/wrist states with motor commands and capt
 
 ## Remaining game and calibration work
 
-Practice placement counts are not official Placed/visible-half evaluation. Yellow ownership/chaining, Cup neutralization, seated Toggle states, Midfield and end-match bonuses, autonomous periods, legal loading phases and official Skills presets remain future work. The current manual SC4 describes discrete seated states despite infinitely many possible orientations; physics detent behavior still needs measurement.
+Practice placement counts are not official Placed/visible-half evaluation. Yellow ownership/chaining, Cup neutralization, seated Toggle states, Midfield and end-match bonuses, autonomous periods and full legal loading phases remain future work. The RSC4 Skills inventory and red-Loader access are implemented; official Skills scoring is not. The current manual SC4 describes discrete seated states despite infinitely many possible orientations; physics detent behavior still needs measurement.
 
 Calibrate masses/COM/inertia, actual stage deployment/travel, motor behavior, Pin/Cup materials and nesting, loaded intake/ejection, chain ratio and wrist zero. Implement full motor-driven Goal placement checks, tighter structural contacts, sensor delay/noise, a bot configuration area and team-code workspace. The ignored local `plan.md` holds the larger Claude handoff; [measurement protocol](MEASUREMENT_PROTOCOL.md) explains the missing measurements.
