@@ -501,6 +501,21 @@ int main(int argc, char** argv) {
       std::cout<<"  Toggle angles intake="<<inward<<" outtake="<<outward<<" rad\n";
       require(std::abs(inward)>.03&&std::abs(outward)>.03,"physical contact turns the Toggle in both motor directions");
       require(inward*outward<0,"outtake reverses the Toggle direction");
+      const std::string wall_field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+        "toggles":[{"name":"wall_bar","rotary":true,"position_m":[0,-1.8288,0.356],"size_m":[0.6602,0.0604,0.0604],"axis":[1,0,0],"mass_kg":0.4,"damping_nm_s":0.004}]})";
+      auto wall=load_config(write_profile(wall_field,""));wall.controls.coupled_intakes=true;wall.start_y_m=-1.6238;
+      wall.rollers.push_back({"floor_left","chassis","intake",{-.08,-.19,.065},.04,.0133,.025,600});
+      auto roller=RollerConfig{"toggle_left","chassis","toggle",{-.08,-.19,.3052},.0508,.0254,.025,600};
+      roller.linked_to="floor_left";roller.chain_ratio=1;wall.rollers.push_back(roller);
+      Simulation against_wall(wall);double peak_z=against_wall.state().z_m,peak_speed=0,peak_angle=0;
+      const int bar=mj_name2id(against_wall.model(),mjOBJ_JOINT,"wall_bar_hinge");
+      for(int i=0;i<1000;++i){Command spin{};spin.forward=-.15;spin.intake=-1;against_wall.step(spin);const auto state=against_wall.state();
+        peak_z=std::max(peak_z,state.z_m);peak_speed=std::max(peak_speed,std::hypot(state.vx_m_s,state.vy_m_s));
+        peak_angle=std::max(peak_angle,std::abs(against_wall.data()->qpos[against_wall.model()->jnt_qposadr[bar]]));}
+      const double angle=std::abs(against_wall.data()->qpos[against_wall.model()->jnt_qposadr[bar]]);
+      std::cout<<"  Wall Toggle angle="<<angle<<" rad peak="<<peak_angle<<" peak chassis z="<<peak_z<<"m speed="<<peak_speed<<"m/s\n";
+      require(peak_angle>.08,"soft Toggle wheel contact still turns a perimeter-mounted bar");
+      require(peak_z<wall.start_z_m+.04&&peak_speed<1.5,"spinning against a wall-mounted Toggle does not launch the chassis");
     });
     test("a carried Pin uses scoped contacts, keeps model immutable and grip bounded", [&] {
       // A Pin held at the grip point sits inside the claw plate and between two

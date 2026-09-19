@@ -1616,7 +1616,7 @@
       "max_angle_deg": 180,
       "start_angle_deg": 0,
       "mass_kg": 0.4,
-      "damping_nm_s": 0.01,
+      "damping_nm_s": 0.004,
       "confirmed": false
     },
     {
@@ -1641,7 +1641,7 @@
       "max_angle_deg": 180,
       "start_angle_deg": 0,
       "mass_kg": 0.4,
-      "damping_nm_s": 0.01,
+      "damping_nm_s": 0.004,
       "confirmed": false
     },
     {
@@ -1666,7 +1666,7 @@
       "max_angle_deg": 180,
       "start_angle_deg": 0,
       "mass_kg": 0.4,
-      "damping_nm_s": 0.01,
+      "damping_nm_s": 0.004,
       "confirmed": false
     },
     {
@@ -1691,7 +1691,7 @@
       "max_angle_deg": 180,
       "start_angle_deg": 0,
       "mass_kg": 0.4,
-      "damping_nm_s": 0.01,
+      "damping_nm_s": 0.004,
       "confirmed": false
     }
   ],

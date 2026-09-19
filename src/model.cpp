@@ -90,12 +90,14 @@ static std::string claw_proxies(const Config& c){
 static std::string flex_rollers(const Config& c,const std::string& parent){
   std::ostringstream x;x.imbue(std::locale::classic());x<<std::setprecision(17);
   for(const auto& r:c.rollers)if(r.parent==parent){
+    const bool toggle=r.command=="toggle";
     x<<"<body name='"<<r.name<<"' pos='"<<r.position_m[0]<<' '<<r.position_m[1]<<' '<<r.position_m[2]<<"'>"
      <<"<joint name='"<<r.name<<"_hinge' type='hinge' axis='1 0 0' damping='.0001' armature='.00002'/>"
      <<"<inertial pos='0 0 0' mass='"<<r.mass_kg<<"' diaginertia='"<<r.mass_kg*r.radius_m*r.radius_m/2<<' '
      <<r.mass_kg*(3*r.radius_m*r.radius_m+r.width_m*r.width_m)/12<<' '<<r.mass_kg*(3*r.radius_m*r.radius_m+r.width_m*r.width_m)/12<<"'/>"
      <<"<geom name='"<<r.name<<"_contact' type='cylinder' size='"<<r.radius_m<<' '<<r.width_m/2
-     <<"' quat='.70710678118 0 .70710678118 0' rgba='.82 .85 .80 1' friction='1.4 .005 .0001' contype='"
+     <<"' quat='.70710678118 0 .70710678118 0' rgba='.82 .85 .80 1' friction='"<<(toggle?"1.1 .003 .0001":"1.4 .005 .0001")
+     <<"' "<<(toggle?"solref='.02 1' solimp='.65 .92 .01' ":"")<<"contype='"
      <<(parent=="claw"?claw_contype:"4")<<"' conaffinity='"<<(parent=="claw"?claw_conaffinity:"17")<<"' mass='0' group='3'/>";
     if(has_mesh(c,r.name))x<<mesh_geoms(c,r.name);
     else{
