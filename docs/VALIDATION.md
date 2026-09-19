@@ -8,17 +8,20 @@ The current build is tested on Intel macOS with Apple Clang 15, CMake 3.15.5, Mu
 ./sim test
 ```
 
-Nine suites cover:
+Twelve suites cover:
 
 | Suite | Checks |
 | --- | --- |
+| `v5-usb` | Native HID report mapping, timestamps, heartbeat/watchdog, neutralization and direct Controller controls |
 | `v5-input` | Fragmented/noisy frames, bounds, sequence ordering, timeout/disconnect/restart, pseudo-terminal serial read |
 | `visual-assets` | OBJ/STL containment, body attachment, malformed input refusal and render-only physics invariance |
-| `camera` | Low following POV, heading wrap, orbit/recenter/zoom and frame-rate-independent smoothing |
+| `camera` | Low following POV, field-side standing Driver view, heading wrap, orbit/recenter/zoom and frame-rate-independent smoothing |
 | `physics` | Gravity, traction/slip/load, mass/COM/inertia, motor gearing/back EMF, coast/brake, collisions, deterministic reset and timestep response |
 | `native-mujoco` | Native API and gravity |
 | `sensors` | IMU conventions/seeded noise/drift/calibration, encoder continuity/tare and odometry slip |
-| `field` | Separate object identity, full-field sleep/wake/reset, hollow openings, contact stacks, Pin tipping, bounded intake/retention, paired-rail clearance, actual-profile Cup/pair carrying and physical release, finite Loader stock and Toggle contact |
+| `field` | Separate object identity, full-field sleep/wake/reset, hollow openings, contact stacks, Pin tipping, bounded intake/retention, paired-rail clearance, upright pair grouping/separation, full-field Pin transfer, actual-profile Cup/pair carrying and physical release, finite Loader stock and Toggle contact |
+| `frame-worker` | Persistent worker results/exceptions and clean shutdown with outstanding work |
+| `scoring` | Nine motor-driven Pin/Cup/pair placements across all three Goal heights, support contact, release and reset |
 | `driver` | Drive curves/transforms/heading hold, latched wrist presets, combined-button priority and shared Y/B commands |
 | `config` | Physical bounds, timing, ports, profile/schema and invalid setup refusal |
 
@@ -57,12 +60,12 @@ Smoke verifies rendering, force-driven displacement, pause, step and reset. `--c
 ## Performance and accuracy limits
 
 ```sh
-./sim bench --runs 3 --variant= --variant=--serial-physics
+./sim bench --runs 3 --variant= --variant=--overlap-render
 ```
 
-Run sequentially on an otherwise idle host. The helper reports repeated warm frame/graphics/physics/copy median ranges and p95; it rejects failed routes or too few frames. Hidden automated timing does not guarantee visible-window FPS, GPU time or input latency. Balanced and HQ share full geometry and physical cadence; graphics effects/Retina can be expensive on this host.
+Run sequentially on an otherwise idle host. The helper reports repeated warm frame/graphics/physics/copy median ranges and p95; it rejects failed routes or too few frames. Hidden automated timing does not guarantee visible-window FPS, GPU time or input latency. Balanced and HQ share the complete active CAD pack and physical cadence; graphics effects/Retina can be expensive on this host. Smoke reports displayed simulation state age: latest-state mode is expected to be zero at scene preparation, while overlap mode intentionally shows the pre-step state.
 
-Official scoring/Skills/match phases, a complete drive-to-Goal placement route, tighter lower-frame proxies, calibrated motors/materials, flexible plastic/rubber and real sensor/controller timing remain incomplete. `pickup` is a simple heuristic planner and can be blocked by a Cup/Goal cluster; it is not proof that all starting Pins are accessible to its route. Independent real-robot validation is the next accuracy gate, described in [calibration](CALIBRATION.md).
+Official scoring/Skills/match phases, an untouched-field pickup-to-Goal route and four-pair robot placement, finer structural proxies, calibrated motors/materials, flexible plastic/rubber and real sensor/controller timing remain incomplete. `pickup` is a simple heuristic planner and can be blocked by a Cup/Goal cluster; it is not proof that all starting Pins are accessible to its route. Independent real-robot validation is the next accuracy gate, described in [calibration](CALIBRATION.md).
 
 ## Direct V5 Controller USB checks
 

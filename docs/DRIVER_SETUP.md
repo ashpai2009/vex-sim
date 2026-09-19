@@ -1,6 +1,6 @@
 # Driving 1516X on Override
 
-Run `./sim` from the repository, or double-click `run-1516X.command`. This builds and opens `robots/1516X/robot.json` with the articulated-v3 CAD pack. `./sim preview` is a static inspection mode; `./sim example` explicitly selects the example. Close an older simulator window, focus the new window, and press P if paused.
+Run `./sim` from the repository, or double-click `run-1516X.command`. This builds and opens `robots/1516X/robot.json` with the articulated-v4 CAD pack. `./sim preview` is a static inspection mode; `./sim example` explicitly selects the example. Close an older simulator window, focus the new window, and press P if paused.
 
 ## Controls
 
@@ -18,7 +18,7 @@ Wrist presets latch after release: parallel 0°, perpendicular −90°, match-lo
 
 The floor intake always spins when commanded. Floor-to-claw transfer accepts lying, end-first Pins only when the lift is at the bottom and the claw is perpendicular. Cups are not taken through the floor intake. Direct claw capture can retain one Cup and/or one Pin, including a compatible nested pair. B releases both. Capped spring/damper forces approximate the flexwheels; physical contact and robot reaction remain active.
 
-F1 opens controls and Tab switches between robot and field/camera pages. F4 opens telemetry. O repeatedly cycles follow → overhead → orbit → follow. F recenters behind the bot; C selects orbit; drag and scroll adjust the camera. F2 switches keyboard-only/gamepad detection. Held keyboard inputs override the corresponding gamepad input, including mechanism buttons.
+F1 opens controls and Tab switches between robot and field/camera pages. F4 opens telemetry. O repeatedly cycles follow → driver → overhead → orbit → follow. T selects the fixed field-side driver viewpoint, F recenters behind the bot, and C selects orbit; drag and scroll adjust the camera. F2 switches keyboard-only/gamepad detection. Held keyboard inputs override the corresponding gamepad input, including mechanism buttons.
 
 P/Space pauses, N steps while paused, R resets and Esc exits. V shows collision proxies. Keys 1–4 introduce a finite load through each Loader, 5–8 raise/lower them, M chooses Pin/Cup, and comma flips the next load. Blocked Loader mouths refuse insertion. Reset restores piece poses, stock, lift, wrist, held state and practice clock.
 
@@ -44,10 +44,10 @@ The optional paired Controller → Brain radio → Brain USB User port bridge re
 
 The real-robot HoloLib `ashmitBranch` supplied the port map and drive settings; its template `main` branch differs. The owner's later confirmed controls supersede older program button bindings. Drive is robot-centric with heading correction disabled. IMU noise, drift and calibration delay remain zero until measured; encoder odometry is separate from ground truth and is not the team's exact EKF.
 
-All three rail pairs are mapped: fixed 209/306, middle 134/144, final 160/438. The complete claw, four small gray flexwheels, shafts and supports follow the final carriage and wrist. The separate floor module and large rear Toggle wheels remain on the chassis. Final travel 640 mm, middle travel 320 mm and 8 kg total mass are provisional; CAD rail engagement is checked, but real travel and masses still need measurement.
+All three rail pairs are mapped: fixed 209/306, middle 134/144, final 160/438. The complete claw, four small gray flexwheels, shafts and supports follow the final carriage and wrist. The current practice profile moves the complete wrist and its fixed motor/pinion/hinge hardware 50 mm forward on visible supports; setting `mechanisms.claw.reach_extension_m` to zero restores the source-CAD mount reach. Real reach and support mass remain unmeasured. The separate floor module and large rear Toggle wheels remain on the chassis. Final travel 640 mm, middle travel 320 mm and 8 kg total mass are provisional; CAD rail engagement is checked, but real travel and masses still need measurement.
 
 ## Graphics and practice scope
 
-Balanced graphics retain the complete CAD geometry while disabling Retina resolution, multisampling and lighting effects. F3 toggles effects; `./sim hq` enables the expensive settings. The compact HUD keeps controls and telemetry off the main view until requested. Physics stays at 500 Hz and control at 100 Hz in either setting. Use `./sim bench --runs 3 --variant= --variant=--serial-physics` for repeated native timings rather than a single FPS sample.
+Balanced graphics retain the complete active CAD pack while disabling Retina resolution, multisampling and lighting effects. Large windows use a smaller scene raster with a native-resolution HUD; F5 restores native scene resolution and `./sim hq` enables all expensive settings. Physics stays at 500 Hz and control at 100 Hz. Latest-state response is the default; F6 selects pre-step render/physics overlap. Use `./sim bench --runs 3 --variant= --variant=--overlap-render` for repeated native timings rather than a single FPS sample.
 
 `./sim skills` is a practice timer with placement diagnostics. Official Override scoring and a separate Skills layout are pending. See [field implementation](OVERRIDE_IMPLEMENTATION.md), [physics](PHYSICS.md) and [measurements](MEASUREMENT_PROTOCOL.md) for the limits of the current model.

@@ -13,15 +13,15 @@ From this repository:
 ./sim example         # explicitly choose the example robot
 ./sim preview         # static CAD inspection, driving disabled
 ./sim controller      # check direct V5 Controller USB inputs
-./sim test            # build and run all ten native suites
+./sim test            # build and run all twelve native suites
 ./sim smoke           # automatic native rendering/motion/reset check
 ./sim audit /tmp/poses # five motor-driven lift/wrist pose captures
-./sim bench --runs 3 --variant= --variant=--serial-physics
+./sim bench --runs 3 --variant= --variant=--overlap-render
 ```
 
-Double-click `run-1516X.command` for the same default launch. Close an older simulator window first, then click the new window to drive. Private CAD assets must exist locally: the active profile is `robots/1516X/robot.json`, using `local-assets/articulated-v3`. A fresh clone does not contain private STEP files or generated meshes; see [CAD import](docs/CAD_IMPORT.md).
+Double-click `run-1516X.command` for the same default launch. Close an older simulator window first, then click the new window to drive. Private CAD assets must exist locally: the active profile is `robots/1516X/robot.json`, using `local-assets/articulated-v4`. A fresh clone does not contain private STEP files or generated meshes; see [CAD import](docs/CAD_IMPORT.md).
 
-The default balanced graphics setting keeps every CAD triangle, reduces framebuffer resolution and disables expensive lighting effects. F3 switches lighting effects; F4 opens detailed telemetry. Physics always runs at 500 Hz with 100 Hz control. `--serial-physics` provides a comparison without overlapping stepping and drawing. Benchmark results are host dependent.
+The balanced setting keeps the complete active CAD pack, reduces the scene raster in large windows and disables expensive lighting effects. The HUD remains at native resolution; F5 restores native scene resolution. Physics runs at 500 Hz with 100 Hz control, while normal display pacing targets 60 FPS. The default response mode steps before preparing the displayed scene; F6 or `--overlap-render` trades one pre-step frame of state age for render/physics overlap. Benchmark results are host dependent.
 
 ## Controls
 
@@ -31,10 +31,10 @@ The default balanced graphics setting keeps every CAD triangle, reduces framebuf
 | I/K | Lift up/down; hold height when released |
 | J, L, J+L | Wrist parallel, perpendicular, +10° match-loading pose |
 | G/H | Intake/eject floor and claw; chained rear Toggle wheels also spin |
-| O | Follow → overhead → orbit → follow, continuously |
+| O / T | Cycle Follow → Driver → Overhead → Orbit / jump to field-side Driver view |
 | F, C, mouse | Recenter follow, field orbit, drag/scroll to look/zoom |
 | F1, Tab | Open controls; switch robot and field/camera pages |
-| F2, F3, F4, V | Keyboard/controller detection, lighting, telemetry, collision proxies |
+| F2–F6, V | Input, lighting, telemetry, scene resolution, response mode, collision proxies |
 | P/Space, N, R, B | Pause/resume, paused step, reset, brake/coast |
 | 1–4, 5–8 | Insert finite practice match loads; raise/lower Loaders |
 | M, comma | Choose Pin/Cup; flip next load |
@@ -47,9 +47,9 @@ Controller controls are R1/R2 lift, L1 parallel wrist, L2 perpendicular, L1+L2 +
 
 The fixed rail pair stays on the chassis; the middle pair and final pair extend together, and the complete four-flexwheel claw rides on the final pair. The final travel is provisionally 640 mm, with channel engagement checked throughout. Upper and lower claw shafts counterrotate. The rear floor intake is separate; its motor also drives the large rear Toggle wheels through a provisional +1:1 coupling.
 
-The floor intake may spin in any pose, but transferring an end-first Pin to the claw requires the lift fully down and the wrist perpendicular. The claw accepts one Pin, one Cup, or a nested Pin/Cup. Objects remain separate free bodies, using capped compliant retention and physical release. This approximates rubber deformation rather than reproducing it.
+The floor intake may spin in any pose, but transferring an end-first Pin to the claw requires the lift fully down and the wrist perpendicular. The claw accepts one Pin, one Cup, or a nested Pin/Cup. Compatible upright Pin/Cup pairs act as one assembly until tipped past 45°, but both members keep separate free bodies and become independently physical when knocked down. Capped compliant retention carries a nested pair together and B physically releases both. This approximates rubber deformation rather than reproducing it.
 
-The field contains nine separate Goals, four articulated Loaders, four rotary Toggles and 115 independent Pins/Cups including finite reserves. Open Cup ends and Goal sockets use compound colliders. Field dimensions and locations come from [VEX Override drawings](docs/OVERRIDE_IMPLEMENTATION.md). The middle Goal itself is 222.7 mm (8.77 in), not a 38-inch tower. A modeled four-pair stack is not a measured robot reach claim.
+The field contains nine separate Goals, four articulated Loaders, four rotary Toggles and 115 persistent Pin/Cup bodies including finite reserves. Open Cup ends and Goal sockets use compound colliders. Field dimensions and locations come from [VEX Override drawings](docs/OVERRIDE_IMPLEMENTATION.md). The middle Goal itself is 222.7 mm (8.77 in), not a 38-inch tower. A modeled four-pair stack is not a measured robot reach claim.
 
 Practice placement counts and the timer are implemented. Official scoring, match phases, four-robot Preloads and a separate Skills layout remain in the [roadmap](ROADMAP.md). The bot configuration UI and team-code editor are future work; editable JSON and headless CSV are available now.
 

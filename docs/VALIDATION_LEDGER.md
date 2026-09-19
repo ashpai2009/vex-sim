@@ -2,7 +2,19 @@
 
 These checks establish behavior of the current model, not measured agreement with the real robot. No dynamics have been fitted to a real 1516X dataset. [Measurement protocol](MEASUREMENT_PROTOCOL.md) and [validation workflow](VALIDATION.md) describe the next accuracy gate and exact commands.
 
-## Revision and host
+## Current scoring, compound-piece and response checkpoint
+
+Tested branch: `codex/scoring-and-lag` through `7201937`; compound-piece physics is `224cb55`. The complete native suite passes **12/12 in 46.50 s**. The active ignored `articulated-v4` pack has 75 render batches, 776 components, 23 colors and 1,847,127 triangles. Source STEP geometry remains preserved.
+
+- Compatible upright Pin/Cup pairs are conditional compound assemblies while standing. Eight Loader pairs begin grouped in the current starting layout. They retain separate free bodies, split past 45° when unheld, and may regroup after about 200 ms of stable upright contact. The claw acquires both members of a compatible pair within its one-Pin/one-Cup capacity and releases both physically.
+- The field-side Driver camera stands outside the near perimeter at a low angle. T selects it directly; O cycles Follow → Driver → Overhead → Orbit. Dragging the fixed view enters orbit.
+- Default latest-state response joins physics before scene construction; one native smoke measured 0 ms median/p95 displayed state age. Optional `--overlap-render` measured 6 ms median and 10 ms p95 in one comparison run. Those are simulation-state presentation measurements, not Controller-to-display latency. The same samples measured frame medians 5.58 ms and 6.03 ms respectively; host load and GPU scheduling make one run insufficient for an FPS claim.
+- CAD member contacts, the supported 50 mm practice wrist extension, bounded flexwheel exit traction and the partial-lift brace-clearance sequence allow all nine staged Pin/Cup/pair × Goal-height placements to pass. The source STEP mount reach is unchanged; real reach, added support mass, grip behavior and eject speed remain unmeasured.
+- The current full-field Pin fixture captures at about 1.068 s and carries the center to about 0.8646 m. Earlier 2/1/0.5 ms convergence differs by 0.173 mm then 0.011 mm in carried height. This validates numerical consistency of that fixture, not real-world accuracy.
+
+Direct pushes to `master` were rejected by automatic approval review, so these completed subtasks were pushed to the feature branch. No merge was performed.
+
+## Earlier revision and host
 
 Tested physical code/profile revision: `f133304` (paired CAD rail contacts and populated timestep acceptance). Driver/physics/measurement documentation checkpoints: `ceabcc9`, `0d7073c`, `a3b2de4`. Branch is `master`; each completed subtask was committed and pushed separately. Later ledger/documentation commits do not change the tested model.
 
