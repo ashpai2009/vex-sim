@@ -224,6 +224,29 @@ Field load_field(const std::filesystem::path& path) {
     throw std::runtime_error("Field definition '" + path.string() + "': " + e.what());
   }
 }
+Field override_skills_field(Field field) {
+  if(field.game!="Override")throw std::runtime_error("Skills field conversion requires Override");
+  std::vector<PieceInstance> pieces;pieces.reserve(field.pieces.size());
+  int red_pins=0,blue_pins=0,cups=0;
+  for(auto piece:field.pieces){
+    if(piece.match_load){
+      bool keep=false;
+      if(piece.type=="cup")keep=cups++<7;
+      else if(piece.type=="pin"&&piece.top_color=="red"&&piece.bottom_color=="yellow")keep=red_pins++<3;
+      else if(piece.type=="pin"&&piece.top_color=="blue"&&piece.bottom_color=="yellow")keep=blue_pins++<4;
+      if(keep){piece.alliance="red";pieces.push_back(std::move(piece));}
+      continue;
+    }
+    bool placed_pin=false;
+    if(piece.type=="pin")for(const auto& structure:field.structures)if(structure.shape=="override_goal"&&
+      std::hypot(piece.position_m[0]-structure.position_m[0],piece.position_m[1]-structure.position_m[1])<.02){
+        placed_pin=true;break;
+      }
+    if(!placed_pin)pieces.push_back(std::move(piece));
+  }
+  field.pieces=std::move(pieces);
+  return field;
+}
 std::string field_assets(const Field& field) {
   if(field.game=="Override")return override_assets();
   for(const auto& type:field.piece_types)if(type.shape.rfind("override_",0)==0)return override_assets();

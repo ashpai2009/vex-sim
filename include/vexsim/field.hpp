@@ -72,6 +72,8 @@ struct Field {
   void validate() const;
 };
 Field load_field(const std::filesystem::path& path);
+// V5RC Override v2.0 RSC4 setup: empty Goals and the reduced Skills reserve.
+Field override_skills_field(Field field);
 std::string field_assets(const Field& field);
 std::string field_mjcf(const Field& field);
 }

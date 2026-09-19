@@ -76,6 +76,21 @@ int main(int argc, char** argv) {
       for(const auto& t:c.field.toggles)require(mj_name2id(m,mjOBJ_JOINT,(t.name+"_hinge").c_str())>=0,"Toggle has independent rotary state");
       require(sim.match_stock(0,false)==11&&sim.match_stock(0,true)==10&&sim.match_stock(2,false)==11&&sim.match_stock(2,true)==10,"finite alliance stock is present");
     });
+    test("Override Skills setup uses the RSC4 inventory and empty Goals", [&] {
+      auto field=override_skills_field(load_field(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/field.json"));
+      require(field.pieces.size()==82,"Skills keeps 68 field objects and 14 Match Loads");
+      int active=0,reserve_pins=0,reserve_cups=0,red=0,blue=0;
+      for(const auto& piece:field.pieces){
+        if(!piece.match_load){++active;for(const auto& goal:field.structures)if(goal.shape=="override_goal")
+          require(piece.type!="pin"||std::hypot(piece.position_m[0]-goal.position_m[0],piece.position_m[1]-goal.position_m[1])>=.02,
+            "Skills Goals start without Placed Pins");
+        }else if(piece.type=="cup"){++reserve_cups;require(piece.alliance=="red","Skills Cups route through red Loaders");}
+        else {++reserve_pins;red+=piece.top_color=="red";blue+=piece.top_color=="blue";
+          require(piece.alliance=="red","Skills Pins route through red Loaders");}
+      }
+      require(active==68&&reserve_pins==7&&red==3&&blue==4&&reserve_cups==7,
+        "RSC4 has 3 red/yellow Pins, 4 blue/yellow Pins and 7 Cups");
+    });
     test("full Override preset settles loose pieces without freezing legitimate motion", [&] {
       auto c=load_config(argv[1]);c.has_field=true;
       c.field=load_field(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/field.json");

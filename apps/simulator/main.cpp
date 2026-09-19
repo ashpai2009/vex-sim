@@ -275,7 +275,9 @@ int main(int argc,char** argv){
       else if(arg=="--uncapped")uncapped=true;
       else throw std::runtime_error("Unknown option: "+arg);
     }
-    vexsim::Simulation sim(vexsim::load_config(argv[1]));App a(sim,v5_port);Resources r;a.effects=high_quality;a.low_latency=!overlap_render;if(station_view)a.driver_view();a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
+    auto config=vexsim::load_config(argv[1]);
+    if(skills_mode&&config.has_field)config.field=vexsim::override_skills_field(std::move(config.field));
+    vexsim::Simulation sim(std::move(config));App a(sim,v5_port);Resources r;a.effects=high_quality;a.low_latency=!overlap_render;if(station_view)a.driver_view();a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
     glfwSetErrorCallback([](int code,const char* message){std::cerr<<"GLFW "<<code<<": "<<message<<'\n';});
     if(!glfwInit())throw std::runtime_error("GLFW initialization failed; run from a macOS desktop session");
     mjcb_time=glfwGetTime;
@@ -355,7 +357,7 @@ int main(int argc,char** argv){
     if(skills_mode){
       if(!sim.config().has_field)throw std::runtime_error("--skills needs a profile with a field_file");
       if(sim.config().cad_preview)throw std::runtime_error("--skills needs a driveable profile, not a CAD preview");
-      if(sim.config().field.game=="Override")std::cout<<"Practice timer only: official Override Skills preset/scoring is not implemented.\n";
+      if(sim.config().field.game=="Override")std::cout<<"Override v2.0 RSC4 Skills inventory and Loader access; score remains a practice placement diagnostic.\n";
       std::cout<<"Driver skills: "<<a.skills_remaining_s<<" s for the "<<sim.config().field.skills_alliance
         <<" alliance. The clock starts on your first input; R resets the run.\n";
     }
