@@ -49,7 +49,8 @@ int main(int argc,char**argv){try{
     std::cout<<"Goal "<<goal_height<<" payload "<<payload<<" release xy="<<at[0]<<","<<at[1]<<" z="<<at[2]<<"\n";
     require(sim.state().mechanisms.held==c.field.pieces.size(),"payload remains carried through Goal approach");
     require(std::hypot(at[0],at[1])<.008,"drivetrain can place payload over Goal opening");
-    require(sim.state().field.goal_aligned&&sim.state().field.nearest_goal_offset_m<.008,
+    require(sim.state().field.goal_aligned&&sim.state().field.nearest_goal_offset_m<.008&&
+      sim.state().field.nearest_goal_clearance_m>=.003,
       "driver snapshot reports a centered held payload as ready to score");
     const int goal_body=mj_name2id(sim.model(),mjOBJ_BODY,"goal");double support=0;
     in.intake=-1;for(int i=0;i<1500;++i){sim.step(in);

@@ -50,6 +50,7 @@ struct OdometryState {
 struct FieldState {
   double points_red{}, points_blue{}, points_total{};
   double nearest_goal_offset_m{-1}; // Held payload centre to the closest Goal axis.
+  double nearest_goal_clearance_m{}; // Lowest payload point above the Goal top.
   std::array<double,4> loader_height_m{}, toggle_angle_deg{};
   int scored{}, pieces{};
   int loaders{}, toggles{};
@@ -119,6 +120,7 @@ class Simulation {
   std::vector<int> roller_dof_, roller_geom_;
   std::vector<int> toggle_body_, toggle_dof_, toggle_qpos_;
   std::vector<int> goal_body_;
+  std::vector<double> goal_top_m_;
   std::vector<int> piece_body_, piece_qpos_, piece_dof_;
   std::vector<int> zone_counts_;
   struct HeldPiece {

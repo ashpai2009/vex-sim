@@ -243,7 +243,7 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
   }
   if(config_.has_field)for(const auto& structure:config_.field.structures)if(structure.shape=="override_goal"){
     const int body=mj_name2id(model_.get(),mjOBJ_BODY,structure.name.c_str());
-    if(body>=0)goal_body_.push_back(body);
+    if(body>=0){goal_body_.push_back(body);goal_top_m_.push_back(structure.position_m[2]+structure.size_m[2]);}
   }
   if(config_.has_field)for(const auto& s:config_.field.structures)if(s.shape=="override_loader"){
     const int joint=mj_name2id(model_.get(),mjOBJ_JOINT,(s.name+"_slide").c_str());
@@ -904,12 +904,21 @@ State Simulation::state() const {
       payload_x+=position[0];payload_y+=position[1];++members;
     }
     payload_x/=members;payload_y/=members;
-    s.field.nearest_goal_offset_m=std::numeric_limits<double>::infinity();
-    for(const int body:goal_body_){const auto* goal=data_->xpos+3*body;
-      s.field.nearest_goal_offset_m=std::min(s.field.nearest_goal_offset_m,
-        std::hypot(payload_x-goal[0],payload_y-goal[1]));
+    s.field.nearest_goal_offset_m=std::numeric_limits<double>::infinity();size_t nearest=0;
+    for(size_t i=0;i<goal_body_.size();++i){const auto* goal=data_->xpos+3*goal_body_[i];
+      const double offset=std::hypot(payload_x-goal[0],payload_y-goal[1]);
+      if(offset<s.field.nearest_goal_offset_m){s.field.nearest_goal_offset_m=offset;nearest=i;}
     }
-    s.field.goal_aligned=s.field.nearest_goal_offset_m<=.025;
+    double payload_bottom=std::numeric_limits<double>::infinity();
+    for(const auto& held:held_)if(held.index>=0){
+      const int body=piece_body_[held.index];const auto* position=data_->xpos+3*body;const auto* rotation=data_->xmat+9*body;
+      const auto* type=config_.field.find_type(config_.field.pieces[held.index].type);
+      const double axis_z=std::clamp(std::abs(rotation[8]),0.,1.);
+      const double extent_z=type->height_m/2*axis_z+type->radius_m*std::sqrt(1-axis_z*axis_z);
+      payload_bottom=std::min(payload_bottom,position[2]-extent_z);
+    }
+    s.field.nearest_goal_clearance_m=payload_bottom-goal_top_m_[nearest];
+    s.field.goal_aligned=s.field.nearest_goal_offset_m<=.025&&s.field.nearest_goal_clearance_m>=.003;
   }
   s.imu = imu_state_;
   s.odometry = odometry_state_;

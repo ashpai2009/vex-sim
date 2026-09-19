@@ -503,6 +503,8 @@ int main(int argc,char** argv){
           const char* held=m.held==2?"Pin + Cup":m.held_pin?"Pin":m.held_cup?"Cup":"Empty";
           char goal_status[64];
           if(s.field.nearest_goal_offset_m<0)std::snprintf(goal_status,sizeof(goal_status),"--");
+          else if(s.field.nearest_goal_offset_m<=.025&&s.field.nearest_goal_clearance_m<.003)
+            std::snprintf(goal_status,sizeof(goal_status),"RAISE  %.1f in",(.003-s.field.nearest_goal_clearance_m)/.0254);
           else std::snprintf(goal_status,sizeof(goal_status),"%s  %.1f in",
             s.field.goal_aligned?"READY":"CENTER",s.field.nearest_goal_offset_m/.0254);
           std::snprintf(robot_status,sizeof(robot_status),"ROBOT STATUS\nLIFT     %.1f in\nWRIST    %+.1f deg\nCLAW     %s\nINTAKE   %s\nGOAL     %s",
