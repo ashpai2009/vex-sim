@@ -51,8 +51,9 @@ struct App {
   mjvCamera camera{};
   mjvOption options{};
   vexsim::ChaseCamera chase;
-  enum class View { Follow, Overhead, Orbit };
+  enum class View { Follow, Driver, Overhead, Orbit };
   View view{View::Follow};
+  bool low_latency{true}; // Step before preparing the displayed scene.
   bool native_resolution{}; // F5 renders the scene at the window's full pixel count.
   bool effects{}; // F3 restores expensive shadows/reflections without changing CAD or physics.
   bool keyboard_only{}, load_cups{}, flipped_load{};
@@ -75,6 +76,7 @@ struct App {
   }
   void orbit() { camera.type=mjCAMERA_FREE; camera.lookat[0]=camera.lookat[1]=0;camera.lookat[2]=0;
     camera.distance=sim.config().field_side_m*1.75;camera.azimuth=90;camera.elevation=-55;third_person=false;view=View::Orbit; }
+  void driver_view(){third_person=false;view=View::Driver;camera=vexsim::driver_station_camera(sim.config().field_side_m);}
   void key(int key) {
     if(key>=GLFW_KEY_1&&key<=GLFW_KEY_4){
       const int loader=key-GLFW_KEY_1;
@@ -87,6 +89,8 @@ struct App {
     if(key==GLFW_KEY_F4){show_telemetry=!show_telemetry;show_help=false;return;}
     if(key==GLFW_KEY_TAB && show_help){help_field_page=!help_field_page;return;}
     if(key==GLFW_KEY_F3){effects=!effects;return;}
+    if(key==GLFW_KEY_F6){low_latency=!low_latency;return;}
+    if(key==GLFW_KEY_T){driver_view();return;}
     if(key==GLFW_KEY_F5){native_resolution=!native_resolution;return;}
     if(key==GLFW_KEY_F2){keyboard_only=!keyboard_only;pad=-1;previous_pad={};return;}
     if(sim.config().cad_preview && (key==GLFW_KEY_P || key==GLFW_KEY_SPACE || key==GLFW_KEY_N || key==GLFW_KEY_B || key==GLFW_KEY_V))return;
@@ -97,7 +101,8 @@ struct App {
     if(key==GLFW_KEY_B)sim.set_brake(!sim.brake());
     if(key==GLFW_KEY_C)orbit();
     if(key==GLFW_KEY_O){
-      if(view==View::Follow){orbit();view=View::Overhead;camera.elevation=-90;camera.distance=sim.config().field_side_m*1.5;}
+      if(view==View::Follow)driver_view();
+      else if(view==View::Driver){orbit();view=View::Overhead;camera.elevation=-90;camera.distance=sim.config().field_side_m*1.5;}
       else if(view==View::Overhead)orbit();
       else this->key(GLFW_KEY_F);
     }
@@ -207,6 +212,8 @@ void cursor_callback(GLFWwindow* w,double x,double y){
   const bool middle=glfwGetMouseButton(w,GLFW_MOUSE_BUTTON_MIDDLE)==GLFW_PRESS;
   if(!left&&!right&&!middle)return;
   const int action=right?mjMOUSE_MOVE_V:middle?mjMOUSE_ZOOM:mjMOUSE_ROTATE_V;
+  // Dragging the station view enters free orbit; T restores the fixed eye.
+  if(a.view==App::View::Driver)a.view=App::View::Orbit;
   // Camera rotation/panning in explicit world units.
   if(action==mjMOUSE_ROTATE_V){if(a.third_person)a.chase.orbit(dx,dy);else {a.camera.azimuth-=dx*.3;a.camera.elevation=std::clamp(a.camera.elevation-dy*.3,-89.9,-5.0);}}
   else if(action==mjMOUSE_ZOOM){if(a.third_person)a.chase.zoom(dy*.01);else a.camera.distance=std::clamp(a.camera.distance*std::exp(dy*.01),.5,20.0);}
@@ -229,9 +236,9 @@ struct Resources {
 }
 int main(int argc,char** argv){
   try {
-    if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--smoke|--smoke-field|--skills] [--high-quality] [--serial-physics] [--show-smoke]");
+    if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--smoke|--skills] [--driver-view] [--overlap-render] [--high-quality]");
     std::string v5_port,audit_dir;
-    bool smoke_field=false,smoke=false,skills_mode=false,high_quality=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false,native_resolution=false,large_window=false,uncapped=false;
+    bool smoke_field=false,smoke=false,skills_mode=false,high_quality=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false,native_resolution=false,large_window=false,uncapped=false,station_view=false,overlap_render=false;
     for(int i=2;i<argc;++i){const std::string arg=argv[i];
       if(arg=="--v5-port"){
         if(++i>=argc)throw std::runtime_error("--v5-port requires the Brain user serial tty; see docs/V5_CONTROLLER.md");
@@ -251,10 +258,12 @@ int main(int argc,char** argv){
       else if(arg=="--show-smoke")show_smoke=true;
       else if(arg=="--native-resolution")native_resolution=true;
       else if(arg=="--large-window")large_window=true;
+      else if(arg=="--driver-view")station_view=true;
+      else if(arg=="--overlap-render")overlap_render=true;
       else if(arg=="--uncapped")uncapped=true;
       else throw std::runtime_error("Unknown option: "+arg);
     }
-    vexsim::Simulation sim(vexsim::load_config(argv[1]));App a(sim,v5_port);Resources r;a.effects=high_quality;a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
+    vexsim::Simulation sim(vexsim::load_config(argv[1]));App a(sim,v5_port);Resources r;a.effects=high_quality;a.low_latency=!overlap_render;if(station_view)a.driver_view();a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
     glfwSetErrorCallback([](int code,const char* message){std::cerr<<"GLFW "<<code<<": "<<message<<'\n';});
     if(!glfwInit())throw std::runtime_error("GLFW initialization failed; run from a macOS desktop session");
     mjcb_time=glfwGetTime;
@@ -350,7 +359,7 @@ int main(int argc,char** argv){
     // Per-frame samples, not just running means: a mean hides the stalls a driver
     // actually feels. The first frames are excluded because they carry one-time
     // texture upload, shader compilation and page-in costs.
-    struct FrameSample {double frame,physics,render,swap,copy,scene,graphics{};};
+    struct FrameSample {double frame,physics,render,swap,copy,scene,graphics{},state_age{};};
     std::vector<FrameSample> samples;samples.reserve(4096);
     constexpr int warmup_frames=30;
     double physics_total=0,render_total=0,swap_total=0,copy_total=0,scene_total=0;int measured_frames=0;
@@ -382,17 +391,17 @@ int main(int argc,char** argv){
         if(a.skills_done)command={};   // The robot is dead at the buzzer.
       }
       if(!a.paused)a.accumulator+=elapsed;
-      const auto s=sim.state();const int visible_contacts=sim.data()->ncon;
-      // mjvScene owns the rendered poses. Build it before starting physics;
-      // mjr_render reads the scene and immutable model assets, never mjData.
-      // This avoids copying the entire solver workspace every frame.
-      if(a.third_person){a.chase.update(s,elapsed);a.camera=a.chase.view();}
+      auto s=sim.state();int visible_contacts=sim.data()->ncon;
       int width,height;glfwGetFramebufferSize(r.window,&width,&height);
       frame_physics=frame_render=frame_swap=frame_copy=frame_scene=0;
-      r.scene.flags[mjRND_SHADOW]=a.effects;r.scene.flags[mjRND_REFLECTION]=a.effects;
-      if(width>0&&height>0){const double scene_start=glfwGetTime();
-        mjv_updateScene(sim.model(),sim.render_data(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
-        frame_scene=glfwGetTime()-scene_start;scene_total+=frame_scene;}
+      auto prepare_scene=[&]{
+        if(a.third_person){a.chase.update(s,elapsed);a.camera=a.chase.view();}
+        r.scene.flags[mjRND_SHADOW]=a.effects;r.scene.flags[mjRND_REFLECTION]=a.effects;
+        if(width>0&&height>0){const double scene_start=glfwGetTime();
+          mjv_updateScene(sim.model(),sim.render_data(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
+          frame_scene=glfwGetTime()-scene_start;scene_total+=frame_scene;}
+      };
+      if(!a.low_latency)prepare_scene();
 
       const bool paused=a.paused,single=a.single_step;a.single_step=false;
       const double remaining=a.accumulator;
@@ -417,8 +426,11 @@ int main(int argc,char** argv){
         const auto result=physics.get();
         a.accumulator=result.remainder;a.lag_s=result.remainder;physics_total+=result.seconds;frame_physics+=result.seconds;
       };
-      // Both modes render the same pre-step scene. Only job scheduling differs.
-      if(serial_physics)finish_physics();
+      // The optional overlap mode renders the pre-step scene; response mode joins first.
+      if(serial_physics||a.low_latency)finish_physics();
+      // Default response mode displays the simulation after this frame's input
+      // has advanced it, avoiding the previous one-frame presentation delay.
+      if(a.low_latency){s=sim.state();visible_contacts=sim.data()->ncon;prepare_scene();}
       if(width>0&&height>0){
         const double render_start=glfwGetTime();
         mjrRect viewport{0,0,width,height};
@@ -443,7 +455,7 @@ int main(int argc,char** argv){
             bounds.width*width/ui_width,bounds.height*height/ui_height};
           mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,pixels,text,nullptr,&r.context);
         };
-        const char* view=a.third_person?"Follow":a.view==App::View::Overhead?"Overhead":"Orbit";
+        const char* view=a.third_person?"Follow":a.view==App::View::Driver?"Driver":a.view==App::View::Overhead?"Overhead":"Orbit";
         const char* source=a.input_source();
         // MuJoCo's bitmap overlay font contains ASCII glyphs only.
         std::string robot_name;
@@ -491,7 +503,7 @@ int main(int argc,char** argv){
             "Mouse: drag look; right drag pan; scroll zoom\n\n"
             "P pause; N step; R reset\n"
             "B brakes; F2 input mode\n"
-            "F3 lighting; F5 scene resolution\n"
+            "T driver view; F3 lighting; F5 resolution; F6 response\n"
             "V collision geometry; F4 telemetry\n"
             "Placements are practice counts",
             sim.match_stock(0,false),sim.match_stock(0,true),sim.match_stock(2,false),sim.match_stock(2,true));
@@ -563,8 +575,12 @@ int main(int argc,char** argv){
           const bool before_resolution=a.native_resolution;a.key(GLFW_KEY_F5);
           if(a.native_resolution==before_resolution)throw std::runtime_error("F5 scene resolution toggle failure");
           a.key(GLFW_KEY_F5);
+          const bool response=a.low_latency;a.key(GLFW_KEY_F6);
+          if(a.low_latency==response)throw std::runtime_error("F6 response toggle failure");a.key(GLFW_KEY_F6);
           const auto camera_ticks=sim.ticks();a.key(GLFW_KEY_F);
           for(int cycle=0;cycle<3;++cycle){
+            a.key(GLFW_KEY_O);
+            if(a.view!=App::View::Driver||a.third_person||a.camera.elevation<-30||a.camera.distance>3.5)throw std::runtime_error("driver station camera cycle failure");
             a.key(GLFW_KEY_O);
             if(a.view!=App::View::Overhead||a.third_person||a.camera.elevation!=-90)throw std::runtime_error("overhead camera cycle failure");
             a.key(GLFW_KEY_O);
@@ -590,7 +606,8 @@ int main(int argc,char** argv){
       // Charged after the join so a frame's physics time is complete, and only
       // once the one-time startup costs are behind us.
       if(measured_frames>warmup_frames)
-        samples.push_back({glfwGetTime()-now,frame_physics,frame_render,frame_swap,frame_copy,frame_scene});
+        samples.push_back({glfwGetTime()-now,frame_physics,frame_render,frame_swap,frame_copy,frame_scene,0,
+          sim.state().time_s-s.time_s});
       ++frames;if(now-fps_start>=.5){a.fps=frames/(now-fps_start);frames=0;fps_start=now;}
       if(width==0||height==0)glfwWaitEventsTimeout(.01);
       else if(!smoke&&!uncapped){
@@ -600,12 +617,13 @@ int main(int argc,char** argv){
         const double wait=1./60-(glfwGetTime()-now);if(wait>0)glfwWaitEventsTimeout(wait);
       }
     }
+    if(smoke)std::cout<<"Response mode "<<(a.low_latency?"latest state":"overlapped pre-step state")<<"\n";
     if(smoke)std::cout<<"Scene raster "<<last_scene_width<<"x"<<last_scene_height<<" -> window "<<last_width<<"x"<<last_height<<" pixels; offscreen samples="<<r.context.offSamples<<"\n";
     if(smoke&&!smoke_checked)throw std::runtime_error("Smoke window closed before completion");
     if(smoke&&measured_frames)std::cout<<"Frame timing (CPU + graphics submission/swap): physics="<<physics_total*1000/measured_frames
       <<"ms render="<<render_total*1000/measured_frames<<"ms swap="<<swap_total*1000/measured_frames<<"ms frames="<<measured_frames
       <<" scene="<<scene_total*1000/measured_frames<<"ms copy="<<copy_total*1000/measured_frames<<"ms quality="<<(high_quality?"high":"balanced")
-      <<" physics="<<(serial_physics?"serial":"overlapped")<<"\n";
+      <<" step="<<(serial_physics?"calling thread":a.low_latency?"worker joined before scene":"worker overlaps scene")<<"\n";
     if(smoke&&!samples.empty()){
       auto quantile=[&](double FrameSample::*field,double fraction){
         std::vector<double> values;values.reserve(samples.size());
@@ -625,7 +643,7 @@ int main(int argc,char** argv){
         {"frame",&FrameSample::frame},{"physics",&FrameSample::physics},
         {"graphics (render+swap)",&FrameSample::graphics},
         {"  render",&FrameSample::render},{"  of which scene update",&FrameSample::scene},
-        {"  swap",&FrameSample::swap},{"copy",&FrameSample::copy}};
+        {"  swap",&FrameSample::swap},{"copy",&FrameSample::copy},{"simulation state age",&FrameSample::state_age}};
       for(const auto& [name,field]:fields)
         std::cout<<"  "<<name<<": median="<<quantile(field,.5)<<" p95="<<quantile(field,.95)
           <<" p99="<<quantile(field,.99)<<" max="<<quantile(field,1.)<<"\n";

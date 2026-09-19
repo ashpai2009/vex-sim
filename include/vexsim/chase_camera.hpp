@@ -4,6 +4,17 @@
 #include <cmath>
 
 namespace vexsim {
+// A standing driver at the right side of the near field perimeter.
+inline mjvCamera driver_station_camera(double field_side_m) {
+  mjvCamera view{};mjv_defaultCamera(&view);view.type=mjCAMERA_FREE;
+  const double eye_x=field_side_m*.38,eye_y=-field_side_m/2-.55,eye_z=1.35;
+  view.lookat[2]=.25;
+  const double horizontal=std::hypot(eye_x,eye_y);
+  view.azimuth=std::atan2(-eye_y,-eye_x)*180/pi;
+  view.elevation=-std::atan2(eye_z-view.lookat[2],horizontal)*180/pi;
+  view.distance=std::hypot(horizontal,eye_z-view.lookat[2]);
+  return view;
+}
 // Camera motion only affects rendering, never the simulation clock or physics.
 class ChaseCamera {
  public:

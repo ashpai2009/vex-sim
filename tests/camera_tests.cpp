@@ -10,6 +10,11 @@ int main(int argc,char** argv){
     Simulation sim(load_config(argv[1]));
     struct Scene {mjvScene value{};Scene(const mjModel* m){mjv_defaultScene(&value);mjv_makeScene(m,&value,5000);}~Scene(){mjv_freeScene(&value);}} scene(sim.model());
     mjvOption options;mjv_defaultOption(&options);
+    auto station=driver_station_camera(sim.config().field_side_m);
+    mjv_updateScene(sim.model(),sim.render_data(),&options,nullptr,&station,mjCAT_ALL,&scene.value);
+    const auto* station_eye=scene.value.camera[0].pos;
+    require(station_eye[1]<-sim.config().field_side_m/2-.4&&std::abs(station_eye[2]-1.35)<.001,"driver eye is standing outside the near perimeter");
+    require(station.elevation>-30&&station.elevation<-15&&station.distance<3.5,"driver view has a low angle and nearby distance");
     CameraConfig settings;
     ChaseCamera chase(settings);State robot;robot.z_m=.11;chase.recenter(robot);
     auto frame=[&]{auto view=chase.view();mjv_updateScene(sim.model(),sim.render_data(),&options,nullptr,&view,mjCAT_ALL,&scene.value);};
