@@ -14,6 +14,12 @@ Tested branch: `codex/scoring-and-lag` through `7201937`; compound-piece physics
 
 Direct pushes to `master` were rejected by automatic approval review, so these completed subtasks were pushed to the feature branch. No merge was performed.
 
+### UI, arena and scheduler follow-up
+
+Commits `1032914`, `d7f86a8` and `ce70b3a` remove the unnecessary worker/future handoff in latest-state mode, restyle the HUD/help as responsive accented cards, and add a non-colliding arena sky/floor/wall treatment. The arena increases the submitted scene from 826 to 845 geoms and adds no contacts. The minimum 760×560 controls framebuffer and 1200×800 Driver framebuffer were inspected without panel overlap; latest-state age remained 0 ms.
+
+A three-run comparison after the scheduler change measured latest-state frame median 5.41 ms (run-median range 5.12–5.44) and physics median 2.13 ms. Optional overlap measured 5.07 ms and physics 2.11 ms. Latest-state p95 was noisy at 20.06 ms in that sample, so the small median difference is not evidence of a general FPS improvement. After adding the arena, one 1200×800 smoke submitted 845 geoms with graphics median 3.17 ms. The complete native regression passes 12/12 in 44.82 s.
+
 ## Earlier revision and host
 
 Tested physical code/profile revision: `f133304` (paired CAD rail contacts and populated timestep acceptance). Driver/physics/measurement documentation checkpoints: `ceabcc9`, `0d7073c`, `a3b2de4`. Branch is `master`; each completed subtask was committed and pushed separately. Later ledger/documentation commits do not change the tested model.
