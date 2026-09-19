@@ -4,10 +4,10 @@
 #include <cmath>
 
 namespace vexsim {
-// A standing driver at the right side of the near field perimeter.
+// A standing driver centered on the near field perimeter.
 inline mjvCamera driver_station_camera(double field_side_m) {
   mjvCamera view{};mjv_defaultCamera(&view);view.type=mjCAMERA_FREE;
-  const double eye_x=field_side_m*.38,eye_y=-field_side_m/2-.55,eye_z=1.35;
+  const double eye_x=0,eye_y=-field_side_m/2-.55,eye_z=1.35;
   view.lookat[2]=.25;
   const double horizontal=std::hypot(eye_x,eye_y);
   view.azimuth=std::atan2(-eye_y,-eye_x)*180/pi;

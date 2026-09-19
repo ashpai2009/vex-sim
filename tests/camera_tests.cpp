@@ -13,7 +13,8 @@ int main(int argc,char** argv){
     auto station=driver_station_camera(sim.config().field_side_m);
     mjv_updateScene(sim.model(),sim.render_data(),&options,nullptr,&station,mjCAT_ALL,&scene.value);
     const auto* station_eye=scene.value.camera[0].pos;
-    require(station_eye[1]<-sim.config().field_side_m/2-.4&&std::abs(station_eye[2]-1.35)<.001,"driver eye is standing outside the near perimeter");
+    require(std::abs(station_eye[0])<.05&&station_eye[1]<-sim.config().field_side_m/2-.4&&
+      std::abs(station_eye[2]-1.35)<.001,"driver eye is centered outside the near perimeter");
     require(station.elevation>-30&&station.elevation<-15&&station.distance<3.5,"driver view has a low angle and nearby distance");
     CameraConfig settings;
     ChaseCamera chase(settings);State robot;robot.z_m=.11;chase.recenter(robot);
