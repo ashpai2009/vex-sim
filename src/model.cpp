@@ -116,11 +116,12 @@ std::string make_model(const Config& c) {
   x << "<mujoco model='vexsim'><compiler angle='radian'/><size nuserdata='3'/>"
     << "<statistic extent='4' center='0 0 0'/>"
     << "<visual><global fovy='50'/><quality offsamples='0' shadowsize='2048' numslices='40' numstacks='12' numquads='8'/>"
-    << "<headlight ambient='.25 .25 .28' diffuse='.22 .22 .24' specular='.25 .25 .25'/></visual>"
+    << "<headlight ambient='.22 .24 .30' diffuse='.27 .28 .31' specular='.24 .25 .28'/></visual>"
     << "<option timestep='" << c.timestep_s << "' gravity='0 0 " << -c.gravity_m_s2
     << (c.has_field&&c.field.game=="Override"?"' sleep_tolerance='"+format(c.sleep_tolerance):"") << "' integrator='implicitfast' cone='elliptic' iterations='"<<(c.has_field&&c.field.game=="Override"?40:100)<<"' tolerance='"<<(c.has_field&&c.field.game=="Override"?"1e-6":"1e-10")<<"'>"<<(c.has_field&&c.field.game=="Override"?"<flag sleep='enable'/>":"")<<"</option>"
     << "<default><geom solref='" << c.contact_time_s << " 1' friction='" << c.collision_friction
     << " 0.005 0.0001'/></default><asset>"
+    << "<texture type='skybox' builtin='gradient' rgb1='.025 .035 .07' rgb2='.13 .16 .23' width='512' height='3072'/>"
     << "<texture name='floor_tex' type='2d' builtin='flat' rgb1='.4 .4 .4' width='512' height='512'/>"
     << "<material name='floor_mat' texture='floor_tex' texrepeat='1 1' texuniform='true' specular='.08' shininess='.1'/>" << visual_materials() << robot.assets << (c.has_field?field_assets(c.field):std::string{}) << mesh_assets(c) << claw_aperture_assets(c) << "</asset><worldbody>"
     << "<light pos='-2 -2 3.7' dir='.25 .25 -1' directional='true' diffuse='.65 .63 .6' specular='.55 .55 .55' castshadow='true'/>"
