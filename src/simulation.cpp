@@ -610,7 +610,9 @@ void Simulation::apply_grip(const Command& command) {
       if(cup && !config_.controls.coupled_intakes && command.gripper<=0)continue;
       const int body=piece_body_[i];const auto* position=data_->xpos+3*body;
       if(cup && floor_ready && floor_corridor(body))continue;
-      if(type->shape=="override_pin" && position[2]<.12 && (!floor_ready || !pin_aligned(body) || !floor_corridor(body)))continue;
+      const bool floor_pin=type->shape=="override_pin"&&position[2]<.12;
+      const bool floor_feed=floor_pin&&floor_ready&&pin_aligned(body)&&floor_corridor(body);
+      if(floor_pin&&!floor_feed)continue;
       const int other=held_[1-slot].index;
       const mjtNum* reference=capture_mouth;
       if(other>=0) {
@@ -623,7 +625,11 @@ void Simulation::apply_grip(const Command& command) {
         reference=at;
       }
       const double distance=mju_dist3(position,reference);
-      const double reach=other>=0?.145:closest;
+      // Once the rear rollers have an eligible Pin, the four-wheel claw can
+      // begin its compliant handoff across the full configured feed corridor.
+      // Requiring the Pin to reach the wrist's short direct-capture radius first
+      // left ordinary field pickups stalled inside the chassis passage.
+      const double reach=other>=0?.145:floor_feed?claw.feed_reach_m+.15:closest;
       if(distance<reach){closest=distance;candidate=static_cast<int>(i);}
     }
     if(candidate>=0) {
@@ -710,7 +716,8 @@ void Simulation::apply_grip(const Command& command) {
     mjtNum force[3];
     for(int a=0;a<3;++a)force[a]=mass*omega*omega*(target[a]-position[a])-2*mass*omega*(velocity[3+a]-grip_velocity[3+a]-offset_velocity[a]);
     const double magnitude=mju_norm3(force),limit=claw.hold_force_n/std::max(1,mechanisms_.held);
-    if(magnitude>3*limit||mju_dist3(target,position)>std::max(.08,claw.intake_reach_m)){release_piece();break;}
+    const double retention_reach=held.seating?claw.feed_reach_m+.18:std::max(.08,claw.intake_reach_m);
+    if(magnitude>3*limit||mju_dist3(target,position)>retention_reach){release_piece();break;}
     if(magnitude>limit)mju_scl3(force,force,limit/magnitude);
     mjtNum desired[4],inverse[4],error[4],rotation_error[3],torque[3];
     mju_mulQuat(desired,data_->xquat+4*claw_body_,held.relative_quat.data());

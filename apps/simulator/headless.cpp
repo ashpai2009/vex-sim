@@ -251,6 +251,7 @@ int main(int argc, char** argv) {
         std::cout<<" final Pin="<<p[0]<<','<<p[1]<<','<<p[2]<<" axis="<<r[2]<<','<<r[5]<<','<<r[8];
       }
       std::cout<<'\n';
+      if(mode=="pickup"&&grabbed_at<0)throw std::runtime_error("pickup route did not capture an untouched-field Pin");
     }
     if (route) {
       std::cout << "route: match_loads=" << loaded_pins << " loader0_stock " << stock_before << "->"
