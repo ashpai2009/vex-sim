@@ -537,13 +537,18 @@ int main(int argc,char** argv){
             "[1-4] Add match load     [5-8] Raise / lower Loader\n"
             "[M] Pin / Cup            [,] Flip next piece\n"
             "Stock  RED %d Pin / %d Cup    BLUE %d Pin / %d Cup\n\n"
+            "Loaders  %3.0f%%  %3.0f%%  %3.0f%%  %3.0f%%\n"
+            "Toggles  %+4.0f  %+4.0f  %+4.0f  %+4.0f deg\n\n"
             "[O] Cycle POV   [T] Driver   [F] Follow   [C] Orbit\n"
             "Mouse drag look   Right drag pan   Scroll zoom\n\n"
             "[P] Pause   [N] Step   [R] Reset   [B] Brake / coast\n"
             "[F2] Input   [F3] Lighting   [F5] Resolution   [F6] Response\n"
             "[V] Collision shapes   [F4] Telemetry\n"
             "Placement count is a practice diagnostic, not official scoring.",
-            sim.match_stock(0,false),sim.match_stock(0,true),sim.match_stock(2,false),sim.match_stock(2,true));
+            sim.match_stock(0,false),sim.match_stock(0,true),sim.match_stock(2,false),sim.match_stock(2,true),
+            s.field.loader_height_m[0]/.2185*100,s.field.loader_height_m[1]/.2185*100,
+            s.field.loader_height_m[2]/.2185*100,s.field.loader_height_m[3]/.2185*100,
+            s.field.toggle_angle_deg[0],s.field.toggle_angle_deg[1],s.field.toggle_angle_deg[2],s.field.toggle_angle_deg[3]);
           card({18,90,std::min(ui_width-36,760),ui_height-200},help,
             a.help_field_page?std::array<float,3>{.18f,.55f,.98f}:std::array<float,3>{.92f,.24f,.32f});
         }

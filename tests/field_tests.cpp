@@ -435,6 +435,7 @@ int main(int argc, char** argv) {
       for(int i=0;i<500;++i)sim.step({});
       const int joint=mj_name2id(sim.model(),mjOBJ_JOINT,"loader_slide");
       require(sim.data()->qpos[sim.model()->jnt_qposadr[joint]]>.18,"Loader physically raises");
+      require(sim.state().field.loaders==1&&sim.state().field.loader_height_m[0]>.18,"Loader height reaches copied driver state");
       require(std::abs(sim.data()->xpos[3*mount+2]-mount_z)<1e-9,"Loader bracket stays fixed while chute raises");
       sim.reset();require(sim.match_stock(0,false)==1 && sim.held_piece()==-1 && sim.ticks()==0,"reset restores stock, grip and clock");
     });
@@ -491,7 +492,10 @@ int main(int argc, char** argv) {
         const int wheel=mj_name2id(sim.model(),mjOBJ_JOINT,"toggle_left_hinge");
         for(int i=0;i<400;++i){Command spin{};spin.intake=intake;sim.step(spin);}
         require(std::abs(sim.data()->qpos[sim.model()->jnt_qposadr[wheel]])>.1,"chained Toggle flexwheel spins under floor-intake motor torque");
-        return sim.data()->qpos[sim.model()->jnt_qposadr[joint]];
+        const double angle=sim.data()->qpos[sim.model()->jnt_qposadr[joint]];
+        require(sim.state().field.toggles==1&&std::abs(sim.state().field.toggle_angle_deg[0]-angle*180/pi)<1e-9,
+          "Toggle angle reaches copied driver state");
+        return angle;
       };
       const double inward=run(1),outward=run(-1);
       std::cout<<"  Toggle angles intake="<<inward<<" outtake="<<outward<<" rad\n";

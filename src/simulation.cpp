@@ -238,7 +238,8 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
   if(config_.has_field)for(const auto& toggle:config_.field.toggles)if(toggle.rotary){
     const int body=mj_name2id(model_.get(),mjOBJ_BODY,toggle.name.c_str());
     const int joint=mj_name2id(model_.get(),mjOBJ_JOINT,(toggle.name+"_hinge").c_str());
-    if(body>=0&&joint>=0){toggle_body_.push_back(body);toggle_dof_.push_back(model_->jnt_dofadr[joint]);}
+    if(body>=0&&joint>=0){toggle_body_.push_back(body);toggle_dof_.push_back(model_->jnt_dofadr[joint]);
+      toggle_qpos_.push_back(model_->jnt_qposadr[joint]);}
   }
   if(config_.has_field)for(const auto& structure:config_.field.structures)if(structure.shape=="override_goal"){
     const int body=mj_name2id(model_.get(),mjOBJ_BODY,structure.name.c_str());
@@ -892,6 +893,10 @@ State Simulation::state() const {
   s.wheels = wheels_;
   s.mechanisms = mechanisms_;
   s.field = field_state_;
+  s.field.loaders=std::min<int>(4,loader_qpos_.size());
+  for(int i=0;i<s.field.loaders;++i)s.field.loader_height_m[i]=data_->qpos[loader_qpos_[i]];
+  s.field.toggles=std::min<int>(4,toggle_qpos_.size());
+  for(int i=0;i<s.field.toggles;++i)s.field.toggle_angle_deg[i]=data_->qpos[toggle_qpos_[i]]*180/pi;
   if(s.mechanisms.held>0&&!goal_body_.empty()){
     double payload_x=0,payload_y=0;int members=0;
     for(const auto& held:held_)if(held.index>=0){
