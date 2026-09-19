@@ -51,7 +51,7 @@ The floor intake may spin in any pose, but transferring an end-first Pin to the 
 
 The head-to-head field contains nine separate Goals, four articulated Loaders, four rotary Toggles and 115 Pin/Cup bodies including finite reserves. `./sim skills` applies the version 2.0 RSC4 setup with empty starting Goals and 14 Match Loads, for 82 bodies total. Open Cup ends and Goal sockets use compound colliders. A Loader refuses new insertion while its chute or bottom opening is occupied and reports success, blockage or depleted stock in the HUD. Field dimensions and locations come from [VEX Override drawings](docs/OVERRIDE_IMPLEMENTATION.md).
 
-The 60-second Skills timer, RSC4 inventory and red-Loader access are implemented. Placement counts remain a practice diagnostic; official scoring, match phases and robot Preloads remain in the [roadmap](ROADMAP.md). While carrying, the robot card shows distance to the nearest Goal and turns green within the tested 25 mm release tolerance. The bot configuration UI and team-code editor are future work; editable JSON and headless CSV are available now.
+The 60-second Skills timer, RSC4 inventory and red-Loader access are implemented. Placement counts remain a practice diagnostic; official scoring, match phases and robot Preloads remain in the [roadmap](ROADMAP.md). While carrying, the robot card shows `CENTER`, `RAISE`, or green `READY`; ready requires the tested 25 mm horizontal tolerance and physical clearance above the Goal lip. The bot configuration UI and team-code editor are future work; editable JSON and headless CSV are available now.
 
 ## Build and verify
 
