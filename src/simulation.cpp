@@ -229,12 +229,6 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
       piece_dof_.push_back(model_->jnt_dofadr[joint]);
     }
     zone_counts_.assign(config_.field.zones.size(), 0);
-    for(size_t cup=0;cup<config_.field.pieces.size();++cup)if(config_.field.find_type(config_.field.pieces[cup].type)->shape=="override_cup")
-      for(size_t pin=0;pin<config_.field.pieces.size();++pin)if(config_.field.find_type(config_.field.pieces[pin].type)->shape=="override_pin"){
-        const std::string name="assembly_"+std::to_string(cup)+"_"+std::to_string(pin);
-        const int equality=mj_name2id(model_.get(),mjOBJ_EQUALITY,name.c_str());
-        if(equality>=0)standing_assemblies_.push_back({static_cast<int>(cup),static_cast<int>(pin),equality,0});
-      }
   }
   jacobian_.resize(static_cast<size_t>(3 * model_->nv));
   for(const auto& roller:config_.rollers){const int joint=mj_name2id(model_.get(),mjOBJ_JOINT,(roller.name+"_hinge").c_str());
@@ -260,59 +254,6 @@ void Simulation::reset() {
   std::fill(loader_target_.begin(),loader_target_.end(),0);
   if(thread_pool_ && !data_->threadpool)mju_bindThreadPool(data_.get(),thread_pool_.get());
   mj_forward(model_.get(), data_.get());
-  update_standing_assemblies(true);
-  mj_forward(model_.get(), data_.get());
-}
-int Simulation::combined_with(int piece) const {
-  if(piece<0||piece>=static_cast<int>(piece_body_.size()))return -1;
-  for(const auto& pair:standing_assemblies_)if(data_->eq_active[pair.equality]){
-    if(pair.cup==piece)return pair.pin;if(pair.pin==piece)return pair.cup;}
-  return -1;
-}
-int Simulation::combined_assemblies() const {
-  return static_cast<int>(std::count_if(standing_assemblies_.begin(),standing_assemblies_.end(),
-    [&](const auto& pair){return data_->eq_active[pair.equality]!=0;}));
-}
-void Simulation::update_standing_assemblies(bool initial){
-  if(standing_assemblies_.empty())return;
-  constexpr double upright=.7071067811865476;
-  // A Cup and one coaxial Pin form one conditional compound object. The
-  // equality turns off after either member tips past 45 degrees. Their free
-  // joints remain intact, so knocked-down members immediately become separate.
-  std::vector<bool> occupied(piece_body_.size(),false);
-  for(auto& pair:standing_assemblies_)if(data_->eq_active[pair.equality]){
-    const int cup=piece_body_[pair.cup],pin=piece_body_[pair.pin];
-    const bool held=is_held(pair.cup)&&is_held(pair.pin);
-    if(!held&&(data_->xmat[9*cup+8]<upright||data_->xmat[9*pin+8]<upright||!piece_active_[pair.cup]||!piece_active_[pair.pin])){
-      data_->eq_active[pair.equality]=0;pair.stable_ticks=0;continue;}
-    occupied[pair.cup]=occupied[pair.pin]=true;
-  }
-  if(!initial&&ticks_%static_cast<std::uint64_t>(config_.control_ticks())!=0)return;
-  std::vector<std::pair<double,StandingAssembly*>> candidates;
-  for(auto& pair:standing_assemblies_){
-    if(data_->eq_active[pair.equality]||occupied[pair.cup]||occupied[pair.pin]||!piece_active_[pair.cup]||!piece_active_[pair.pin])continue;
-    const int cup=piece_body_[pair.cup],pin=piece_body_[pair.pin];
-    if(data_->xmat[9*cup+8]<.97||data_->xmat[9*pin+8]<.97){pair.stable_ticks=0;continue;}
-    mjtNum delta[3],local[3];mju_sub3(delta,data_->xpos+3*pin,data_->xpos+3*cup);
-    mju_mulMatTVec(local,data_->xmat+9*cup,delta,3,3);
-    const double radial=std::hypot(local[0],local[1]),axial=std::abs(local[2]);
-    mjtNum cv[6]{},pv[6]{};mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,cup,cv,0);mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,pin,pv,0);
-    double speed=0;for(int i=0;i<6;++i)speed=std::hypot(speed,pv[i]-cv[i]);
-    const bool nested=axial<=.018,stacked=axial>=.04&&axial<=.13;
-    if(radial>.015||(!nested&&!stacked)||speed>.15){pair.stable_ticks=0;continue;}
-    if(initial)pair.stable_ticks=20;else ++pair.stable_ticks;
-    if(pair.stable_ticks>=20)candidates.push_back({radial+std::min(axial,std::abs(axial-.08375)),&pair});
-  }
-  std::sort(candidates.begin(),candidates.end(),[](const auto&a,const auto&b){return a.first<b.first;});
-  for(const auto& [distance,entry]:candidates){(void)distance;auto& pair=*entry;
-    if(occupied[pair.cup]||occupied[pair.pin])continue;
-    const int cup=piece_body_[pair.cup],pin=piece_body_[pair.pin];mjtNum delta[3],relative[3];
-    mju_sub3(delta,data_->xpos+3*pin,data_->xpos+3*cup);mju_mulMatTVec(relative,data_->xmat+9*cup,delta,3,3);
-    mjtNum inverse[4],quat[4];mju_negQuat(inverse,data_->xquat+4*cup);mju_mulQuat(quat,inverse,data_->xquat+4*pin);
-    auto* weld=model_->eq_data+mjNEQDATA*pair.equality;
-    for(int i=0;i<3;++i)weld[3+i]=relative[i];for(int i=0;i<4;++i)weld[6+i]=quat[i];
-    data_->eq_active[pair.equality]=1;occupied[pair.cup]=occupied[pair.pin]=true;
-  }
 }
 void Simulation::apply_contacts() {
   auto* m = model_.get(); auto* d = data_.get();
@@ -387,7 +328,6 @@ void Simulation::step(Command command) {
     data_->userdata[1+i]=index>=0?piece_body_[index]+1:0;}
   const auto step1_start=std::chrono::steady_clock::now();
   mj_step1(model_.get(), data_.get());
-  update_standing_assemblies();
   profile_.collision_s+=std::chrono::duration<double>(std::chrono::steady_clock::now()-step1_start).count();
   mju_zero(data_->qfrc_applied, model_->nv);
   for (size_t i = 0; i < 4; ++i) {
@@ -698,16 +638,6 @@ void Simulation::apply_grip(const Command& command) {
     }
   }
   mechanisms_.held=(held_[0].index>=0)+(held_[1].index>=0);
-  for(int slot=0;slot<2;++slot)if(held_[slot].index>=0&&held_[1-slot].index<0){
-    const int partner=combined_with(held_[slot].index);if(partner<0)continue;
-    const auto* type=config_.field.find_type(config_.field.pieces[partner].type);
-    const bool cup=type->shape=="override_cup";if(cup!=(1-slot))continue;
-    auto& member=held_[1-slot];member.index=partner;member.follows_slot=slot;
-    const auto* a=data_->xpos+3*piece_body_[held_[slot].index];const auto* b=data_->xpos+3*piece_body_[partner];mjtNum delta[3],relative[3];
-    mju_sub3(delta,b,a);mju_mulMatTVec(relative,wrist,delta,3,3);
-    for(int i=0;i<3;++i)member.offset[i]=held_[slot].offset[i]+relative[i];
-    mjtNum inverse[4];mju_negQuat(inverse,data_->xquat+4*claw_body_);mju_mulQuat(member.relative_quat.data(),inverse,data_->xquat+4*piece_body_[partner]);
-  }
   mjtNum grip_velocity[6]{};mj_objectVelocity(model_.get(),data_.get(),mjOBJ_SITE,grip_site_,grip_velocity,0);
   auto seating_target=[&](HeldPiece& held) {
     auto local_target=held.offset;

@@ -92,8 +92,6 @@ class Simulation {
   int held_piece() const { return held_[0].index>=0?held_[0].index:held_[1].index; }
   int held_pin() const { return held_[0].index; }
   int held_cup() const { return held_[1].index; }
-  int combined_with(int piece) const;
-  int combined_assemblies() const;
  private:
   Config config_;
   std::unique_ptr<mjThreadPool, decltype(&mju_threadPoolDestroy)> thread_pool_{nullptr,mju_threadPoolDestroy};
@@ -129,9 +127,6 @@ class Simulation {
   void release_piece(bool eject=false);
   std::array<int,2> ejecting_{-1,-1}, eject_direction_{-1,-1};
   double eject_started_s_{};
-  struct StandingAssembly {int cup{-1},pin{-1},equality{-1},stable_ticks{};};
-  std::vector<StandingAssembly> standing_assemblies_;
-  void update_standing_assemblies(bool initial=false);
   std::vector<bool> piece_active_;
   std::vector<int> loader_body_, loader_dof_, loader_qpos_;
   std::vector<double> loader_target_;

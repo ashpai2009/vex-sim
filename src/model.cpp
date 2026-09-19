@@ -285,7 +285,7 @@ std::string make_model(const Config& c) {
     x << "<pair geom1='floor' geom2='support" << i << "' condim='1' solref='" << c.contact_time_s << " 1'/>";
   x << "</contact>";
   const bool chain=std::any_of(c.rollers.begin(),c.rollers.end(),[](const auto& r){return !r.linked_to.empty();});
-  if((c.lift.enabled&&c.lift.channels>1)||chain||c.has_field){
+  if((c.lift.enabled&&c.lift.channels>1)||chain){
     x << "<equality>";
     const int stages=c.lift.enabled?c.lift.channels-1:0;
     for(int i=1;i<=stages;++i)
@@ -294,24 +294,6 @@ std::string make_model(const Config& c) {
     for(const auto& r:c.rollers)if(!r.linked_to.empty())
       x << "<joint name='" << r.name << "_chain' joint1='" << r.name << "_hinge' joint2='" << r.linked_to
         << "_hinge' polycoef='0 " << r.chain_ratio << " 0 0 0' solref='.004 1'/>";
-    if(c.has_field)for(size_t cup=0;cup<c.field.pieces.size();++cup){
-      const auto* cup_type=c.field.find_type(c.field.pieces[cup].type);
-      if(cup_type->shape!="override_cup")continue;
-      for(size_t pin=0;pin<c.field.pieces.size();++pin){
-        const auto* pin_type=c.field.find_type(c.field.pieces[pin].type);
-        if(pin_type->shape!="override_pin")continue;
-        const auto& cp=c.field.pieces[cup];const auto& pp=c.field.pieces[pin];
-        const double cup_z=cp.position_m[2]==0?cup_type->height_m/2:cp.position_m[2];
-        const double pin_z=pp.position_m[2]==0?pin_type->height_m/2:pp.position_m[2];
-        const double dx=cp.position_m[0]-pp.position_m[0],dy=cp.position_m[1]-pp.position_m[1],dz=cup_z-pin_z;
-        // Only nearby source pairs can ever be a compound object. This includes
-        // official nested clusters and staged claw payloads without creating
-        // thousands of inactive solver constraints between unrelated pieces.
-        if(dx*dx+dy*dy+dz*dz<.0225)x<<"<weld name='assembly_"<<cup<<'_'<<pin
-          <<"' body1='piece"<<cup<<"' body2='piece"<<pin
-          <<"' active='false' solref='.006 1' solimp='.9 .95 .002' torquescale='.06'/>";
-      }
-    }
     x << "</equality>";
   }
   x << "</mujoco>";
