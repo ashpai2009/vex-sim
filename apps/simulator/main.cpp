@@ -458,10 +458,17 @@ int main(int argc,char** argv){
         }else mjr_render(viewport,&r.scene,&r.context);
         int ui_width,ui_height;glfwGetWindowSize(r.window,&ui_width,&ui_height);
         ui_width=std::max(1,ui_width);ui_height=std::max(1,ui_height);
-        auto panel=[&](mjrRect bounds,const char* text){
-          const mjrRect pixels{bounds.left*width/ui_width,bounds.bottom*height/ui_height,
-            bounds.width*width/ui_width,bounds.height*height/ui_height};
-          mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,pixels,text,nullptr,&r.context);
+        auto ui_pixels=[&](mjrRect bounds){return mjrRect{bounds.left*width/ui_width,bounds.bottom*height/ui_height,
+          bounds.width*width/ui_width,bounds.height*height/ui_height};};
+        auto card=[&](mjrRect bounds,const char* text,std::array<float,3> accent={.12f,.66f,.94f}){
+          const auto outer=ui_pixels(bounds);
+          mjr_rectangle(outer,.018f,.026f,.043f,.88f);
+          const int rail=std::max(3,4*width/ui_width);
+          mjr_rectangle({outer.left,outer.bottom,rail,outer.height},accent[0],accent[1],accent[2],1);
+          const int inset=std::max(8,12*width/ui_width);
+          mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,
+            {outer.left+inset,outer.bottom+4*height/ui_height,std::max(1,outer.width-inset-6),std::max(1,outer.height-8*height/ui_height)},
+            text,nullptr,&r.context);
         };
         const char* view=a.third_person?"Follow":a.view==App::View::Driver?"Driver":a.view==App::View::Overhead?"Overhead":"Orbit";
         const char* source=a.input_source();
@@ -474,48 +481,49 @@ int main(int argc,char** argv){
           robot_name.c_str(),a.paused?"Paused":"Running",source,a.skills_remaining_s,a.skills_done?"Run complete":"Practice timer",view,a.fps);
         else std::snprintf(header,sizeof(header),"%s\n%s  |  %s\n%s view  |  %.0f FPS",
           robot_name.c_str(),sim.config().cad_preview?"CAD preview":a.paused?"Paused":"Running",source,view,a.fps);
-        panel({18,ui_height-94,ui_width-305,76},header);
-        if(!sim.config().cad_preview && sim.config().claw.enabled) {
+        card({18,ui_height-100,std::min(320,ui_width-305),82},header,
+          a.paused?std::array<float,3>{.96f,.62f,.16f}:std::array<float,3>{.15f,.83f,.58f});
+        if(!sim.config().cad_preview && sim.config().claw.enabled && !a.show_help && !a.show_telemetry) {
           const auto& m=s.mechanisms;
           const char* held=m.held==2?"Pin + Cup":m.held_pin?"Pin":m.held_cup?"Cup":"Empty";
-          std::snprintf(robot_status,sizeof(robot_status),"ROBOT\nLift       %.1f in\nWrist      %+.1f deg\nClaw       %s\nIntake     %s",
+          std::snprintf(robot_status,sizeof(robot_status),"ROBOT STATUS\nLIFT     %.1f in\nWRIST    %+.1f deg\nCLAW     %s\nINTAKE   %s",
             m.lift_height_m/.0254,m.claw_angle_deg,held,m.intake_command>0?"In":m.intake_command<0?"Out":"Off");
-          panel({ui_width-270,ui_height-138,252,120},robot_status);
+          card({ui_width-270,ui_height-138,252,120},robot_status,{.80f,.27f,.96f});
         }
         const bool focused=glfwGetWindowAttrib(r.window,GLFW_FOCUSED);
-        std::snprintf(footer,sizeof(footer),"F1 controls   F4 telemetry   O camera   P pause   R reset\n%s  |  %s  |  Practice placements: %d",
+        std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [O] CAMERA   [P] PAUSE   [R] RESET\n%s  |  %s  |  Practice placements %d",
           focused?"Click / drag to look around":"Click simulator window to drive",a.native_resolution?"Native scene resolution":a.effects?"Detailed lighting":"Balanced graphics",s.field.scored);
-        panel({18,18,ui_width-36,50},footer);
+        card({18,18,ui_width-36,54},footer,{.96f,.69f,.13f});
         if(a.show_help) {
           const auto& drive=sim.config().drive_keys;const auto& keys=sim.config().mechanism_keys;
           char help[1800];
           if(!a.help_field_page)std::snprintf(help,sizeof(help),
-            "ROBOT CONTROLS  (Tab: field/camera; F1: close)\n\n"
-            "Drive    %c/%c forward   %c/%c strafe   %c/%c turn\n"
-            "Lift     %c up / %c down\n"
-            "Wrist    %c parallel / %c perpendicular / both match-load\n"
-            "Rollers  %c intake / %c eject (floor + claw + Toggle)\n\n"
-            "V5 USB: Controller -> Mac\n"
-            "R1/R2 lift; L1 parallel; L2 perpendicular\n"
-            "L1+L2 match-load (+10 deg); Y intake; B eject\n\n"
-            "Floor: end-first Pins; lift down + wrist perpendicular.\n"
-            "Claw: at most one Pin and one Cup.\n"
-            "Payload: partial lift, L1, then full lift.",
-            drive[0],drive[1],drive[2],drive[3],drive[4],drive[5],keys[0],keys[1],keys[2],keys[3],keys[4],keys[5]);
+            "DRIVE + MECHANISMS                 [TAB] FIELD / CAMERA\n\n"
+            "[%c/%c] Forward      [%c/%c] Strafe      [%c/%c] Turn\n"
+            "[%c/%c] Lift         [%c] Parallel       [%c] Perpendicular\n"
+            "[%c+%c] Match-load   [%c] Intake         [%c] Eject\n\n"
+            "V5 CONTROLLER - DIRECT USB\n"
+            "[R1/R2] Lift   [L1] Parallel   [L2] Perpendicular\n"
+            "[L1+L2] Match-load   [Y] Intake   [B] Eject\n\n"
+            "PIN PICKUP\n"
+            "1  Lift fully down     2  Wrist vertical     3  Feed end-first\n"
+            "Claw capacity: one Pin + one Cup.  Raise partly before L1.",
+            drive[0],drive[1],drive[2],drive[3],drive[4],drive[5],
+            keys[0],keys[1],keys[2],keys[3],keys[2],keys[3],keys[4],keys[5]);
           else std::snprintf(help,sizeof(help),
-            "FIELD & VIEW  (Tab: robot; F1: close)\n\n"
-            "Loaders 1-4 add; 5-8 raise/lower\n"
-            "M choose Pin/Cup; , flip piece\n"
-            "Stock Red %d Pins / %d Cups; Blue %d Pins / %d Cups\n\n"
-            "O cycle POV; F follow; C orbit\n"
-            "Mouse: drag look; right drag pan; scroll zoom\n\n"
-            "P pause; N step; R reset\n"
-            "B brakes; F2 input mode\n"
-            "T driver view; F3 lighting; F5 resolution; F6 response\n"
-            "V collision geometry; F4 telemetry\n"
-            "Placements are practice counts",
+            "FIELD + CAMERA                       [TAB] ROBOT CONTROLS\n\n"
+            "[1-4] Add match load     [5-8] Raise / lower Loader\n"
+            "[M] Pin / Cup            [,] Flip next piece\n"
+            "Stock  RED %d Pin / %d Cup    BLUE %d Pin / %d Cup\n\n"
+            "[O] Cycle POV   [T] Driver   [F] Follow   [C] Orbit\n"
+            "Mouse drag look   Right drag pan   Scroll zoom\n\n"
+            "[P] Pause   [N] Step   [R] Reset   [B] Brake / coast\n"
+            "[F2] Input   [F3] Lighting   [F5] Resolution   [F6] Response\n"
+            "[V] Collision shapes   [F4] Telemetry\n"
+            "Placement count is a practice diagnostic, not official scoring.",
             sim.match_stock(0,false),sim.match_stock(0,true),sim.match_stock(2,false),sim.match_stock(2,true));
-          panel({18,90,std::min(ui_width-36,760),ui_height-200},help);
+          card({18,90,std::min(ui_width-36,760),ui_height-200},help,
+            a.help_field_page?std::array<float,3>{.18f,.55f,.98f}:std::array<float,3>{.92f,.24f,.32f});
         }
         if(a.show_telemetry) {
           char details[1400];
@@ -542,7 +550,7 @@ int main(int argc,char** argv){
             s.wheels[2].encoder_rpm,s.wheels[2].voltage_v,s.wheels[2].load_n,
             s.wheels[3].encoder_rpm,s.wheels[3].voltage_v,s.wheels[3].load_n,
             1/sim.config().timestep_s,1/sim.config().control_period_s,a.lag_s,visible_contacts,s.field.scored,s.field.pieces);
-          panel({18,90,std::min(ui_width-36,620),ui_height-200},details);
+          card({18,90,std::min(ui_width-36,620),ui_height-200},details,{.19f,.82f,.72f});
         }
         frame_render=frame_scene+glfwGetTime()-render_start;render_total+=frame_render;++measured_frames;
         // Every smoke assertion below reads live simulation state or drives the
