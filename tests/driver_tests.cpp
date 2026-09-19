@@ -43,6 +43,14 @@ int main(int argc, char** argv) {
       require(std::abs(apply_curve(square, .5) - .25) < 1e-9, "exponent shapes the curve");
       require(apply_curve(curve, std::nan("")) == 0 && std::abs(apply_curve(curve, 5)) <= 1, "invalid axes are safe");
     });
+    test("intake-forward mode rotates translation without reversing turn", [&] {
+      const auto normal=orient_drive_axes({.75,-.25,.4},false);
+      require(normal[0]==.75&&normal[1]==-.25&&normal[2]==.4,"claw-forward leaves every drive axis unchanged");
+      const auto reversed=orient_drive_axes({.75,-.25,.4},true);
+      require(reversed[0]==-.75&&reversed[1]==.25&&reversed[2]==.4,
+        "intake-forward rotates forward/strafe by 180 degrees and preserves turn direction");
+      require(orient_drive_axes(reversed,true)==normal,"applying the 180-degree transform twice returns claw-forward driving");
+    });
     test("field-centric command rotates with heading", [&] {
       const auto straight = to_robot_frame(0, 1, 0, 0);
       require(std::abs(straight.forward - 1) < 1e-12 && std::abs(straight.strafe) < 1e-12, "zero heading is identity");

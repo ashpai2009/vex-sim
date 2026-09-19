@@ -56,7 +56,7 @@ struct App {
   bool low_latency{true}; // Step before preparing the displayed scene.
   bool native_resolution{}; // F5 renders the scene at the window's full pixel count.
   bool effects{}; // F3 restores expensive shadows/reflections without changing CAD or physics.
-  bool keyboard_only{}, load_cups{}, flipped_load{};
+  bool keyboard_only{}, load_cups{}, flipped_load{}, intake_forward{};
   bool paused{}, single_step{}, reset_requested{}, third_person{true}, collision_shapes{};
   // Driver skills: the clock starts on the first driver input and stops the robot at zero.
   bool skills{}, skills_running{}, skills_done{}, show_help{}, show_telemetry{};
@@ -79,6 +79,11 @@ struct App {
   void orbit() { camera.type=mjCAMERA_FREE; camera.lookat[0]=camera.lookat[1]=0;camera.lookat[2]=0;
     camera.distance=sim.config().field_side_m*1.75;camera.azimuth=90;camera.elevation=-55;third_person=false;view=View::Orbit; }
   void driver_view(){third_person=false;view=View::Driver;camera=vexsim::driver_station_camera(sim.config().field_side_m);}
+  void toggle_drive_front(){
+    intake_forward=!intake_forward;
+    notice=intake_forward?"Drive front: intake":"Drive front: claw";
+    notice_until=glfwGetTime()+3;
+  }
   void key(int key) {
     if(key>=GLFW_KEY_1&&key<=GLFW_KEY_4){
       const int loader=key-GLFW_KEY_1;
@@ -105,10 +110,11 @@ struct App {
     if(key==GLFW_KEY_T){driver_view();return;}
     if(key==GLFW_KEY_F5){native_resolution=!native_resolution;return;}
     if(key==GLFW_KEY_F2){keyboard_only=!keyboard_only;pad=-1;previous_pad={};return;}
+    if(key==GLFW_KEY_DOWN){toggle_drive_front();return;}
     if(sim.config().cad_preview && (key==GLFW_KEY_P || key==GLFW_KEY_SPACE || key==GLFW_KEY_N || key==GLFW_KEY_B || key==GLFW_KEY_V))return;
     if(key==GLFW_KEY_P || key==GLFW_KEY_SPACE){paused=!paused;accumulator=0;}
     if(key==GLFW_KEY_N && paused)single_step=true;
-    if(key==GLFW_KEY_R){reset_requested=true;skills_running=false;skills_done=false;
+    if(key==GLFW_KEY_R){reset_requested=true;skills_running=false;skills_done=false;intake_forward=false;
       skills_remaining_s=sim.config().has_field?sim.config().field.skills_duration_s:60;}
     if(key==GLFW_KEY_B)sim.set_brake(!sim.brake());
     if(key==GLFW_KEY_C)orbit();
@@ -171,6 +177,7 @@ struct App {
         if(pressed(controls.reset))key(GLFW_KEY_R);
         if(pressed(controls.pause))key(GLFW_KEY_P);
         if(pressed(controls.recenter))key(GLFW_KEY_F);
+        if(pressed("down"))toggle_drive_front();
         previous_pad=state;
         axes=vexsim::select_driver_axes(axes,{read(controls.forward),read(controls.strafe),read(controls.turn)});
         auto down=[&](const std::string& name){
@@ -194,6 +201,7 @@ struct App {
         if(pressed(c.reset))key(GLFW_KEY_R);
         if(pressed(c.pause))key(GLFW_KEY_P);
         if(pressed(c.recenter))key(GLFW_KEY_F);
+        if(pressed("down"))toggle_drive_front();
         axes=vexsim::select_driver_axes(axes,{vexsim::v5_axis(v5_frame,c.forward),vexsim::v5_axis(v5_frame,c.strafe),vexsim::v5_axis(v5_frame,c.turn)});
         const auto b=vexsim::v5_mechanisms(v5_frame,c);
         const std::array<bool,8> hardware{b.lift_up,b.lift_down,b.claw_up,b.claw_down,b.intake,b.eject,b.grip,b.release};
@@ -202,6 +210,7 @@ struct App {
       }
     }
     previous_v5=v5_frame;
+    axes=vexsim::orient_drive_axes(axes,intake_forward);
     auto command=driver.shape(axes[0],axes[1],axes[2],sim.state(),dt);
     const auto m=vexsim::mechanism_command(sim.config().controls,{buttons[0],buttons[1],buttons[2],buttons[3],
       buttons[4],buttons[5],buttons[6],buttons[7]});
@@ -507,8 +516,8 @@ int main(int argc,char** argv){
             std::snprintf(goal_status,sizeof(goal_status),"RAISE  %.1f in",(.003-s.field.nearest_goal_clearance_m)/.0254);
           else std::snprintf(goal_status,sizeof(goal_status),"%s  %.1f in",
             s.field.goal_aligned?"READY":"CENTER",s.field.nearest_goal_offset_m/.0254);
-          std::snprintf(robot_status,sizeof(robot_status),"ROBOT STATUS\nLIFT     %.1f in\nWRIST    %+.1f deg\nCLAW     %s\nINTAKE   %s\nGOAL     %s",
-            m.lift_height_m/.0254,m.claw_angle_deg,held,m.intake_command>0?"In":m.intake_command<0?"Out":"Off",
+          std::snprintf(robot_status,sizeof(robot_status),"ROBOT STATUS\nFRONT    %s\nLIFT     %.1f in\nWRIST    %+.1f deg\nCLAW     %s\nINTAKE   %s\nGOAL     %s",
+            a.intake_forward?"Intake":"Claw",m.lift_height_m/.0254,m.claw_angle_deg,held,m.intake_command>0?"In":m.intake_command<0?"Out":"Off",
             goal_status);
           card({ui_width-270,ui_height-156,252,138},robot_status,s.field.goal_aligned?
             std::array<float,3>{.15f,.83f,.58f}:std::array<float,3>{.80f,.27f,.96f});
@@ -528,7 +537,8 @@ int main(int argc,char** argv){
             "[%c+%c] Match-load   [%c] Intake         [%c] Eject\n\n"
             "V5 CONTROLLER - DIRECT USB\n"
             "[R1/R2] Lift   [L1] Parallel   [L2] Perpendicular\n"
-            "[L1+L2] Match-load   [Y] Intake   [B] Eject\n\n"
+            "[L1+L2] Match-load   [Y] Intake   [B] Eject\n"
+            "[Down] Toggle claw-front / intake-front driving\n\n"
             "PIN PICKUP\n"
             "1  Lift fully down     2  Wrist vertical     3  Feed end-first\n"
             "Claw capacity: one Pin + one Cup.  Raise partly before L1.",
@@ -637,6 +647,10 @@ int main(int argc,char** argv){
           const bool before_input_mode=a.keyboard_only;a.key(GLFW_KEY_F2);
           if(a.keyboard_only==before_input_mode)throw std::runtime_error("F2 input-mode smoke failure");
           a.key(GLFW_KEY_F2);
+          a.key(GLFW_KEY_DOWN);
+          if(!a.intake_forward)throw std::runtime_error("Down did not select intake-front driving");
+          a.key(GLFW_KEY_DOWN);
+          if(a.intake_forward)throw std::runtime_error("second Down did not restore claw-front driving");
           const double time=sim.state().time_s;a.key(GLFW_KEY_P);a.key(GLFW_KEY_N);
           if(!a.paused||!a.single_step)throw std::runtime_error("pause/step smoke failure");
           sim.step({});a.single_step=false;

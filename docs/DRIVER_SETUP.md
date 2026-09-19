@@ -7,6 +7,7 @@ Run `./sim` from the repository, or double-click `run-1516X.command`. This build
 | Mechanism | V5 / compatible gamepad | Keyboard |
 | --- | --- | --- |
 | Drive | Left stick forward/strafe; right X turn | W/S, D/A, Q/E |
+| Toggle drive front | Down: claw-front / intake-front | Down arrow |
 | Lift | R1 up, R2 down | I/K |
 | Parallel wrist | L1 | J |
 | Perpendicular wrist | L2 | L |
@@ -14,7 +15,7 @@ Run `./sim` from the repository, or double-click `run-1516X.command`. This build
 | Both intakes inward | Y | G |
 | Both intakes outward | B | H |
 
-Wrist presets latch after release: parallel 0°, perpendicular −90°, match-loading +10°. Combined L1+L2 takes priority. Lift motion stops and holds when released; opposing lift commands cancel. Keyboard B changes brake/coast; it is distinct from the controller's B eject button.
+Down toggles the driver's robot-relative frame by 180°: forward and strafe reverse together, while turn keeps its normal clockwise/counterclockwise direction. The HUD's **FRONT** row shows **Claw** or **Intake**. Reset restores claw-front driving. Wrist presets latch after release: parallel 0°, perpendicular −90°, match-loading +10°. Combined L1+L2 takes priority. Lift motion stops and holds when released; opposing lift commands cancel. Keyboard B changes brake/coast; it is distinct from the controller's B eject button.
 
 The floor intake always spins when commanded. Floor-to-claw transfer accepts lying, end-first Pins only when the lift is at the bottom and the claw is perpendicular. Cups are not taken through the floor intake. Direct claw capture can retain one Cup and/or one Pin, including a compatible nested pair. B releases both. Capped spring/damper forces approximate the flexwheels; physical contact and robot reaction remain active.
 

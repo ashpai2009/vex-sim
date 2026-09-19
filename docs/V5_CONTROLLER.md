@@ -14,6 +14,7 @@ The simulator automatically reads the Controller's USB joystick interface. The H
 |---|---|
 | Left stick | Robot-relative translation |
 | Right X | Turn; rightward stick turns clockwise in the 1516X profile |
+| Down | Toggle the drive front between the claw and floor-intake sides |
 | R1 / R2 | Lift up / down; both stops |
 | L1 | Wrist parallel to the ground |
 | L2 | Wrist perpendicular to the ground |
@@ -21,7 +22,7 @@ The simulator automatically reads the Controller's USB joystick interface. The H
 | Y / B | Intake / eject with floor, claw and chained Toggle wheels |
 | X / A | Brake/coast toggle / recenter camera in the 1516X profile |
 
-The wrist presets latch after release. Lift motion stops and holds when released. Unplugging the Controller immediately clears its inputs; an interrupted report stream becomes neutral after 200 ms. Reconnecting resumes discovery automatically. The lift and wrist retain their commanded positions when inputs stop. This software only reads HID input; it does not upload firmware or send output reports to the Controller.
+The drive-front toggle rotates translation controls 180°, reversing forward and strafe while preserving turn direction. The HUD reports the active front, and reset restores claw-front driving. The wrist presets latch after release. Lift motion stops and holds when released. Unplugging the Controller immediately clears its inputs; an interrupted report stream becomes neutral after 200 ms. Reconnecting resumes discovery automatically. The lift and wrist retain their commanded positions when inputs stop. This software only reads HID input; it does not upload firmware or send output reports to the Controller.
 
 ### Check the connection
 

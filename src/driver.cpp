@@ -3,6 +3,10 @@
 #include <cmath>
 
 namespace vexsim {
+std::array<double,3> orient_drive_axes(std::array<double,3> axes,bool intake_forward) {
+  if(intake_forward){axes[0]=-axes[0];axes[1]=-axes[1];}
+  return axes;
+}
 Command mechanism_command(const Controls& controls, const MechanismButtons& b) {
   Command c;
   c.lift = double(b.lift_up)-double(b.lift_down);

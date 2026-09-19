@@ -928,7 +928,7 @@
       "pause": "start",
       "recenter": "a"
     },
-    "_source": "Team-confirmed mapping: R1/R2 lift, L1 parallel, L2 perpendicular, L1+L2 match-loading (+10 degrees). Y intakes floor and claw; B ejects both. Rear Toggle wheels share the floor intake drive.",
+    "_source": "Team-confirmed mapping: R1/R2 lift, L1 parallel, L2 perpendicular, L1+L2 match-loading (+10 degrees). Y intakes floor and claw; B ejects both. Down toggles the driver-relative front between claw and floor-intake sides. Rear Toggle wheels share the floor intake drive.",
     "wrist_presets": true,
     "coupled_intakes": true,
     "_turn_note": "Simulator positive yaw is counterclockwise. Right stick toward the right must turn clockwise; invert positive stick X for this coordinate convention."

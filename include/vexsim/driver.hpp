@@ -18,6 +18,9 @@ std::array<double,N> select_driver_axes(const std::array<double,N>& keyboard, co
   return gamepad;
 }
 double apply_curve(const DriveCurve& curve, double axis);
+// Treat the opposite end of the chassis as the driver's front. Translation is
+// rotated 180 degrees; turn remains clockwise/counterclockwise as commanded.
+std::array<double,3> orient_drive_axes(std::array<double,3> axes, bool intake_forward);
 // Field-frame command to robot-frame, given the robot's heading.
 Command to_robot_frame(double field_x, double field_y, double turn, double heading_rad);
 class DriverInput {
