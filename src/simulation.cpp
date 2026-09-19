@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <fstream>
 #include <locale>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <cstdint>
@@ -238,6 +239,10 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
     const int body=mj_name2id(model_.get(),mjOBJ_BODY,toggle.name.c_str());
     const int joint=mj_name2id(model_.get(),mjOBJ_JOINT,(toggle.name+"_hinge").c_str());
     if(body>=0&&joint>=0){toggle_body_.push_back(body);toggle_dof_.push_back(model_->jnt_dofadr[joint]);}
+  }
+  if(config_.has_field)for(const auto& structure:config_.field.structures)if(structure.shape=="override_goal"){
+    const int body=mj_name2id(model_.get(),mjOBJ_BODY,structure.name.c_str());
+    if(body>=0)goal_body_.push_back(body);
   }
   if(config_.has_field)for(const auto& s:config_.field.structures)if(s.shape=="override_loader"){
     const int joint=mj_name2id(model_.get(),mjOBJ_JOINT,(s.name+"_slide").c_str());
@@ -881,6 +886,20 @@ State Simulation::state() const {
   s.wheels = wheels_;
   s.mechanisms = mechanisms_;
   s.field = field_state_;
+  if(s.mechanisms.held>0&&!goal_body_.empty()){
+    double payload_x=0,payload_y=0;int members=0;
+    for(const auto& held:held_)if(held.index>=0){
+      const auto* position=data_->xpos+3*piece_body_[held.index];
+      payload_x+=position[0];payload_y+=position[1];++members;
+    }
+    payload_x/=members;payload_y/=members;
+    s.field.nearest_goal_offset_m=std::numeric_limits<double>::infinity();
+    for(const int body:goal_body_){const auto* goal=data_->xpos+3*body;
+      s.field.nearest_goal_offset_m=std::min(s.field.nearest_goal_offset_m,
+        std::hypot(payload_x-goal[0],payload_y-goal[1]));
+    }
+    s.field.goal_aligned=s.field.nearest_goal_offset_m<=.025;
+  }
   s.imu = imu_state_;
   s.odometry = odometry_state_;
   if (lift_dof_ >= 0) {

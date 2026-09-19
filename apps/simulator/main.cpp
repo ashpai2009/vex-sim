@@ -487,9 +487,15 @@ int main(int argc,char** argv){
         if(!sim.config().cad_preview && sim.config().claw.enabled && !a.show_help && !a.show_telemetry) {
           const auto& m=s.mechanisms;
           const char* held=m.held==2?"Pin + Cup":m.held_pin?"Pin":m.held_cup?"Cup":"Empty";
-          std::snprintf(robot_status,sizeof(robot_status),"ROBOT STATUS\nLIFT     %.1f in\nWRIST    %+.1f deg\nCLAW     %s\nINTAKE   %s",
-            m.lift_height_m/.0254,m.claw_angle_deg,held,m.intake_command>0?"In":m.intake_command<0?"Out":"Off");
-          card({ui_width-270,ui_height-138,252,120},robot_status,{.80f,.27f,.96f});
+          char goal_status[64];
+          if(s.field.nearest_goal_offset_m<0)std::snprintf(goal_status,sizeof(goal_status),"--");
+          else std::snprintf(goal_status,sizeof(goal_status),"%s  %.1f in",
+            s.field.goal_aligned?"READY":"CENTER",s.field.nearest_goal_offset_m/.0254);
+          std::snprintf(robot_status,sizeof(robot_status),"ROBOT STATUS\nLIFT     %.1f in\nWRIST    %+.1f deg\nCLAW     %s\nINTAKE   %s\nGOAL     %s",
+            m.lift_height_m/.0254,m.claw_angle_deg,held,m.intake_command>0?"In":m.intake_command<0?"Out":"Off",
+            goal_status);
+          card({ui_width-270,ui_height-156,252,138},robot_status,s.field.goal_aligned?
+            std::array<float,3>{.15f,.83f,.58f}:std::array<float,3>{.80f,.27f,.96f});
         }
         const bool focused=glfwGetWindowAttrib(r.window,GLFW_FOCUSED);
         std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [O] CAMERA   [P] PAUSE   [R] RESET\n%s  |  %s  |  Practice placements %d",

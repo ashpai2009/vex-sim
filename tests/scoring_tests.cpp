@@ -49,6 +49,8 @@ int main(int argc,char**argv){try{
     std::cout<<"Goal "<<goal_height<<" payload "<<payload<<" release xy="<<at[0]<<","<<at[1]<<" z="<<at[2]<<"\n";
     require(sim.state().mechanisms.held==c.field.pieces.size(),"payload remains carried through Goal approach");
     require(std::hypot(at[0],at[1])<.008,"drivetrain can place payload over Goal opening");
+    require(sim.state().field.goal_aligned&&sim.state().field.nearest_goal_offset_m<.008,
+      "driver snapshot reports a centered held payload as ready to score");
     const int goal_body=mj_name2id(sim.model(),mjOBJ_BODY,"goal");double support=0;
     in.intake=-1;for(int i=0;i<1500;++i){sim.step(in);
       for(int k=0;k<sim.data()->ncon;++k){const auto&ct=sim.data()->contact[k];
@@ -57,6 +59,8 @@ int main(int argc,char**argv){try{
           if(name&&std::string(name).starts_with("piece")){mjtNum force[6];mj_contactForce(sim.model(),sim.data(),k,force);support=std::max(support,double(force[0]));}}}
     }
     require(sim.state().mechanisms.held==0,"B releases the entire payload");
+    require(!sim.state().field.goal_aligned&&sim.state().field.nearest_goal_offset_m<0,
+      "Goal alignment cue clears after release");
     for(size_t piece=0;piece<c.field.pieces.size();++piece){
       const int body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(piece)).c_str());const auto* p=sim.data()->xpos+3*body;
       std::cout<<"  settled piece "<<piece<<" xy="<<p[0]<<","<<p[1]<<" z="<<p[2]<<"\n";

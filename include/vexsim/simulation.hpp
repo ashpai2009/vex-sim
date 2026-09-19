@@ -49,7 +49,9 @@ struct OdometryState {
 };
 struct FieldState {
   double points_red{}, points_blue{}, points_total{};
+  double nearest_goal_offset_m{-1}; // Held payload centre to the closest Goal axis.
   int scored{}, pieces{};
+  bool goal_aligned{};              // Tight enough for a reliable physical release.
 };
 struct State {
   double time_s{}, x_m{}, y_m{}, z_m{}, heading_rad{}, vx_m_s{}, vy_m_s{}, yaw_rate_rad_s{};
@@ -114,6 +116,7 @@ class Simulation {
   StepProfile profile_{};
   std::vector<int> roller_dof_, roller_geom_;
   std::vector<int> toggle_body_, toggle_dof_;
+  std::vector<int> goal_body_;
   std::vector<int> piece_body_, piece_qpos_, piece_dof_;
   std::vector<int> zone_counts_;
   struct HeldPiece {
