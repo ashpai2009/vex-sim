@@ -101,6 +101,12 @@ Reproduce with `./sim bench --runs 3 --variant= --variant=--serial-physics`. His
 
 Real mass/COM/inertia, material/impact behavior, plastic/rubber flexibility, motor firmware response, loaded guiding/seating and ejection, cascade ratio/travel and rear chain ratio need measured calibration. The lower chassis proxies remain broad and complete Goal approach/four-pair placement is unverified. Official scoring/match phases, Toggle seating physics, Brain/radio verification, direct USB reconnect acceptance/input latency, exact EKF/sensor delay, bot configuration UI and team-code editor remain future work. The v2.0 RSC4 Skills inventory and red-Loader access are implemented; scoring remains diagnostic.
 
+## Independent starting-cluster impact — September 19
+
+The four field clusters each contain one Cup and four independent horizontal Pins. Their previous 80.4 mm center spacing drove each 165 mm Pin through the Cup collision shell, creating a jammed five-body contact island that translated like one attachment even though no weld existed. Radial Pin centers now sit 122.8 mm from the Cup center, leaving the Pin tips at the Cup wall without initial overlap.
+
+The native regression settles the full field, gives only one cluster Pin a 2 m/s inward velocity, and checks all five world positions. The contacted Cup and two collinear Pins move 40–60 mm while the perpendicular Pins remain stationary. A separate horizontal-piece fixture gives a Pin and Cup the same 2 m/s transverse hit; they roll 0.358 m and 0.343 m, then the full 115-piece field still reaches sleep. These are simulator response checks, not measured real-object calibration.
+
 ## Direct V5 USB follow-up — September 18
 
 - `177ad25`: input-only macOS HID reader, timestamp watchdog and decoder tests. `e0a8266`: all twelve button mappings verified using ordered physical presses; no Brain was connected or firmware uploaded.
