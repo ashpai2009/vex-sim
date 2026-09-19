@@ -232,7 +232,13 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
   }
   jacobian_.resize(static_cast<size_t>(3 * model_->nv));
   for(const auto& roller:config_.rollers){const int joint=mj_name2id(model_.get(),mjOBJ_JOINT,(roller.name+"_hinge").c_str());
-    if(joint<0)throw std::runtime_error("roller joint missing");roller_dof_.push_back(model_->jnt_dofadr[joint]);}
+    if(joint<0)throw std::runtime_error("roller joint missing");roller_dof_.push_back(model_->jnt_dofadr[joint]);
+    roller_geom_.push_back(mj_name2id(model_.get(),mjOBJ_GEOM,(roller.name+"_contact").c_str()));}
+  if(config_.has_field)for(const auto& toggle:config_.field.toggles)if(toggle.rotary){
+    const int body=mj_name2id(model_.get(),mjOBJ_BODY,toggle.name.c_str());
+    const int joint=mj_name2id(model_.get(),mjOBJ_JOINT,(toggle.name+"_hinge").c_str());
+    if(body>=0&&joint>=0){toggle_body_.push_back(body);toggle_dof_.push_back(model_->jnt_dofadr[joint]);}
+  }
   if(config_.has_field)for(const auto& s:config_.field.structures)if(s.shape=="override_loader"){
     const int joint=mj_name2id(model_.get(),mjOBJ_JOINT,(s.name+"_slide").c_str());
     loader_body_.push_back(mj_name2id(model_.get(),mjOBJ_BODY,s.name.c_str()));
@@ -352,6 +358,26 @@ void Simulation::step(Command command) {
     data_->qfrc_applied[dof]+=geared_motor_torque(std::clamp(input,-1.,1.)*config_.supply_voltage_v,data_->qvel[dof],
       cartridge_stall(roller.cartridge_rpm),roller.cartridge_rpm,1,.85,config_.supply_voltage_v)*
       (config_.controls.coupled_intakes?1.:.5);
+  }
+  // A rigid cylinder contact alone under-represents the deforming flexwheel
+  // patch and can lose reverse traction. While contact actually exists, drive
+  // a bounded tangential slip force through the Toggle wheel and return the
+  // equal load through its chained roller joint. No contact means no assist.
+  for(size_t r=0;r<config_.rollers.size();++r)if(config_.rollers[r].command=="toggle"&&roller_geom_[r]>=0){
+    std::vector<bool> driven(toggle_dof_.size(),false);
+    for(int k=0;k<data_->ncon;++k){const auto& contact=data_->contact[k];
+      int other=-1;if(contact.geom[0]==roller_geom_[r])other=model_->geom_bodyid[contact.geom[1]];
+      else if(contact.geom[1]==roller_geom_[r])other=model_->geom_bodyid[contact.geom[0]];
+      if(other<0)continue;
+      for(size_t t=0;t<toggle_body_.size();++t)if(other==toggle_body_[t]&&!driven[t]){
+        driven[t]=true;constexpr double toggle_radius=.0302;
+        const double slip=data_->qvel[roller_dof_[r]]*config_.rollers[r].radius_m+
+          data_->qvel[toggle_dof_[t]]*toggle_radius;
+        const double traction=std::clamp(24*slip,-4.,4.);
+        data_->qfrc_applied[roller_dof_[r]]-=traction*config_.rollers[r].radius_m;
+        data_->qfrc_applied[toggle_dof_[t]]-=traction*toggle_radius;
+      }
+    }
   }
   // Each custom phase is charged separately; the clock calls cost tens of
   // nanoseconds against a step measured in milliseconds.

@@ -112,7 +112,8 @@ class Simulation {
   ImuState imu_state_{};
   void update_imu();
   StepProfile profile_{};
-  std::vector<int> roller_dof_;
+  std::vector<int> roller_dof_, roller_geom_;
+  std::vector<int> toggle_body_, toggle_dof_;
   std::vector<int> piece_body_, piece_qpos_, piece_dof_;
   std::vector<int> zone_counts_;
   struct HeldPiece {

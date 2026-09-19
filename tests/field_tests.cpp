@@ -445,21 +445,27 @@ int main(int argc, char** argv) {
       const int reserve=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
       require(sim.data()->body_awake[reserve]==mjS_ASLEEP,"reserves remain asleep after reset");
     });
-    test("flexwheel motor contacts turn a physical Toggle and robot mass is conserved", [&] {
+    test("chained Toggle wheels turn a physical Toggle during intake and outtake", [&] {
       const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
         "toggles":[{"name":"bar","rotary":true,"position_m":[0,-0.245,0.356],"size_m":[0.6602,0.06,0.06],"axis":[1,0,0]}]})";
-      auto config=load_config(write_profile(field,""));
-      config.rollers.push_back({"toggle_left","chassis","toggle",{-.08,-.19,.3052},.0508,.0254,.025,600});
-      Simulation sim(config);
-      const int root=mj_name2id(sim.model(),mjOBJ_BODY,"chassis");double mass=0;
-      for(int i=1;i<sim.model()->nbody;++i)if(sim.model()->body_rootid[i]==root)mass+=sim.model()->body_mass[i];
-      require(std::abs(mass-config.mass_kg)<1e-9,"rollers belong to total robot mass");
-      const int joint=mj_name2id(sim.model(),mjOBJ_JOINT,"bar_hinge");
-      const int dof=mj_name2id(sim.model(),mjOBJ_JOINT,"toggle_left_hinge");
-      for(int i=0;i<300;++i){Command cmd{};cmd.toggle_roller=1;cmd.forward=-.35;sim.step(cmd);}
-      require(std::abs(sim.data()->qpos[sim.model()->jnt_qposadr[dof]])>.1,"flexwheel spins under motor torque");
-      std::cout<<"  Toggle angle "<<sim.data()->qpos[sim.model()->jnt_qposadr[joint]]<<" rad\n";
-      require(std::abs(sim.data()->qpos[sim.model()->jnt_qposadr[joint]])>.03,"contact friction turns the Toggle");
+      auto run=[&](double intake){
+        auto config=load_config(write_profile(field,""));config.controls.coupled_intakes=true;config.start_y_m=-.04;
+        config.rollers.push_back({"floor_left","chassis","intake",{-.08,-.19,.065},.04,.0133,.025,600});
+        auto toggle=RollerConfig{"toggle_left","chassis","toggle",{-.08,-.19,.3052},.0508,.0254,.025,600};
+        toggle.linked_to="floor_left";toggle.chain_ratio=1;config.rollers.push_back(toggle);
+        Simulation sim(config);const int root=mj_name2id(sim.model(),mjOBJ_BODY,"chassis");double mass=0;
+        for(int i=1;i<sim.model()->nbody;++i)if(sim.model()->body_rootid[i]==root)mass+=sim.model()->body_mass[i];
+        require(std::abs(mass-config.mass_kg)<1e-9,"rollers belong to total robot mass");
+        const int joint=mj_name2id(sim.model(),mjOBJ_JOINT,"bar_hinge");
+        const int wheel=mj_name2id(sim.model(),mjOBJ_JOINT,"toggle_left_hinge");
+        for(int i=0;i<400;++i){Command spin{};spin.intake=intake;sim.step(spin);}
+        require(std::abs(sim.data()->qpos[sim.model()->jnt_qposadr[wheel]])>.1,"chained Toggle flexwheel spins under floor-intake motor torque");
+        return sim.data()->qpos[sim.model()->jnt_qposadr[joint]];
+      };
+      const double inward=run(1),outward=run(-1);
+      std::cout<<"  Toggle angles intake="<<inward<<" outtake="<<outward<<" rad\n";
+      require(std::abs(inward)>.03&&std::abs(outward)>.03,"physical contact turns the Toggle in both motor directions");
+      require(inward*outward<0,"outtake reverses the Toggle direction");
     });
     test("a carried Pin uses scoped contacts, keeps model immutable and grip bounded", [&] {
       // A Pin held at the grip point sits inside the claw plate and between two
