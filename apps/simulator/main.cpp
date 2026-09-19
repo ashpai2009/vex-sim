@@ -82,6 +82,10 @@ struct App {
   void key(int key) {
     if(key>=GLFW_KEY_1&&key<=GLFW_KEY_4){
       const int loader=key-GLFW_KEY_1;
+      if(skills&&loader>=2){
+        notice="Loader "+std::to_string(loader+1)+": Skills uses red Loaders only (RSC2)";
+        notice_until=glfwGetTime()+3;return;
+      }
       const int stock=sim.match_stock(loader,load_cups);
       const bool loaded=sim.introduce_match_load(loader,load_cups,flipped_load);
       notice="Loader "+std::to_string(loader+1)+": ";
