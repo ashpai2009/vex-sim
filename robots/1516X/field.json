@@ -26,7 +26,7 @@
       "geometry_source": "PinSpecs.png: overall 165 mm, tip diameter 35.6 mm, flange diameter 80.3 mm",
       "rolling_friction": 0.03,
       "torsional_friction": 0.01,
-      "_friction_note": "Provisional foam-contact estimate, not hardware calibration. Broad-side rolling friction is 0.03 m: a full-field settling probe at 0.01/0.02 left 20 loose Pins jittering, whereas 0.03 settled all pieces without increasing sleep tolerance. Pin tip rolling friction stays 0.001 m, so unsupported Pins still topple beyond their geometric balance angle. Fit these separate surfaces against real roll/slide/tilt measurements.",
+      "_friction_note": "Provisional foam-contact estimate, not hardware calibration. Broad-side rolling friction is 0.03 m: a 2 m/s transverse hit rolls a horizontal Pin about 0.36 m, while the full field still settles. Pin tip rolling friction stays 0.001 m, so unsupported Pins topple beyond their geometric balance angle. Fit these surfaces against real roll/slide/tilt measurements.",
       "tip_rolling_friction": 0.001
     },
     "cup": {
@@ -40,7 +40,7 @@
       "geometry_source": "CupSpecs.png: hollow ends, overall 164.5 mm, rim diameter 80.2 mm, waist diameter 59 mm",
       "rolling_friction": 0.03,
       "torsional_friction": 0.01,
-      "_friction_note": "Provisional broad-side rolling friction 0.03 m; Cup shell/web dimensions, mass and material friction need real drop/roll/nesting measurements. This foam-contact estimate is not hardware calibration."
+      "_friction_note": "Provisional broad-side rolling friction 0.03 m: a 2 m/s transverse hit rolls a horizontal Cup about 0.34 m, while the full field still settles. Cup shell/web dimensions, mass and material friction need real drop/roll/nesting measurements."
     }
   },
   "pieces": [
@@ -617,7 +617,7 @@
     {
       "type": "pin",
       "position_m": [
-        -1.2765,
+        -1.3189,
         1.1961,
         0
       ],
@@ -630,7 +630,7 @@
     {
       "type": "pin",
       "position_m": [
-        -1.1157,
+        -1.0733,
         1.1961,
         0
       ],
@@ -644,7 +644,7 @@
       "type": "pin",
       "position_m": [
         -1.1961,
-        1.1157,
+        1.0733,
         0
       ],
       "top_color": "red",
@@ -657,7 +657,7 @@
       "type": "pin",
       "position_m": [
         -1.1961,
-        1.2765,
+        1.3189,
         0
       ],
       "top_color": "blue",
@@ -678,7 +678,7 @@
     {
       "type": "pin",
       "position_m": [
-        -0.6785,
+        -0.7209,
         0.5981,
         0
       ],
@@ -691,7 +691,7 @@
     {
       "type": "pin",
       "position_m": [
-        -0.5177,
+        -0.4753,
         0.5981,
         0
       ],
@@ -705,7 +705,7 @@
       "type": "pin",
       "position_m": [
         -0.5981,
-        0.5177,
+        0.4753,
         0
       ],
       "top_color": "red",
@@ -718,7 +718,7 @@
       "type": "pin",
       "position_m": [
         -0.5981,
-        0.6785,
+        0.7209,
         0
       ],
       "top_color": "blue",
@@ -739,7 +739,7 @@
     {
       "type": "pin",
       "position_m": [
-        0.5177,
+        0.4753,
         -0.5981,
         0
       ],
@@ -752,7 +752,7 @@
     {
       "type": "pin",
       "position_m": [
-        0.6785,
+        0.7209,
         -0.5981,
         0
       ],
@@ -766,7 +766,7 @@
       "type": "pin",
       "position_m": [
         0.5981,
-        -0.6785,
+        -0.7209,
         0
       ],
       "top_color": "red",
@@ -779,7 +779,7 @@
       "type": "pin",
       "position_m": [
         0.5981,
-        -0.5177,
+        -0.4753,
         0
       ],
       "top_color": "blue",
@@ -800,7 +800,7 @@
     {
       "type": "pin",
       "position_m": [
-        1.1157,
+        1.0733,
         -1.1961,
         0
       ],
@@ -813,7 +813,7 @@
     {
       "type": "pin",
       "position_m": [
-        1.2765,
+        1.3189,
         -1.1961,
         0
       ],
@@ -827,7 +827,7 @@
       "type": "pin",
       "position_m": [
         1.1961,
-        -1.2765,
+        -1.3189,
         0
       ],
       "top_color": "red",
@@ -840,7 +840,7 @@
       "type": "pin",
       "position_m": [
         1.1961,
-        -1.1157,
+        -1.0733,
         0
       ],
       "top_color": "blue",

@@ -101,6 +101,53 @@ int main(int argc, char** argv) {
         require(sim.data()->body_awake[b]==mjS_ASLEEP,"stationary starting objects and reserve stock settle naturally");
       }
     });
+    test("Cup and four-Pin starting clusters scatter as five independent objects", [&] {
+      auto c=load_config(argv[1]);c.has_field=true;
+      c.field=load_field(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/field.json");
+      c.field_side_m=c.field.field_side_m;c.start_y_m=-1.2;Simulation sim(c);
+      // piece53 is the upright Cup at (-1.1961, 1.1961); pieces54..57 are
+      // the four radial Pins around it in the official starting layout.
+      const int cup=mj_name2id(sim.model(),mjOBJ_BODY,"piece53");
+      int body[4],dof[4];
+      for(int i=0;i<4;++i){
+        body[i]=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(54+i)).c_str());
+        const int joint=mj_name2id(sim.model(),mjOBJ_JOINT,("piece"+std::to_string(54+i)+"_free").c_str());
+        dof[i]=sim.model()->jnt_dofadr[joint];
+      }
+      for(int i=0;i<1800;++i)sim.step({});
+      double before[5][3]{};
+      const int ids[5]{cup,body[0],body[1],body[2],body[3]};
+      for(int i=0;i<5;++i)for(int k=0;k<3;++k)before[i][k]=sim.data()->xpos[3*ids[i]+k];
+      // Send only the west Pin through the cluster, as a robot impact would.
+      sim.render_data()->qvel[dof[0]]=2.0;
+      for(int i=0;i<500;++i)sim.step({});
+      double travel[5]{};
+      for(int i=0;i<5;++i)travel[i]=std::hypot(sim.data()->xpos[3*ids[i]]-before[i][0],sim.data()->xpos[3*ids[i]+1]-before[i][1]);
+      std::cout<<"  Cluster travel: cup "<<travel[0]<<" pins "<<travel[1]<<' '<<travel[2]<<' '<<travel[3]<<' '<<travel[4]<<'\n';
+      require(travel[0]>.03&&travel[1]>.03&&travel[2]>.03,"the impact transfers through the contacted Pin and Cup");
+      require(travel[3]<.005&&travel[4]<.005,"uncontacted Pins stay put instead of moving as one rigid attachment");
+    });
+    test("fallen Pins and Cups keep rolling after a hard hit", [&] {
+      const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,"rolling_friction":0.03},
+                       "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045,"rolling_friction":0.03}},
+        "pieces":[{"type":"pin","position_m":[0.7,0.7,0],"roll_deg":90},
+                  {"type":"cup","position_m":[-0.7,0.7,0],"roll_deg":90}]})";
+      Simulation sim(load_config(write_profile(field,"")));
+      for(int i=0;i<500;++i)sim.step({});
+      double travel[2]{};
+      for(int i=0;i<2;++i){
+        const int body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(i)).c_str());
+        const int joint=mj_name2id(sim.model(),mjOBJ_JOINT,("piece"+std::to_string(i)+"_free").c_str());
+        const int dof=sim.model()->jnt_dofadr[joint];
+        const double x=sim.data()->xpos[3*body];
+        sim.render_data()->qvel[dof]=2.0;
+        for(int step=0;step<500;++step)sim.step({});
+        travel[i]=sim.data()->xpos[3*body]-x;
+      }
+      std::cout<<"  Fallen-piece travel: Pin "<<travel[0]<<"m Cup "<<travel[1]<<"m\n";
+      require(travel[0]>.12&&travel[1]>.12,"hard-hit horizontal pieces roll visibly across the tile");
+    });
     test("game pieces load as free bodies and rest on the floor", [&] {
       Simulation sim(load_config(write_profile(field_json(0.6, 0), "")));
       for (int i = 0; i < 500; ++i) sim.step({});
