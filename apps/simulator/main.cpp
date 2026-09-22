@@ -84,21 +84,38 @@ struct App {
     notice=intake_forward?"Drive front: intake":"Drive front: claw";
     notice_until=glfwGetTime()+3;
   }
-  void key(int key) {
-    if(key>=GLFW_KEY_1&&key<=GLFW_KEY_4){
-      const int loader=key-GLFW_KEY_1;
-      if(skills&&loader>=2){
-        notice="Loader "+std::to_string(loader+1)+": Skills uses red Loaders only (RSC2)";
-        notice_until=glfwGetTime()+3;return;
-      }
-      const int stock=sim.match_stock(loader,load_cups);
-      const bool loaded=sim.introduce_match_load(loader,load_cups,flipped_load);
-      notice="Loader "+std::to_string(loader+1)+": ";
-      if(loaded)notice+=load_cups?"Cup introduced":"Pin introduced";
-      else if(stock==0)notice+=load_cups?"Cup stock depleted":"Pin stock depleted";
-      else notice+="blocked - clear the chute and bottom opening";
+  int nearest_loader() const {
+    const auto state=sim.state();double best=1e9;int nearest=-1,index=0;
+    for(const auto& structure:sim.config().field.structures)if(structure.shape=="override_loader"){
+      const double distance=std::hypot(structure.position_m[0]-state.x_m,structure.position_m[1]-state.y_m);
+      if((!skills||index<2)&&distance<best){best=distance;nearest=index;}
+      ++index;
+    }
+    return nearest;
+  }
+  void load(int loader) {
+    if(loader<0){notice="No Match Loaders on this field";notice_until=glfwGetTime()+3;return;}
+    if(skills&&loader>=2){
+      notice="Loader "+std::to_string(loader+1)+": Skills uses red Loaders only (RSC2)";
       notice_until=glfwGetTime()+3;return;
     }
+    const int stock=sim.match_stock(loader,load_cups);
+    const bool loaded=sim.introduce_match_load(loader,load_cups,flipped_load);
+    notice="Loader "+std::to_string(loader+1)+": ";
+    if(loaded)notice+=load_cups?"Cup introduced":"Pin introduced";
+    else if(stock==0)notice+=load_cups?"Cup stock depleted":"Pin stock depleted";
+    else notice+="blocked - clear the chute and bottom opening";
+    notice_until=glfwGetTime()+3;
+  }
+  void key(int key) {
+    if(key>=GLFW_KEY_1&&key<=GLFW_KEY_4){load(key-GLFW_KEY_1);return;}
+    if(key==GLFW_KEY_UP){load(nearest_loader());return;}
+    if(key==GLFW_KEY_LEFT){
+      const int loader=nearest_loader();sim.toggle_loader(loader);
+      notice=loader<0?"No Match Loaders on this field":"Loader "+std::to_string(loader+1)+": height toggled";
+      notice_until=glfwGetTime()+3;return;
+    }
+    if(key==GLFW_KEY_RIGHT){this->key(GLFW_KEY_M);return;}
     if(key>=GLFW_KEY_5&&key<=GLFW_KEY_8){sim.toggle_loader(key-GLFW_KEY_5);return;}
     if(key==GLFW_KEY_M){load_cups=!load_cups;return;}
     if(key==GLFW_KEY_COMMA){flipped_load=!flipped_load;return;}
@@ -178,6 +195,9 @@ struct App {
         if(pressed(controls.pause))key(GLFW_KEY_P);
         if(pressed(controls.recenter))key(GLFW_KEY_F);
         if(pressed("down"))toggle_drive_front();
+        if(pressed("up"))key(GLFW_KEY_UP);
+        if(pressed("left"))key(GLFW_KEY_LEFT);
+        if(pressed("right"))key(GLFW_KEY_RIGHT);
         previous_pad=state;
         axes=vexsim::select_driver_axes(axes,{read(controls.forward),read(controls.strafe),read(controls.turn)});
         auto down=[&](const std::string& name){
@@ -202,6 +222,9 @@ struct App {
         if(pressed(c.pause))key(GLFW_KEY_P);
         if(pressed(c.recenter))key(GLFW_KEY_F);
         if(pressed("down"))toggle_drive_front();
+        if(pressed("up"))key(GLFW_KEY_UP);
+        if(pressed("left"))key(GLFW_KEY_LEFT);
+        if(pressed("right"))key(GLFW_KEY_RIGHT);
         axes=vexsim::select_driver_axes(axes,{vexsim::v5_axis(v5_frame,c.forward),vexsim::v5_axis(v5_frame,c.strafe),vexsim::v5_axis(v5_frame,c.turn)});
         const auto b=vexsim::v5_mechanisms(v5_frame,c);
         const std::array<bool,8> hardware{b.lift_up,b.lift_down,b.claw_up,b.claw_down,b.intake,b.eject,b.grip,b.release};
@@ -519,8 +542,15 @@ int main(int argc,char** argv){
           std::snprintf(robot_status,sizeof(robot_status),"ROBOT STATUS\nFRONT    %s\nLIFT     %.1f in\nWRIST    %+.1f deg\nCLAW     %s\nINTAKE   %s\nGOAL     %s",
             a.intake_forward?"Intake":"Claw",m.lift_height_m/.0254,m.claw_angle_deg,held,m.intake_command>0?"In":m.intake_command<0?"Out":"Off",
             goal_status);
-          card({ui_width-270,ui_height-156,252,138},robot_status,s.field.goal_aligned?
+          card({ui_width-270,ui_height-200,252,182},robot_status,s.field.goal_aligned?
             std::array<float,3>{.15f,.83f,.58f}:std::array<float,3>{.80f,.27f,.96f});
+        }
+        if(!a.show_help&&!a.show_telemetry&&!sim.config().cad_preview&&a.nearest_loader()>=0){
+          const int loader=a.nearest_loader();char loading[360];
+          std::snprintf(loading,sizeof(loading),"NEAREST LOADER %d  /  %s\n%s  |  Height %.0f%%\nStock: %d Pins / %d Cups\n[Up] Add   [Left] Raise/lower\n[Right] Select Pin / Cup",
+            loader+1,loader<2?"RED":"BLUE",a.load_cups?"CUP":"PIN",s.field.loader_height_m[loader]/.2185*100,
+            sim.match_stock(loader,false),sim.match_stock(loader,true));
+          card({ui_width-304,ui_height-344,286,128},loading,{.18f,.55f,.98f});
         }
         const bool focused=glfwGetWindowAttrib(r.window,GLFW_FOCUSED);
         std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [O] CAMERA   [P] PAUSE   [R] RESET\n%s  |  %s  |  Practice placements %d%s%s",
@@ -655,8 +685,18 @@ int main(int argc,char** argv){
           if(!a.paused||!a.single_step)throw std::runtime_error("pause/step smoke failure");
           sim.step({});a.single_step=false;
           if(std::abs(sim.state().time_s-time-sim.config().timestep_s)>1e-9)throw std::runtime_error("step clock failure");
-          a.key(GLFW_KEY_1);
+          const int nearest=a.nearest_loader();
+          if(nearest>=0){
+          if(a.skills&&nearest>=2)throw std::runtime_error("nearest eligible Loader selection failure");
+          const bool cup_mode=a.load_cups;a.key(GLFW_KEY_RIGHT);
+          if(a.load_cups==cup_mode)throw std::runtime_error("Right did not switch Match Load type");
+          const int before_stock=sim.match_stock(nearest,a.load_cups);a.key(GLFW_KEY_UP);
+          if(sim.match_stock(nearest,a.load_cups)!=before_stock-1)throw std::runtime_error("Up did not introduce a finite Match Load");
+          a.key(GLFW_KEY_UP);
+          if(sim.match_stock(nearest,a.load_cups)!=before_stock-1)throw std::runtime_error("occupied chute accepted a duplicate Match Load");
+          a.key(GLFW_KEY_LEFT);
           if(a.notice.empty()||a.notice_until<=glfwGetTime())throw std::runtime_error("Loader feedback smoke failure");
+          }
           a.key(GLFW_KEY_R);sim.reset();a.reset_requested=false;
           if(sim.ticks()!=0)throw std::runtime_error("reset smoke failure");
           smoke_checked=true;glfwSetWindowShouldClose(r.window,1);

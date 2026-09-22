@@ -809,7 +809,7 @@ bool Simulation::introduce_match_load(int loader,bool cup,bool flipped){
       // or its bottom opening. The driver must let the first object leave through
       // the bottom, as SG11 requires, instead of spawning objects through it.
       if(std::hypot(location[0]-mouth[0],location[1]-mouth[1])<.07 &&
-         relative_z>-half_height && relative_z<.365+half_height)return false;
+         relative_z>-half_height && relative_z<.365+half_height+.025)return false;
     }
     auto* pose=data_->qpos+piece_qpos_[i];pose[0]=mouth[0];pose[1]=mouth[1];pose[2]=z;
     pose[3]=flipped?0:1;pose[4]=flipped?1:0;pose[5]=pose[6]=0;

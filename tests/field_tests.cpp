@@ -522,6 +522,8 @@ int main(int argc, char** argv) {
         "structures":[{"name":"loader","shape":"override_loader","position_m":[-1,-0.8,0],"size_m":[0.095,0.1021,0.365]}]})";
       Simulation sim(load_config(write_profile(field,"")));
       require(sim.introduce_match_load(0,false),"first Pin enters the Loader");
+      require(!sim.introduce_match_load(0,false)&&sim.match_stock(0,false)==1,
+        "repeat input in the same physics tick cannot overlap a fresh insertion above the chute");
       for(int i=0;i<100;++i)sim.step({});
       require(!sim.introduce_match_load(0,false),"occupied chute rejects overlapping Pin");
       for(int i=0;i<500;++i)sim.step({});

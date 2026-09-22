@@ -38,6 +38,8 @@ The balanced setting keeps the complete active CAD pack, reduces the scene raste
 | P/Space, N, R, B | Pause/resume, paused step, reset, brake/coast |
 | 1–4, 5–8 | Insert finite Match Loads; raise/lower Loaders (Skills uses red 1–2) |
 | M, comma | Choose Pin/Cup; flip next load |
+| Up / Left / Right | Insert at nearest eligible Loader / raise or lower it / select Pin or Cup |
+| Down | Switch claw-front / intake-front driving |
 
 1516X automatically detects a real **V5 Controller connected directly to the Mac by micro USB**. Turn the Controller on and run `./sim`; the HUD shows **V5 USB connected**. No Brain or firmware upload is needed. Use `./sim controller` for an input-only connection check. Held keyboard input takes priority; F2 selects keyboard-only or automatic input.
 
@@ -49,7 +51,7 @@ The fixed rail pair stays on the chassis; the middle pair and final pair extend 
 
 The floor intake may spin in any pose, but transferring an end-first Pin to the claw requires the lift fully down and the wrist perpendicular. The claw accepts one Pin, one Cup, or a nested Pin/Cup. Every field Pin and Cup remains an independent free body; the claw's bounded two-slot retention carries a captured nested pair together and B physically releases both. This approximates rubber deformation rather than reproducing it.
 
-The head-to-head field contains nine separate Goals, four articulated Loaders, four rotary Toggles and 115 Pin/Cup bodies including finite reserves. `./sim skills` applies the version 2.0 RSC4 setup with empty starting Goals and 14 Match Loads, for 82 bodies total. Open Cup ends and Goal sockets use compound colliders. A Loader refuses new insertion while its chute or bottom opening is occupied and reports success, blockage or depleted stock in the HUD. Field dimensions and locations come from [VEX Override drawings](docs/OVERRIDE_IMPLEMENTATION.md).
+The head-to-head field contains nine separate Goals, four articulated Loaders, four rotary Toggles and 115 Pin/Cup bodies including finite reserves. `./sim skills` applies the version 2.0 RSC4 setup with empty starting Goals and 14 Match Loads, for 82 bodies total. Open Cup ends and Goal sockets use compound colliders. The D-pad (or keyboard arrows) operates the nearest eligible Loader: Up adds a piece, Left changes chute height, Right switches Pin/Cup, and Down retains drive-front switching. A dedicated HUD card shows its number, alliance, stock and height; Skills targets red Loaders only. A Loader refuses new insertion while its chute or bottom opening is occupied and reports success, blockage or depleted stock in the HUD. Field dimensions and locations come from [VEX Override drawings](docs/OVERRIDE_IMPLEMENTATION.md).
 
 The 60-second Skills timer, RSC4 inventory and red-Loader access are implemented. Placement counts remain a practice diagnostic; official scoring, match phases and robot Preloads remain in the [roadmap](ROADMAP.md). While carrying, the robot card shows `CENTER`, `RAISE`, or green `READY`; ready requires the tested 25 mm horizontal tolerance and physical clearance above the Goal lip. The bot configuration UI and team-code editor are future work; editable JSON and headless CSV are available now.
 

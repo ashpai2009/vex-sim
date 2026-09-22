@@ -132,3 +132,9 @@ All nine Goal placement cases pass after the bounded compliant exit correction. 
 Actual-profile fixtures now start pieces on the floor, settle for 250 ms, then use intake and lift commands. Nine rear Pin approaches and nine exterior claw-side Cup approaches span lateral offsets of -35/0/+35 mm and headings of -25/0/+25 degrees. All 18 acquire and retain the piece above 140 mm. Pin capture occurs at 0.384–0.652 s; Cup capture at 0.252 s in this stationary fixture. Floor transfer remains Pin-only, end-first, with lift down and perpendicular wrist.
 
 The guide accepts a 45 mm lateral / 30 degree approach window. Direct capture reach is provisionally 125 mm; Cup reach uses its axial extent and retention keeps it on its approach face while centering clear of the plate. The measured 63.5 mm aperture stays unchanged. Cups trapped under chassis rails can still jam; the test approaches the accessible outer claw face. These are simulated acceptance checks, not measured rubber compliance. The field suite and all nine staged Goal-placement cases pass.
+
+## Controller Match Loading — September 22
+
+D-pad/keyboard Up introduces the selected finite-stock piece at the nearest eligible Loader, Left changes its height, and Right selects Pin/Cup. Down continues to switch the drive front. Skills nearest-selection excludes blue Loaders. The HUD identifies the chute, stock, type and height.
+
+The full-CAD smoke verifies nearest selection, type switching, one stock decrement and immediate duplicate rejection. The new check exposed an insertion gap: a just-spawned piece sat 10 mm above the old occupancy bound and accepted a second overlapping piece before the next physics tick. The occupancy check now includes that spawn region; the native Pin regression and full-CAD Cup smoke pass. Physical chute falling, bottom-opening obstruction and reset remain covered by the field suite.
