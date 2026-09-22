@@ -268,6 +268,34 @@ int main(int argc, char** argv) {
       Command eject;eject.intake=-1;sim.step(eject);
       require(sim.held_pin()<0&&sim.held_cup()<0,"B releases both members of the pair");
     });
+    test("1516X acquires floor pieces across a practical approach window", [&] {
+      auto base=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      base.visual_meshes.clear();base.field.pieces.clear();base.field.structures.clear();base.field.toggles.clear();base.field.zones.clear();
+      base.start_x_m=base.start_y_m=base.start_heading_deg=0;
+      int failures=0;
+      for(bool cup:{false,true})for(double offset:{-.035,0.,.035})for(double heading:{-25.,0.,25.}){
+        auto c=base;PieceInstance piece;piece.type=cup?"cup":"pin";piece.roll_deg=90;piece.heading_deg=heading;
+        // Cups approach the outside claw face. Spawning a Cup beneath the
+        // chassis funnel instead tests a jam, not an accessible floor pickup.
+        const double seat=c.claw.aperture_frame.position_m[2]+.1645/2+.005;
+        const double y=cup?c.lift.position_m[1]+c.claw.position_m[1]+c.claw.reach_extension_m+seat:-.29;
+        piece.position_m={offset,y,0};c.field.pieces.push_back(piece);
+        Simulation sim(c);double captured=-1;bool retained=false;
+        const int body=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+        for(int i=0;i<1500;++i){Command cmd;
+          if(i>=125){cmd.intake=1;cmd.wrist_pose=WristPose::Perpendicular;
+            if(captured>=0&&sim.state().time_s-captured>.5&&sim.state().mechanisms.lift_height_m<.13)cmd.lift=1;}
+          sim.step(cmd);
+          const bool held=cup?sim.held_cup()==0:sim.held_pin()==0;
+          if(held&&captured<0)captured=sim.state().time_s;
+          retained=held&&sim.data()->xpos[3*body+2]>.14;
+        }
+        std::cout<<"  Floor "<<(cup?"Cup":"Pin")<<" offset="<<offset<<" heading="<<heading<<" capture="<<captured<<" retained="<<retained<<'\n';
+        if(captured<0||captured>2||!retained)++failures;
+        for(int i=0;i<mjNWARNING;++i)require(!sim.data()->warning[i].number,"floor pickup has no solver warnings");
+      }
+      require(failures==0,"all offset/angle floor approaches capture and lift the piece; failures="+std::to_string(failures));
+    });
     test("1516X rigid aperture carries and physically releases Cup payloads", [&] {
       const auto folder=std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X";
       nlohmann::json source;{std::ifstream f(folder/"robot.json");f>>source;}

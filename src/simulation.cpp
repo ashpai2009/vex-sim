@@ -507,6 +507,8 @@ void Simulation::apply_grip(const Command& command) {
   if(gripper<0)release_piece(true);
   const bool floor_ready=lift_qpos_>=0 && data_->qpos[lift_qpos_]<=.008 &&
     std::abs(data_->qpos[claw_qpos_]-radians(-90))<=radians(6);
+  const bool cup_floor_ready=lift_qpos_>=0&&data_->qpos[lift_qpos_]<=.03&&
+    std::abs(data_->qpos[claw_qpos_]-radians(-90))<=radians(20);
   mjtNum floor_mouth[3]{};int rollers=0;
   for(const auto& roller:config_.rollers)if(roller.command=="intake" && roller.parent=="chassis") {
     const int body=mj_name2id(model_.get(),mjOBJ_BODY,roller.name.c_str());
@@ -556,14 +558,14 @@ void Simulation::apply_grip(const Command& command) {
   }
   auto pin_aligned=[&](int body) {
     const auto* axis=data_->xmat+9*body;
-    return std::abs(axis[2]*chassis[1]+axis[5]*chassis[4]+axis[8]*chassis[7])>=std::cos(radians(20)) && std::abs(axis[8])<.3;
+    return std::abs(axis[2]*chassis[1]+axis[5]*chassis[4]+axis[8]*chassis[7])>=std::cos(radians(30)) && std::abs(axis[8])<.3;
   };
   auto floor_corridor=[&](int body) {
     const auto* p=data_->xpos+3*body;mjtNum delta[3]{p[0]-floor_mouth[0],p[1]-floor_mouth[1],p[2]-floor_mouth[2]};
     const double side=delta[0]*chassis[0]+delta[1]*chassis[3]+delta[2]*chassis[6];
     const double ahead=claw.floor_intake_direction*(delta[0]*chassis[1]+delta[1]*chassis[4]+delta[2]*chassis[7]);
     const double transfer=std::max(.11,-claw.floor_intake_direction*((grip[0]-floor_mouth[0])*chassis[1]+(grip[1]-floor_mouth[1])*chassis[4]));
-    return std::abs(side)<.035 && ahead>=-transfer-.015 && ahead<=std::min(claw.feed_reach_m,.12) && p[2]<.10;
+    return std::abs(side)<.045 && ahead>=-transfer-.015 && ahead<=std::min(claw.feed_reach_m,.12) && p[2]<.10;
   };
   // Roller contact assistance models compliant flexwheel pressure only within
   // their reachable corridor. Equal reaction loads the robot; no qpos is changed.
@@ -615,7 +617,7 @@ void Simulation::apply_grip(const Command& command) {
   }
   if(gripper>0)for(int slot:{1,0}) {
     if(held_[slot].index>=0)continue;
-    double closest=claw.intake_reach_m;int candidate=-1;
+    double closest=1e9;int candidate=-1;
     for(size_t i=0;i<piece_body_.size();++i) {
       if(!piece_active_[i] || is_held(static_cast<int>(i)))continue;
       const auto& piece=config_.field.pieces[i];const auto* type=config_.field.find_type(piece.type);
@@ -624,10 +626,16 @@ void Simulation::apply_grip(const Command& command) {
       if(!cup && piece.type!="pin" && type->shape!="override_pin")continue;
       if(cup && !config_.controls.coupled_intakes && command.gripper<=0)continue;
       const int body=piece_body_[i];const auto* position=data_->xpos+3*body;
-      if(cup && floor_ready && floor_corridor(body))continue;
+      // A floor Cup cannot seat while the wrist is still lowering into its
+      // pickup pose. Latching early stores a tilted frame and wedges its rim.
+      if(cup&&position[2]<.12&&!cup_floor_ready)continue;
       const bool floor_pin=type->shape=="override_pin"&&position[2]<.12;
       const bool floor_feed=floor_pin&&floor_ready&&pin_aligned(body)&&floor_corridor(body);
-      if(floor_pin&&!floor_feed)continue;
+      // Direct wrist pickup is also possible on the claw side; the rear
+      // conveyor gate must not exclude a Pin already touching the wrist.
+      const bool direct_floor_pin=floor_pin&&floor_ready&&pin_aligned(body)&&
+        mju_dist3(position,capture_mouth)<claw.intake_reach_m;
+      if(floor_pin&&!floor_feed&&!direct_floor_pin)continue;
       const int other=held_[1-slot].index;
       const mjtNum* reference=capture_mouth;
       if(other>=0) {
@@ -639,13 +647,21 @@ void Simulation::apply_grip(const Command& command) {
         if(radial>.015 || aligned<.95 || std::abs(axial)>.145 || std::abs(axial)<.02)continue;
         reference=at;
       }
-      const double distance=mju_dist3(position,reference);
+      double distance=mju_dist3(position,reference);
+      if(cup&&other<0){
+        // A long Cup can touch the flexwheels at either end while its centre
+        // remains outside the old spherical capture window.
+        const auto* axis=data_->xmat+9*body;mjtNum delta[3],surface[3];mju_sub3(delta,reference,position);
+        const double along=std::clamp(delta[0]*axis[2]+delta[1]*axis[5]+delta[2]*axis[8],-type->height_m/2+.01,type->height_m/2-.01);
+        for(int a=0;a<3;++a)surface[a]=position[a]+along*axis[3*a+2];
+        distance=mju_dist3(surface,reference);
+      }
       // Once the rear rollers have an eligible Pin, the four-wheel claw can
       // begin its compliant handoff across the full configured feed corridor.
       // Requiring the Pin to reach the wrist's short direct-capture radius first
       // left ordinary field pickups stalled inside the chassis passage.
-      const double reach=other>=0?.145:floor_feed?claw.feed_reach_m+.15:closest;
-      if(distance<reach){closest=distance;candidate=static_cast<int>(i);}
+      const double reach=other>=0?.145:floor_feed?claw.feed_reach_m+.15:claw.intake_reach_m;
+      if(distance<reach&&distance<closest){closest=distance;candidate=static_cast<int>(i);}
     }
     if(candidate>=0) {
       auto& held=held_[slot];held.index=candidate;
@@ -659,13 +675,17 @@ void Simulation::apply_grip(const Command& command) {
         held.seating=claw.aperture_radius_m>0;
       }
       if(slot==1 && held_[0].index<0 && wrist_rollers && claw.aperture_radius_m>0){
-        // Grip the flared Cup end on the roller side. Its 80.2 mm rim cannot
-        // pass through the 63.5 mm plate opening; using the Pin's front-face
-        // anchor straddled the rigid plate and prevented physical ejection.
+        // Keep the Cup on its approach face. Its 80.2 mm rim cannot pass
+        // through the 63.5 mm plate opening. Either face can retain its narrow
+        // end without dragging the flared rim through the rigid plate.
         mjtNum delta[3],local[3];mju_sub3(delta,capture_mouth,grip);
         mju_mulMatTVec(held.offset.data(),wrist,delta,3,3);
         mju_sub3(delta,grip,data_->xpos+3*claw_body_);mju_mulMatTVec(local,wrist,delta,3,3);
-        held.offset[2]=claw.aperture_frame.position_m[2]-type->height_m/2-.005-local[2];
+        mjtNum cup_delta[3],cup_local[3];mju_sub3(cup_delta,data_->xpos+3*piece_body_[candidate],data_->xpos+3*claw_body_);
+        mju_mulMatTVec(cup_local,wrist,cup_delta,3,3);
+        const double face=cup_local[2]<claw.aperture_frame.position_m[2]?-1:1;
+        held.offset[2]=claw.aperture_frame.position_m[2]+face*(type->height_m/2+.005)-local[2];
+        held.seating=cup_floor_ready&&data_->xpos[3*piece_body_[candidate]+2]<.12;
       }
       if(held_[1-slot].index>=0) {
         // Both members use one retention frame. Measuring the second member
@@ -680,7 +700,7 @@ void Simulation::apply_grip(const Command& command) {
       }
       mjtNum inverse[4];mju_negQuat(inverse,data_->xquat+4*claw_body_);
       mju_mulQuat(held.relative_quat.data(),inverse,data_->xquat+4*piece_body_[candidate]);
-      if(wrist_rollers && type->shape=="override_pin" && floor_ready && data_->xpos[3*piece_body_[candidate]+2]<.12){
+      if(wrist_rollers && ((type->shape=="override_pin"&&floor_ready)||(type->shape=="override_cup"&&cup_floor_ready)) && data_->xpos[3*piece_body_[candidate]+2]<.12){
         // Opposed upper/lower flexwheels align the end-first Pin with the
         // opening. Preserve which colored end faces out; apply only capped
         // compliant torque, never rotate the free body's pose directly.
@@ -705,7 +725,12 @@ void Simulation::apply_grip(const Command& command) {
       if(lateral<.008 && aligned>.98)held.seating=false;
       else {mjtNum grip_delta[3],grip_local[3];mju_sub3(grip_delta,grip,data_->xpos+3*claw_body_);
         mju_mulMatTVec(grip_local,wrist,grip_delta,3,3);
-        local_target[2]=claw.aperture_frame.position_m[2]-type->height_m/2-.005-grip_local[2];}
+        // A tilted Cup rim sweeps farther than its axial half-height. Back it
+        // clear of the plate while the rollers center and lift it, then seat.
+        const bool cup=type->shape=="override_cup";
+        const double face=cup&&held.offset[2]+grip_local[2]>claw.aperture_frame.position_m[2]?1:-1;
+        const double clearance=cup?.035:.005;
+        local_target[2]=claw.aperture_frame.position_m[2]+face*(type->height_m/2+clearance)-grip_local[2];}
     }
     return local_target;
   };

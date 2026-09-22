@@ -247,7 +247,7 @@
         0.052020477200000026
       ],
       "_position_note": "Wrist pivot is the common axis of the two 60T gears (267,295), at CAD Y=97.882/Z=186.166 mm. The 6-inch shaft 125 is the gripper axle, not the wrist pivot. CAD is perpendicular at -90 degrees; every claw mesh is transformed by the inverse rest rotation.",
-      "intake_reach_m": 0.1,
+      "intake_reach_m": 0.125,
       "hold_force_n": 60,
       "capacity": 1,
       "damping_nm_s": 0.35,
