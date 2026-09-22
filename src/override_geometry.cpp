@@ -259,7 +259,11 @@ std::string override_toggle(const Toggle& toggle){
   auto s=stream();
   for(int i=0;i<3;++i)s<<geom("ov_toggle_"+std::to_string(i),color(i==0?"yellow":i==1?"red":"blue"));
   s<<"<geom type='cylinder' size='.008 .338' quat='.70710678118 0 .70710678118 0' rgba='.07 .075 .08 1' mass='0' contype='0' conaffinity='0' group='2'/>";
-  (void)toggle;return s.str();
+  (void)toggle;auto result=s.str();
+  // Bit 64 isolates the deformable Toggle-wheel pair (wheel bit 32). Other
+  // robot/field contacts remain rigid; wheel/bar pressure is modeled in core.
+  size_t at=0;while((at=result.find("contype='16'",at))!=std::string::npos){result.replace(at,12,"contype='64'");at+=12;}
+  return result;
 }
 std::string override_tape(double side){
   auto s=stream();

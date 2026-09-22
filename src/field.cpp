@@ -284,8 +284,11 @@ std::string field_mjcf(const Field& field) {
       const double yaw=std::atan2(t.axis[1],t.axis[0]);
       x<<"<body name='"<<t.name<<"_mount' pos='"<<t.position_m[0]<<' '<<t.position_m[1]<<' '<<t.position_m[2]
        <<"' euler='0 0 "<<yaw<<"'>";
-      for(int side:{-1,1})x<<"<geom type='box' pos='"<<side*.300<<" 0 -.022' size='.019 .015 .032' rgba='.08 .085 .09 1' mass='0' contype='16' conaffinity='31'/>";
-      x<<"<body name='"<<t.name<<"'><joint name='"<<t.name<<"_hinge' type='hinge' axis='1 0 0' damping='"<<t.damping_nm_s<<"'/>"
+      // The bearing blocks carry bit 128, which no bar geom answers, so the bar's
+      // blades turn through their own mounts instead of hammering them once per
+      // revolution. They still stop the robot (bit 4) and game pieces (bit 16).
+      for(int side:{-1,1})x<<"<geom type='box' pos='"<<side*.300<<" 0 -.022' size='.019 .015 .032' rgba='.08 .085 .09 1' mass='0' contype='128' conaffinity='31'/>";
+      x<<"<body name='"<<t.name<<"' sleep='never'><joint name='"<<t.name<<"_hinge' type='hinge' axis='1 0 0' damping='"<<t.damping_nm_s<<"'/>"
        <<"<inertial pos='0 0 0' mass='"<<t.mass_kg<<"' diaginertia='.0003 .022 .022'/>"<<override_toggle(t)<<"</body></body>";continue;
     }
     const double start = t.start_angle_deg * pi / 180;

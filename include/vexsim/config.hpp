@@ -167,6 +167,7 @@ struct Config {
   std::array<int, 8> mechanism_keys{'I','K','J','L','G','H','Z','X'};
   double input_scale{};
   bool brake{};
+  bool keep_upright{}; // Practice constraint: suppress chassis roll/pitch and powered climbing.
   int physics_threads{1}; // Small contact islands can be slower with a worker pool.
   // MuJoCo recompiles every CAD mesh on each launch, which costs 19 s on this
   // robot. The compiled model is cached under ~/Library/Caches/vex-sim keyed by

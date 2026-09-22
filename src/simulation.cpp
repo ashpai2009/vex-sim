@@ -299,6 +299,15 @@ void Simulation::apply_contacts() {
       const double ellipse = std::hypot(driven/(config_.drive_friction*load),
         config_.roller_friction > 0 ? roller/(config_.roller_friction*load) : 0);
       if (ellipse > 1) { driven /= ellipse; roller /= ellipse; }
+      // This friction is integrated explicitly. During a wall jam the previous
+      // normal impulse can be enormous; never let one step of slip correction
+      // reverse the slip and inject energy. Include wheel rotational inertia.
+      const double effective_mass=1/(4/config_.mass_kg+config_.wheel_radius_m*config_.wheel_radius_m/
+        (config_.wheel_axial_inertia_kg_m2+config_.reflected_inertia_kg_m2));
+      const double driven_limit=.5*effective_mass*std::abs(slip)/config_.timestep_s;
+      const double roller_limit=.125*config_.mass_kg*std::abs(roller_speed)/config_.timestep_s;
+      driven=std::clamp(driven,-driven_limit,driven_limit);
+      roller=std::clamp(roller,-roller_limit,roller_limit);
       mjtNum force[3]{driven*wx - roller*wy, driven*wy + roller*wx, 0};
       // Rolling resistance depends on hub velocity, not slipping surface velocity.
       mj_jac(m, d, jacobian_.data(), nullptr, d->xpos+3*body_[i], body_[i]);
@@ -365,24 +374,30 @@ void Simulation::step(Command command) {
       cartridge_stall(roller.cartridge_rpm),roller.cartridge_rpm,1,.85,config_.supply_voltage_v)*
       (config_.controls.coupled_intakes?1.:.5);
   }
-  // A rigid cylinder contact alone under-represents the deforming flexwheel
-  // patch and can lose reverse traction. While contact actually exists, drive
-  // a bounded tangential slip force through the Toggle wheel and return the
-  // equal load through its chained roller joint. No contact means no assist.
+  // Deforming flexwheel against the triangular Toggle: compliant pressure and
+  // slipping transmission, replacing the rigid cylinder/triangle contact only.
+  // This bounds normal energy while keeping reaction forces and motor loading.
   for(size_t r=0;r<config_.rollers.size();++r)if(config_.rollers[r].command=="toggle"&&roller_geom_[r]>=0){
-    std::vector<bool> driven(toggle_dof_.size(),false);
-    for(int k=0;k<data_->ncon;++k){const auto& contact=data_->contact[k];
-      int other=-1;if(contact.geom[0]==roller_geom_[r])other=model_->geom_bodyid[contact.geom[1]];
-      else if(contact.geom[1]==roller_geom_[r])other=model_->geom_bodyid[contact.geom[0]];
-      if(other<0)continue;
-      for(size_t t=0;t<toggle_body_.size();++t)if(other==toggle_body_[t]&&!driven[t]){
-        driven[t]=true;constexpr double toggle_radius=.0302;
-        const double slip=data_->qvel[roller_dof_[r]]*config_.rollers[r].radius_m+
-          data_->qvel[toggle_dof_[t]]*toggle_radius;
-        const double traction=std::clamp(24*slip,-4.,4.);
-        data_->qfrc_applied[roller_dof_[r]]-=traction*config_.rollers[r].radius_m;
-        data_->qfrc_applied[toggle_dof_[t]]-=traction*toggle_radius;
-      }
+    const int wheel=model_->geom_bodyid[roller_geom_[r]];const auto* at=data_->xpos+3*wheel;
+    for(size_t t=0;t<toggle_body_.size();++t){const int bar=toggle_body_[t];
+      const auto* center=data_->xpos+3*bar;const auto* rotation=data_->xmat+9*bar;
+      mjtNum delta[3],normal[3],point[3];mju_sub3(delta,at,center);
+      const double along=delta[0]*rotation[0]+delta[1]*rotation[3]+delta[2]*rotation[6];
+      if(std::abs(along)>.3301+config_.rollers[r].width_m/2)continue;
+      for(int k=0;k<3;++k){point[k]=center[k]+along*rotation[3*k];normal[k]=at[k]-point[k];}
+      const double distance=mju_normalize3(normal),gap=distance-config_.rollers[r].radius_m-.0302;
+      if(gap>.006||distance<1e-6)continue;
+      mjtNum velocity[6]{};mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,wheel,velocity,0);
+      const double normal_speed=normal[0]*velocity[3]+normal[1]*velocity[4]+normal[2]*velocity[5];
+      const double pressure=std::clamp(450*(.004-gap)-8*normal_speed,0.,12.);
+      mjtNum force[3];mju_scl3(force,normal,pressure);
+      mj_applyFT(model_.get(),data_.get(),force,nullptr,at,wheel,data_->qfrc_applied);
+      mju_scl3(force,force,-1);mj_applyFT(model_.get(),data_.get(),force,nullptr,point,bar,data_->qfrc_applied);
+      constexpr double radius=.0302;
+      const double target=std::clamp(-data_->qvel[roller_dof_[r]]*config_.rollers[r].radius_m/radius,-4.,4.);
+      const double traction=std::clamp(.025*(data_->qvel[toggle_dof_[t]]-target)/radius,-std::min(2.,pressure),std::min(2.,pressure));
+      data_->qfrc_applied[roller_dof_[r]]-=traction*config_.rollers[r].radius_m;
+      data_->qfrc_applied[toggle_dof_[t]]-=traction*radius;
     }
   }
   // Each custom phase is charged separately; the clock calls cost tens of
@@ -782,11 +797,11 @@ void Simulation::update_imu() {
   const auto& imu = config_.imu;
   if (!imu.enabled) return;
   // Truth first, accumulated continuously so multiple turns do not wrap away.
-  const auto* q = data_->qpos + chassis_qpos_ + 3;
+  const auto* q = data_->xquat + 4*chassis_;
   const double heading = std::atan2(2*(q[0]*q[3]+q[1]*q[2]), 1-2*(q[2]*q[2]+q[3]*q[3]));
-  const auto* rotation = data_->xmat + 9*chassis_;
-  const double yaw_rate = rotation[6]*data_->qvel[chassis_dof_+3]
-    + rotation[7]*data_->qvel[chassis_dof_+4] + rotation[8]*data_->qvel[chassis_dof_+5];
+  const auto* r=data_->xmat+9*chassis_;
+  const double yaw_rate=config_.keep_upright?data_->qvel[chassis_dof_+3]:
+    r[6]*data_->qvel[chassis_dof_+3]+r[7]*data_->qvel[chassis_dof_+4]+r[8]*data_->qvel[chassis_dof_+5];
   double delta = heading - previous_heading_rad_;
   while (delta > pi) delta -= 2 * pi;
   while (delta < -pi) delta += 2 * pi;
@@ -859,8 +874,8 @@ void Simulation::update_odometry() {
   odometry_state_.heading_deg = std::fmod(std::fmod(odometry_heading_deg_, 360.) + 360., 360.);
   odometry_state_.vx_m_s = world_x / dt;
   odometry_state_.vy_m_s = world_y / dt;
-  odometry_state_.error_m = std::hypot(odometry_state_.x_m - (data_->qpos[chassis_qpos_] - config_.start_x_m),
-                                       odometry_state_.y_m - (data_->qpos[chassis_qpos_+1] - config_.start_y_m));
+  odometry_state_.error_m = std::hypot(odometry_state_.x_m - (data_->xpos[3*chassis_] - config_.start_x_m),
+                                       odometry_state_.y_m - (data_->xpos[3*chassis_+1] - config_.start_y_m));
 }
 void Simulation::update_score() {
   if (!config_.has_field) return;
@@ -891,12 +906,13 @@ void Simulation::update_score() {
 }
 State Simulation::state() const {
   State s; s.time_s = static_cast<double>(ticks_)*config_.timestep_s;
-  s.x_m = data_->qpos[chassis_qpos_]; s.y_m = data_->qpos[chassis_qpos_+1]; s.z_m = data_->qpos[chassis_qpos_+2];
-  const auto* q = data_->qpos+chassis_qpos_+3;
+  s.x_m = data_->xpos[3*chassis_]; s.y_m = data_->xpos[3*chassis_+1]; s.z_m = data_->xpos[3*chassis_+2];
+  const auto* q = data_->xquat+4*chassis_;
   s.heading_rad = std::atan2(2*(q[0]*q[3]+q[1]*q[2]), 1-2*(q[2]*q[2]+q[3]*q[3]));
-  s.vx_m_s = data_->qvel[chassis_dof_]; s.vy_m_s = data_->qvel[chassis_dof_+1];
-  const auto* r = data_->xmat+9*chassis_;
-  s.yaw_rate_rad_s = r[6]*data_->qvel[chassis_dof_+3]+r[7]*data_->qvel[chassis_dof_+4]+r[8]*data_->qvel[chassis_dof_+5];
+  s.vx_m_s=data_->qvel[chassis_dof_];s.vy_m_s=data_->qvel[chassis_dof_+1];
+  const auto* r=data_->xmat+9*chassis_;
+  s.yaw_rate_rad_s=config_.keep_upright?data_->qvel[chassis_dof_+3]:
+    r[6]*data_->qvel[chassis_dof_+3]+r[7]*data_->qvel[chassis_dof_+4]+r[8]*data_->qvel[chassis_dof_+5];
   s.wheels = wheels_;
   s.mechanisms = mechanisms_;
   s.field = field_state_;

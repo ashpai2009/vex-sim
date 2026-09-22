@@ -435,7 +435,7 @@ int main(int argc, char** argv) {
         "pieces":[{"type":"pin","position_m":[0.8,0.8,0.04],"top_color":"red","bottom_color":"yellow"},
                   {"type":"cup","position_m":[-0.8,0.8,0]}],
         "structures":[{"name":"socket","shape":"override_goal","position_m":[0.8,0.8,0],"size_m":[0.1425,0.1425,0.0825]}],
-        "toggles":[{"name":"bar","rotary":true,"position_m":[0,1.8,0.3353],"size_m":[0.6602,0.06,0.06]}]})";
+        "toggles":[{"name":"bar","rotary":true,"position_m":[0,1.74,0.3353],"size_m":[0.6602,0.06,0.06]}]})";
       Simulation sim(load_config(write_profile(field,"")));
       mjtNum origin[3]{-.8,.8,.3},direction[3]{0,0,-1};int geom_id=-1;
       const double distance=mj_ray(sim.model(),sim.data(),origin,direction,nullptr,1,-1,&geom_id);
@@ -528,7 +528,7 @@ int main(int argc, char** argv) {
       const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
         "toggles":[{"name":"bar","rotary":true,"position_m":[0,-0.245,0.356],"size_m":[0.6602,0.06,0.06],"axis":[1,0,0]}]})";
       auto run=[&](double intake){
-        auto config=load_config(write_profile(field,""));config.controls.coupled_intakes=true;config.start_y_m=-.04;
+        auto config=load_config(write_profile(field,""));config.controls.coupled_intakes=true;config.keep_upright=true;config.start_y_m=-.04;
         config.rollers.push_back({"floor_left","chassis","intake",{-.08,-.19,.065},.04,.0133,.025,600});
         auto toggle=RollerConfig{"toggle_left","chassis","toggle",{-.08,-.19,.3052},.0508,.0254,.025,600};
         toggle.linked_to="floor_left";toggle.chain_ratio=1;config.rollers.push_back(toggle);
@@ -549,7 +549,7 @@ int main(int argc, char** argv) {
       require(std::abs(inward)>.03&&std::abs(outward)>.03,"physical contact turns the Toggle in both motor directions");
       require(inward*outward<0,"outtake reverses the Toggle direction");
       const std::string wall_field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
-        "toggles":[{"name":"wall_bar","rotary":true,"position_m":[0,-1.8288,0.356],"size_m":[0.6602,0.0604,0.0604],"axis":[1,0,0],"mass_kg":0.4,"damping_nm_s":0.004}]})";
+        "toggles":[{"name":"wall_bar","rotary":true,"position_m":[0,-1.7838,0.356],"size_m":[0.6602,0.0604,0.0604],"axis":[1,0,0],"mass_kg":0.4,"damping_nm_s":0.004}]})";
       auto wall=load_config(write_profile(wall_field,""));wall.controls.coupled_intakes=true;wall.start_y_m=-1.6238;
       wall.rollers.push_back({"floor_left","chassis","intake",{-.08,-.19,.065},.04,.0133,.025,600});
       auto roller=RollerConfig{"toggle_left","chassis","toggle",{-.08,-.19,.3052},.0508,.0254,.025,600};
@@ -563,6 +563,80 @@ int main(int argc, char** argv) {
       std::cout<<"  Wall Toggle angle="<<angle<<" rad peak="<<peak_angle<<" peak chassis z="<<peak_z<<"m speed="<<peak_speed<<"m/s\n";
       require(peak_angle>.08,"soft Toggle wheel contact still turns a perimeter-mounted bar");
       require(peak_z<wall.start_z_m+.04&&peak_speed<1.5,"spinning against a wall-mounted Toggle does not launch the chassis");
+    });
+    test("untouched Override Toggles hold their start angle", [&] {
+      // The rotary Toggle axes once sat on the perimeter collision face, which
+      // buried half of each bar in the wall. The solver relieved that overlap by
+      // spinning every Toggle to 30 degrees within half a second of the model
+      // loading, so every Toggle reading in a scenario was a spawn artifact
+      // before the robot ever reached one.
+      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      c.visual_meshes.clear();
+      Simulation sim(c);
+      require(sim.state().field.toggles>0,"the practice field defines Toggles");
+      for(int i=0;i<1500;++i)sim.step(Command{});
+      double worst=0;
+      for(int t=0;t<sim.state().field.toggles;++t)
+        worst=std::max(worst,std::abs(sim.state().field.toggle_angle_deg[t]-c.field.toggles[t].start_angle_deg));
+      std::cout<<"  Untouched Toggle drift: "<<worst<<" deg over 3 s\n";
+      require(worst<.5,"a Toggle nobody touches stays at its start angle");
+    });
+    test("the Override starting layout spawns without interpenetration", [&] {
+      // Five Pins were pre-seated 5.4 mm inside their Goal sockets, so the match
+      // began with the solver pushing them back out. A scan of every contact at
+      // load time catches that class of authoring error wherever it appears.
+      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      c.visual_meshes.clear();
+      Simulation sim(c);
+      auto deepest=[&]{
+        double worst=0;std::string pair;
+        for(int i=0;i<sim.data()->ncon;++i){
+          if(sim.data()->contact[i].dist>=worst)continue;
+          worst=sim.data()->contact[i].dist;
+          const char* a=mj_id2name(sim.model(),mjOBJ_BODY,sim.model()->geom_bodyid[sim.data()->contact[i].geom[0]]);
+          const char* b=mj_id2name(sim.model(),mjOBJ_BODY,sim.model()->geom_bodyid[sim.data()->contact[i].geom[1]]);
+          pair=std::string(a?a:"?")+" <-> "+(b?b:"?");
+        }
+        return std::pair<double,std::string>{worst,pair};
+      };
+      const auto spawn=deepest();
+      std::cout<<"  Deepest spawn overlap: "<<spawn.first<<" m ("<<spawn.second<<")\n";
+      // The Cup rows are laid out rim to rim, exactly one 80.2 mm rim diameter
+      // apart, so neighbours are born touching and soft contact reads about
+      // 2 mm. The bar sits just above that: it targets authoring errors like the
+      // seated Pins, not intended contact.
+      require(spawn.first>-.0025,"nothing on the starting field overlaps more than touching neighbours do");
+      for(int i=0;i<1500;++i)sim.step(Command{});
+      const auto settled=deepest();
+      require(settled.first>-.004,"settling does not drive anything deeper than 4 mm");
+      double fastest=0;
+      for(size_t i=0;i<c.field.pieces.size();++i){
+        if(c.field.pieces[i].match_load)continue;
+        const int body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(i)).c_str());
+        const int dof=sim.model()->jnt_dofadr[sim.model()->body_jntadr[body]];
+        fastest=std::max(fastest,std::hypot(sim.data()->qvel[dof],sim.data()->qvel[dof+1]));
+      }
+      std::cout<<"  Fastest piece after 3 s: "<<fastest<<" m/s\n";
+      require(fastest<.01,"the starting field comes to rest instead of creeping");
+    });
+    test("actual 1516X stays upright under full-pressure Toggle operation", [&] {
+      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      c.visual_meshes.clear();c.field.pieces.clear();c.field.structures.clear();c.field.zones.clear();
+      c.start_x_m=0;c.start_y_m=-1.48;c.start_heading_deg=0;
+      for(double direction:{-1.,1.})for(bool raised:{false,true}){
+        Simulation sim(c);double peak_z=0,tilt=1,peak_angle=0,peak_speed=0;
+        for(int i=0;i<2500;++i){Command cmd{};cmd.forward=-1;cmd.intake=direction;cmd.lift=raised?1:0;sim.step(cmd);
+          const auto st=sim.state();const int root=mj_name2id(sim.model(),mjOBJ_BODY,"chassis");
+          peak_z=std::max(peak_z,st.z_m);tilt=std::min(tilt,sim.data()->xmat[9*root+8]);
+          peak_angle=std::max(peak_angle,std::abs(st.field.toggle_angle_deg[0]));
+          peak_speed=std::max(peak_speed,std::hypot(st.vx_m_s,st.vy_m_s));
+
+        }
+        std::cout<<"  Actual Toggle direction="<<direction<<" raised="<<raised<<" angle="<<peak_angle<<" z="<<peak_z<<" speed="<<peak_speed<<'\n';
+        require(tilt>.999&&peak_z<c.start_z_m+.009,"practice chassis never flips or launches at full wall pressure");
+        require(peak_speed<2.0,"wall contact does not add runaway translation");
+        require(peak_angle>10,"actual chained flexwheels turn the Toggle under full pressure");
+      }
     });
     test("a carried Pin uses scoped contacts, keeps model immutable and grip bounded", [&] {
       // A Pin held at the grip point sits inside the claw plate and between two

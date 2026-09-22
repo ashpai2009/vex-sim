@@ -75,3 +75,5 @@ Rollers declare `name`, `parent` (`chassis`/`claw`), `command`, `position_m`, ra
 `controls.wrist_presets` selects latched three-pose wrist input. `controls.coupled_intakes` shares intake commands and the one-Pin/one-Cup claw capacity. `physics_threads` is an integer 1–8, default 1; 1516X currently uses 2. `model_cache` defaults true, loading a compiled model keyed by generated XML, MuJoCo version and local mesh metadata; false forces compilation. Graphics quality does not change these physical settings.
 
 Claw `reach_extension_m` defaults to zero and accepts 0–0.15 m. It moves the entire wrist and its rollers forward, with visible supports connecting the original carriage mount to the new hinge. The actual practice profile uses 0.05 m to clear the Goal approach limit. This is a simulated mount change, not a measurement from the supplied STEP. It is provisional until loaded reach is measured.
+
+`keep_upright` (default false) selects a chassis constrained to X/Y translation, yaw and a small vertical contact allowance. The 1516X practice profile enables it at the owner’s request. This prevents flips explicitly; use false for free-body balance calibration.

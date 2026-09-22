@@ -96,9 +96,9 @@ static std::string flex_rollers(const Config& c,const std::string& parent){
      <<"<inertial pos='0 0 0' mass='"<<r.mass_kg<<"' diaginertia='"<<r.mass_kg*r.radius_m*r.radius_m/2<<' '
      <<r.mass_kg*(3*r.radius_m*r.radius_m+r.width_m*r.width_m)/12<<' '<<r.mass_kg*(3*r.radius_m*r.radius_m+r.width_m*r.width_m)/12<<"'/>"
      <<"<geom name='"<<r.name<<"_contact' type='cylinder' size='"<<r.radius_m<<' '<<r.width_m/2
-     <<"' quat='.70710678118 0 .70710678118 0' rgba='.82 .85 .80 1' friction='"<<(toggle?"1.1 .003 .0001":"1.4 .005 .0001")
-     <<"' "<<(toggle?"solref='.02 1' solimp='.65 .92 .01' ":"")<<"contype='"
-     <<(parent=="claw"?claw_contype:"4")<<"' conaffinity='"<<(parent=="claw"?claw_conaffinity:"17")<<"' mass='0' group='3'/>";
+     <<"' quat='.70710678118 0 .70710678118 0' rgba='.82 .85 .80 1' friction='"<<(toggle?".03 .0001 .0001":"1.4 .005 .0001")
+     <<"' "<<(toggle?"priority='1' solref='.02 1' solimp='.65 .92 .01' ":"")<<"contype='"
+     <<(parent=="claw"?claw_contype:toggle?"32":"4")<<"' conaffinity='"<<(parent=="claw"?claw_conaffinity:"17")<<"' mass='0' group='3'/>";
     if(has_mesh(c,r.name))x<<mesh_geoms(c,r.name);
     else{
       x<<"<geom type='cylinder' size='"<<r.radius_m<<' '<<r.width_m/2<<"' quat='.70710678118 0 .70710678118 0' rgba='.86 .88 .79 1' contype='0' conaffinity='0' mass='0' group='2'/>";
@@ -145,8 +145,18 @@ std::string make_model(const Config& c) {
   double chassis_rollers=0;for(const auto& r:c.rollers)if(r.parent=="chassis")chassis_rollers+=r.mass_kg;
   const double mass = c.mass_kg - 4 * c.wheel_mass_kg - (c.lift.enabled?c.lift.carriage_mass_kg:0) - chassis_rollers;
   x << "<body name='chassis' sleep='never' pos='" << c.start_x_m << ' ' << c.start_y_m << ' ' << c.start_z_m
-    << "' quat='" << std::cos(yaw / 2) << " 0 0 " << std::sin(yaw / 2) << "'><freejoint name='chassis_free'/>"
-    << "<inertial pos='" << c.com_offset_m[0] << ' ' << c.com_offset_m[1] << ' ' << c.com_offset_m[2]
+    << "' quat='" << std::cos(yaw / 2) << " 0 0 " << std::sin(yaw / 2) << "'>";
+  if(c.keep_upright){
+    // Solver-native upright chassis: X/Y/yaw remain dynamic, with 8 mm of
+    // vertical compliance. No post-step pose snapping or energy injection.
+    const double floor_z=c.wheel_radius_m-c.wheel_offset_z_m;
+    x<<"<joint name='chassis_free' type='slide' axis='"<<std::cos(yaw)<<' '<<-std::sin(yaw)<<" 0'/>"
+     <<"<joint name='chassis_y' type='slide' axis='"<<std::sin(yaw)<<' '<<std::cos(yaw)<<" 0'/>"
+     <<"<joint name='chassis_z' type='slide' axis='0 0 1' limited='true' range='"
+     <<floor_z-c.start_z_m-.003<<' '<<std::max(0.,floor_z-c.start_z_m+.008)<<"' solreflimit='.01 1'/>"
+     <<"<joint name='chassis_yaw' type='hinge' axis='0 0 1'/>";
+  }else x<<"<freejoint name='chassis_free'/>";
+  x << "<inertial pos='" << c.com_offset_m[0] << ' ' << c.com_offset_m[1] << ' ' << c.com_offset_m[2]
     << "' mass='" << mass << "' diaginertia='"
     << (c.has_chassis_inertia ? c.chassis_inertia_kg_m2[0] : mass * (c.length_m*c.length_m + c.height_m*c.height_m) / 12) << ' '
     << (c.has_chassis_inertia ? c.chassis_inertia_kg_m2[1] : mass * (c.width_m*c.width_m + c.height_m*c.height_m) / 12) << ' '

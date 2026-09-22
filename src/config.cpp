@@ -250,6 +250,18 @@ void Config::validate() const {
     field.validate();
     if(std::abs(field.field_side_m-field_side_m)>1e-6)
       throw std::runtime_error("field definition side length must match the profile field_side_m");
+    // A rotary Toggle spins about its own long axis, so its blades sweep a circle
+    // of the bar's half width. An axis placed on the perimeter face buries half
+    // that circle in the wall, and the solver relieves the overlap by spinning
+    // every Toggle away from its start angle before the match begins.
+    const double inner_face=field_side_m/2;
+    for(const auto& toggle:field.toggles){
+      if(!toggle.rotary)continue;
+      const double sweep=std::hypot(toggle.size_m[1],toggle.size_m[2])/2;
+      for(int axis=0;axis<2;++axis)
+        if(inner_face-std::abs(toggle.position_m[axis])<sweep)
+          throw std::runtime_error("rotary toggle blades sweep into the perimeter wall; stand its axis further in");
+    }
   }
   if(collision_boxes.size()>64)throw std::runtime_error("collision_boxes supports at most 64 proxies");
   // A proxy reaching below the wheel contact plane would carry the robot on its
@@ -389,6 +401,7 @@ Config load_config(const std::filesystem::path& path) {
     c.physics_threads=j.value("physics_threads",1);
     if(j.contains("model_cache")&&!j.at("model_cache").is_boolean())throw std::runtime_error("model_cache must be a boolean");
     c.model_cache=j.value("model_cache",true);
+    c.keep_upright=j.value("keep_upright",false);
     if(j.contains("sleep_tolerance")&&!j.at("sleep_tolerance").is_number())throw std::runtime_error("sleep_tolerance must be a number");
     c.sleep_tolerance=j.value("sleep_tolerance",c.sleep_tolerance);
     GET(wheel_offset_z_m); GET(timestep_s); GET(control_period_s); GET(contact_time_s); GET(gravity_m_s2);

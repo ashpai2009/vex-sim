@@ -99,6 +99,8 @@
   "length_m": 0.443816,
   "height_m": 0.468516,
   "mass_kg": 8.0,
+  "keep_upright": true,
+  "_upright_note": "Owner-requested practice constraint: suppress roll/pitch and wall climbing. Disable keep_upright for unconstrained balance experiments; this is not measured anti-tip physics.",
   "com_offset_m": [
     0.0,
     0.0,

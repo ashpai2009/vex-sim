@@ -126,6 +126,31 @@ int main(int argc, char** argv) {
       return out;
     };
     int target = -1;
+    // The Toggle leg backs the rear rollers into the nearest Toggle. Driving a
+    // fixed heading only measured whatever the robot happened to be pointing at,
+    // and every Toggle read the same spurious angle before the wall standoff was
+    // corrected, so the leg now steers at a named element.
+    auto back_into_toggle = [&](const vexsim::State& now) {
+      vexsim::Command out{};
+      out.intake = 1;
+      int best = -1; double closest = 1e9;
+      for (size_t t = 0; t < config.field.toggles.size(); ++t) {
+        const auto& at = config.field.toggles[t].position_m;
+        const double range = std::hypot(at[0]-now.x_m, at[1]-now.y_m);
+        if (range < closest) { closest = range; best = static_cast<int>(t); }
+      }
+      if (best < 0) { out.forward = -.4; return out; }
+      const auto& at = config.field.toggles[best].position_m;
+      const double dx = at[0]-now.x_m, dy = at[1]-now.y_m, range = std::hypot(dx, dy);
+      if (range < 1e-6) return out;
+      const double ahead = (-std::sin(now.heading_rad)*dx + std::cos(now.heading_rad)*dy)/range;
+      const double beside = ( std::cos(now.heading_rad)*dx + std::sin(now.heading_rad)*dy)/range;
+      // Reversing flips the sign of the yaw-induced lateral change, so the
+      // steering gain is positive here where drive_at's is negative.
+      out.turn = std::clamp(2.5*beside, -.5, .5);
+      out.forward = ahead < -.9 ? -.5 : ahead < -.5 ? -.25 : 0;
+      return out;
+    };
     // Route bookkeeping. Every number printed at the end comes from one of these.
     int loaded_pins = 0, stock_before = 0; double loader_raised_at = -1, ejected_at = -1, peak_lift_m = 0;
     std::vector<int> toggle_joint; std::vector<double> toggle_peak_deg;
@@ -196,11 +221,11 @@ int main(int argc, char** argv) {
           else if (since < 4.2) { drive.intake = -1; if (ejected_at < 0) ejected_at = now; }
           // Intake off from here, so the ejected Pin stays ejected and the
           // Toggle leg measures the rear rollers rather than a second pickup.
-          else { drive.forward = -.4; drive.intake = 1; drive.wrist_pose=vexsim::WristPose::Perpendicular; }
+          else { drive = back_into_toggle(now_state); drive.wrist_pose=vexsim::WristPose::Perpendicular; }
         } else {
           // The claw never closed within its window; still drive the Toggle leg
           // so one failure does not silently drop the rest of the route.
-          drive.forward = -.4; drive.intake = 1;
+          drive = back_into_toggle(now_state);
         }
         peak_lift_m = std::max(peak_lift_m, now_state.mechanisms.lift_height_m);
         for (size_t t = 0; t < toggle_joint.size(); ++t) if (toggle_joint[t] >= 0)

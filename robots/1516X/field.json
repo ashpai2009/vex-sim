@@ -49,7 +49,7 @@
       "position_m": [
         -1.1961,
         0.5981,
-        0.06499999999999999
+        0.0704
       ],
       "top_color": "yellow",
       "bottom_color": "yellow",
@@ -62,7 +62,7 @@
       "position_m": [
         -0.5981,
         1.1961,
-        0.06499999999999999
+        0.0704
       ],
       "top_color": "yellow",
       "bottom_color": "yellow",
@@ -75,7 +75,7 @@
       "position_m": [
         0.5981,
         -1.1961,
-        0.06499999999999999
+        0.0704
       ],
       "top_color": "yellow",
       "bottom_color": "yellow",
@@ -88,7 +88,7 @@
       "position_m": [
         1.1961,
         -0.5981,
-        0.06499999999999999
+        0.0704
       ],
       "top_color": "yellow",
       "bottom_color": "yellow",
@@ -101,7 +101,7 @@
       "position_m": [
         0.0,
         0.0,
-        0.1412
+        0.1466
       ],
       "top_color": "yellow",
       "bottom_color": "yellow",
@@ -1599,7 +1599,7 @@
       "rotary": true,
       "position_m": [
         0.0,
-        -1.7832,
+        -1.7382,
         0.3353
       ],
       "size_m": [
@@ -1617,13 +1617,14 @@
       "start_angle_deg": 0,
       "mass_kg": 0.4,
       "damping_nm_s": 0.004,
-      "confirmed": false
+      "confirmed": false,
+      "_position_note": "Axis stands 45 mm in from the perimeter collision face so the 39.8 mm blade reach clears the wall; the earlier 0 mm standoff buried half the bar and the solver spun every Toggle to 30 degrees before the match started. Real mount depth unmeasured."
     },
     {
       "name": "toggle_1",
       "rotary": true,
       "position_m": [
-        1.7832,
+        1.7382,
         0.0,
         0.3353
       ],
@@ -1642,14 +1643,15 @@
       "start_angle_deg": 0,
       "mass_kg": 0.4,
       "damping_nm_s": 0.004,
-      "confirmed": false
+      "confirmed": false,
+      "_position_note": "Axis stands 45 mm in from the perimeter collision face so the 39.8 mm blade reach clears the wall; the earlier 0 mm standoff buried half the bar and the solver spun every Toggle to 30 degrees before the match started. Real mount depth unmeasured."
     },
     {
       "name": "toggle_2",
       "rotary": true,
       "position_m": [
         0.0,
-        1.7832,
+        1.7382,
         0.3353
       ],
       "size_m": [
@@ -1667,13 +1669,14 @@
       "start_angle_deg": 0,
       "mass_kg": 0.4,
       "damping_nm_s": 0.004,
-      "confirmed": false
+      "confirmed": false,
+      "_position_note": "Axis stands 45 mm in from the perimeter collision face so the 39.8 mm blade reach clears the wall; the earlier 0 mm standoff buried half the bar and the solver spun every Toggle to 30 degrees before the match started. Real mount depth unmeasured."
     },
     {
       "name": "toggle_3",
       "rotary": true,
       "position_m": [
-        -1.7832,
+        -1.7382,
         0.0,
         0.3353
       ],
@@ -1692,7 +1695,8 @@
       "start_angle_deg": 0,
       "mass_kg": 0.4,
       "damping_nm_s": 0.004,
-      "confirmed": false
+      "confirmed": false,
+      "_position_note": "Axis stands 45 mm in from the perimeter collision face so the 39.8 mm blade reach clears the wall; the earlier 0 mm standoff buried half the bar and the solver spun every Toggle to 30 degrees before the match started. Real mount depth unmeasured."
     }
   ],
   "scoring_zones": [
