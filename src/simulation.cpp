@@ -394,9 +394,11 @@ void Simulation::step(Command command) {
       mj_applyFT(model_.get(),data_.get(),force,nullptr,at,wheel,data_->qfrc_applied);
       mju_scl3(force,force,-1);mj_applyFT(model_.get(),data_.get(),force,nullptr,point,bar,data_->qfrc_applied);
       constexpr double radius=.0302;
-      const double target=std::clamp(-data_->qvel[roller_dof_[r]]*config_.rollers[r].radius_m/radius,-4.,4.);
+      const auto* wheel_rotation=data_->xmat+9*wheel;
+      const double alignment=wheel_rotation[0]*rotation[0]+wheel_rotation[3]*rotation[3]+wheel_rotation[6]*rotation[6];
+      const double target=std::clamp(-alignment*data_->qvel[roller_dof_[r]]*config_.rollers[r].radius_m/radius,-4.,4.);
       const double traction=std::clamp(.025*(data_->qvel[toggle_dof_[t]]-target)/radius,-std::min(2.,pressure),std::min(2.,pressure));
-      data_->qfrc_applied[roller_dof_[r]]-=traction*config_.rollers[r].radius_m;
+      data_->qfrc_applied[roller_dof_[r]]-=alignment*traction*config_.rollers[r].radius_m;
       data_->qfrc_applied[toggle_dof_[t]]-=traction*radius;
     }
   }

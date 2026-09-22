@@ -652,20 +652,22 @@ int main(int argc, char** argv) {
     test("actual 1516X stays upright under full-pressure Toggle operation", [&] {
       auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
       c.visual_meshes.clear();c.field.pieces.clear();c.field.structures.clear();c.field.zones.clear();
-      c.start_x_m=0;c.start_y_m=-1.48;c.start_heading_deg=0;
-      for(double direction:{-1.,1.})for(bool raised:{false,true}){
+      for(int wall=0;wall<4;++wall)for(double direction:{-1.,1.})for(bool raised:{false,true}){
+        const double heading=wall*pi/2;
+        c.start_x_m=1.48*std::sin(heading);c.start_y_m=-1.48*std::cos(heading);c.start_heading_deg=wall*90;
+        const double alignment=wall<2?1:-1;
         Simulation sim(c);double peak_z=0,tilt=1,peak_angle=0,peak_speed=0;
         for(int i=0;i<2500;++i){Command cmd{};cmd.forward=-1;cmd.intake=direction;cmd.lift=raised?1:0;sim.step(cmd);
           const auto st=sim.state();const int root=mj_name2id(sim.model(),mjOBJ_BODY,"chassis");
           peak_z=std::max(peak_z,st.z_m);tilt=std::min(tilt,sim.data()->xmat[9*root+8]);
-          peak_angle=std::max(peak_angle,std::abs(st.field.toggle_angle_deg[0]));
+          peak_angle=std::max(peak_angle,-direction*alignment*st.field.toggle_angle_deg[wall]);
           peak_speed=std::max(peak_speed,std::hypot(st.vx_m_s,st.vy_m_s));
 
         }
-        std::cout<<"  Actual Toggle direction="<<direction<<" raised="<<raised<<" angle="<<peak_angle<<" z="<<peak_z<<" speed="<<peak_speed<<'\n';
+        std::cout<<"  Actual Toggle wall="<<wall<<" direction="<<direction<<" raised="<<raised<<" angle="<<peak_angle<<" z="<<peak_z<<" speed="<<peak_speed<<'\n';
         require(tilt>.999&&peak_z<c.start_z_m+.009,"practice chassis never flips or launches at full wall pressure");
         require(peak_speed<2.0,"wall contact does not add runaway translation");
-        require(peak_angle>10,"actual chained flexwheels turn the Toggle under full pressure");
+        require(peak_angle>10,"actual chained flexwheels turn the correct direction at every wall under full pressure");
       }
     });
     test("a carried Pin uses scoped contacts, keeps model immutable and grip bounded", [&] {
