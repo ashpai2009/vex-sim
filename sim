@@ -6,6 +6,7 @@
 #   ./sim example      the generic example robot instead
 #   ./sim preview      static CAD inspection, physics disabled
 #   ./sim test         build and run every native suite
+#   ./sim score-route  untouched Skills Pin intake-to-Goal scoring check
 #   ./sim smoke        self-driving check, renders offscreen, never steals focus
 #                      add --show-smoke to watch it in a window
 #   ./sim bench        repeated timed runs with spread
@@ -63,6 +64,7 @@ case "$mode" in
   run)     exec ./build/vex-sim "$robot" "$@" ;;
   skills)  exec ./build/vex-sim "$robot" --skills "$@" ;;
   hq)      exec ./build/vex-sim "$robot" --high-quality "$@" ;;
+  score-route) exec ./build/vex-sim-headless "$robot" score-route 36 "$@" ;;
   smoke)   exec ./build/vex-sim "$robot" --smoke "$@" ;;
   example) exec ./build/vex-sim robots/example/robot.json "$@" ;;
   audit)   exec ./build/vex-sim "$robot" --audit-poses "$@" ;;
