@@ -57,10 +57,10 @@ struct App {
   bool native_resolution{}; // F5 renders the scene at the window's full pixel count.
   bool effects{}; // F3 restores expensive shadows/reflections without changing CAD or physics.
   bool keyboard_only{}, load_cups{}, flipped_load{}, intake_forward{};
-  bool paused{}, single_step{}, reset_requested{}, third_person{true}, collision_shapes{};
+  bool paused{}, ready_screen{}, single_step{}, reset_requested{}, third_person{true}, collision_shapes{};
   // Driver skills: the clock starts on the first driver input and stops the robot at zero.
   bool skills{}, skills_running{}, skills_done{}, show_help{}, show_telemetry{};
-  bool help_field_page{};
+  int help_page{};
   double skills_remaining_s{}, best_score{};
   double mouse_x{}, mouse_y{}, accumulator{}, lag_s{}, fps{};
   double notice_until{};
@@ -76,8 +76,24 @@ struct App {
     paused=sim.config().cad_preview;keyboard_only=sim.config().controls.device=="keyboard";
     mjv_defaultCamera(&camera); mjv_defaultOption(&options); chase.recenter(sim.state());camera=chase.view();options.geomgroup[3]=0;
   }
-  void orbit() { camera.type=mjCAMERA_FREE; camera.lookat[0]=camera.lookat[1]=0;camera.lookat[2]=0;
-    camera.distance=sim.config().field_side_m*1.75;camera.azimuth=90;camera.elevation=-55;third_person=false;view=View::Orbit; }
+  // Orbit framing is remembered. A driver who has set up a view of one corner
+  // expects to come back to it after looking through the station camera, so the
+  // defaults are only applied the first time, and whatever they leave behind is
+  // saved on the way out.
+  mjvCamera orbit_saved{};
+  bool orbit_framed{};
+  void save_orbit(){ if(view==View::Orbit){orbit_saved=camera;orbit_framed=true;} }
+  void orbit() {
+    save_orbit();
+    camera.type=mjCAMERA_FREE;
+    if(orbit_framed)camera=orbit_saved;
+    else {camera.lookat[0]=camera.lookat[1]=camera.lookat[2]=0;
+      camera.distance=sim.config().field_side_m*1.75;camera.azimuth=90;camera.elevation=-55;}
+    camera.type=mjCAMERA_FREE;third_person=false;view=View::Orbit;
+  }
+  const char* view_name() const {
+    return view==View::Follow?"FOLLOW":view==View::Driver?"DRIVER":view==View::Overhead?"OVERHEAD":"ORBIT";
+  }
   void driver_view(){third_person=false;view=View::Driver;camera=vexsim::driver_station_camera(sim.config().field_side_m);}
   void toggle_drive_front(){
     intake_forward=!intake_forward;
@@ -107,7 +123,11 @@ struct App {
     else notice+="blocked - clear the chute and bottom opening";
     notice_until=glfwGetTime()+3;
   }
+  void begin_driving(){ready_screen=false;paused=false;accumulator=0;driver.reset(sim.state());}
   void key(int key) {
+    if((key==GLFW_KEY_ENTER||key==GLFW_KEY_KP_ENTER)&&paused&&!sim.config().cad_preview){begin_driving();return;}
+    if(ready_screen&&(key==GLFW_KEY_P||key==GLFW_KEY_SPACE)){begin_driving();return;}
+    if(ready_screen&&((key>=GLFW_KEY_1&&key<=GLFW_KEY_8)||key==GLFW_KEY_UP||key==GLFW_KEY_LEFT||key==GLFW_KEY_RIGHT||key==GLFW_KEY_M||key==GLFW_KEY_COMMA||key==GLFW_KEY_R||key==GLFW_KEY_B))return;
     if(key>=GLFW_KEY_1&&key<=GLFW_KEY_4){load(key-GLFW_KEY_1);return;}
     if(key==GLFW_KEY_UP){load(nearest_loader());return;}
     if(key==GLFW_KEY_LEFT){
@@ -121,10 +141,10 @@ struct App {
     if(key==GLFW_KEY_COMMA){flipped_load=!flipped_load;return;}
     if(key==GLFW_KEY_F1){show_help=!show_help;show_telemetry=false;return;}
     if(key==GLFW_KEY_F4){show_telemetry=!show_telemetry;show_help=false;return;}
-    if(key==GLFW_KEY_TAB && show_help){help_field_page=!help_field_page;return;}
+    if(key==GLFW_KEY_TAB && show_help){help_page=(help_page+1)%3;return;}
     if(key==GLFW_KEY_F3){effects=!effects;return;}
     if(key==GLFW_KEY_F6){low_latency=!low_latency;return;}
-    if(key==GLFW_KEY_T){driver_view();return;}
+    if(key==GLFW_KEY_T){save_orbit();driver_view();return;}
     if(key==GLFW_KEY_F5){native_resolution=!native_resolution;return;}
     if(key==GLFW_KEY_F2){keyboard_only=!keyboard_only;pad=-1;previous_pad={};return;}
     if(key==GLFW_KEY_DOWN){toggle_drive_front();return;}
@@ -136,12 +156,18 @@ struct App {
     if(key==GLFW_KEY_B)sim.set_brake(!sim.brake());
     if(key==GLFW_KEY_C)orbit();
     if(key==GLFW_KEY_O){
+      // Follow -> Driver -> Overhead -> Orbit -> Follow, from wherever the view
+      // currently is, including one a mouse drag put into Orbit.
       if(view==View::Follow)driver_view();
-      else if(view==View::Driver){orbit();view=View::Overhead;camera.elevation=-90;camera.distance=sim.config().field_side_m*1.5;}
+      else if(view==View::Driver){
+        view=View::Overhead;third_person=false;camera.type=mjCAMERA_FREE;
+        camera.lookat[0]=camera.lookat[1]=camera.lookat[2]=0;camera.azimuth=90;
+        camera.elevation=-90;camera.distance=sim.config().field_side_m*1.5;
+      }
       else if(view==View::Overhead)orbit();
       else this->key(GLFW_KEY_F);
     }
-    if(key==GLFW_KEY_F){view=View::Follow;third_person=true;chase.recenter(sim.state());camera=chase.view();}
+    if(key==GLFW_KEY_F){save_orbit();view=View::Follow;third_person=true;chase.recenter(sim.state());camera=chase.view();}
     if(key==GLFW_KEY_V){collision_shapes=!collision_shapes;options.geomgroup[3]=collision_shapes;}
   }
   int pad{-1};                       // Active gamepad slot, or -1 for keyboard.
@@ -169,10 +195,26 @@ struct App {
     if(pad>=0)return "Gamepad";
     return v5_usb&&!v5_usb->error().empty()?"Keyboard / V5 USB unavailable":"Keyboard";
   }
+  // An unfocused window gets no key events from the OS, so whatever was held
+  // when focus was lost would otherwise stay held forever and the robot would
+  // drive away by itself. Neutral is the only safe reading, and the edge state
+  // is dropped with it so the first press after the window comes back is not
+  // eaten by a stale "already pressed".
+  bool had_focus_{true};
+  vexsim::Command neutral(){
+    previous_pad={};previous_v5={};v5_frame={};
+    driver.reset(sim.state());
+    return vexsim::Command{};
+  }
   vexsim::Command input(GLFWwindow* window,double dt){
+    const bool focused=glfwGetWindowAttrib(window,GLFW_FOCUSED)!=0;
+    if(!focused){had_focus_=false;return neutral();}
+    if(!had_focus_){had_focus_=true;return neutral();}
     if(v5_usb){v5_frame=v5_usb->poll();if(v5_usb->device_present())pad=-1;}
     else if(v5)v5_frame=v5->poll(glfwGetTime());
-    if(pad>=0&&!glfwJoystickIsGamepad(pad))pad=-1;
+    // A controller unplugged mid-drive leaves its last button states behind in
+    // previous_pad, so clear them with the slot rather than after reconnecting.
+    if(pad>=0&&!glfwJoystickIsGamepad(pad)){pad=-1;previous_pad={};return neutral();}
     if(pad<0&&!keyboard_only)find_pad();
     std::array<double,3> axes=keyboard_axes(window);
     std::array<bool,8> buttons{};
@@ -193,7 +235,7 @@ struct App {
         if(pressed(controls.brake))key(GLFW_KEY_B);
         if(pressed(controls.reset))key(GLFW_KEY_R);
         if(pressed(controls.pause))key(GLFW_KEY_P);
-        if(pressed(controls.recenter))key(GLFW_KEY_F);
+        if(pressed(controls.recenter))key(paused&&!sim.config().cad_preview?GLFW_KEY_ENTER:GLFW_KEY_F);
         if(pressed("down"))toggle_drive_front();
         if(pressed("up"))key(GLFW_KEY_UP);
         if(pressed("left"))key(GLFW_KEY_LEFT);
@@ -211,7 +253,7 @@ struct App {
           down(controls.grip),down(controls.release)};
         for(size_t i=0;i<buttons.size();i+=2)
           if(!buttons[i]&&!buttons[i+1]){buttons[i]=pad_buttons[i];buttons[i+1]=pad_buttons[i+1];}
-      } else pad=-1;
+      } else {pad=-1;previous_pad={};}
     }
     if(v5 || (v5_usb&&v5_usb->device_present())) {
       if(!keyboard_only) {
@@ -220,7 +262,7 @@ struct App {
         if(pressed(c.brake))key(GLFW_KEY_B);
         if(pressed(c.reset))key(GLFW_KEY_R);
         if(pressed(c.pause))key(GLFW_KEY_P);
-        if(pressed(c.recenter))key(GLFW_KEY_F);
+        if(pressed(c.recenter))key(paused&&!sim.config().cad_preview?GLFW_KEY_ENTER:GLFW_KEY_F);
         if(pressed("down"))toggle_drive_front();
         if(pressed("up"))key(GLFW_KEY_UP);
         if(pressed("left"))key(GLFW_KEY_LEFT);
@@ -243,9 +285,24 @@ struct App {
   }
 };
 App& app(GLFWwindow* w){return *static_cast<App*>(glfwGetWindowUserPointer(w));}
+mjrRect menu_panel_bounds(int width,int height){
+  const int w=std::min(width-48,620),h=390;return {(width-w)/2,(height-h)/2,w,h};
+}
 void key_callback(GLFWwindow* w,int key,int,int action,int){
   if(action!=GLFW_PRESS)return;
   if(key==GLFW_KEY_ESCAPE)glfwSetWindowShouldClose(w,1);else app(w).key(key);
+}
+void menu_click_callback(GLFWwindow* window,int button,int action,int){
+  if(button!=GLFW_MOUSE_BUTTON_LEFT||action!=GLFW_PRESS)return;
+  auto& a=app(window);if(!a.paused||a.show_help||a.show_telemetry||a.sim.config().cad_preview)return;
+  int width,height;glfwGetWindowSize(window,&width,&height);
+  double x,y;glfwGetCursorPos(window,&x,&y);y=height-y;
+  const auto panel=menu_panel_bounds(width,height);
+  const auto inside=[&](mjrRect r){return x>=r.left&&x<=r.left+r.width&&y>=r.bottom&&y<=r.bottom+r.height;};
+  const int half=(panel.width-60)/2;
+  if(inside({panel.left+24,panel.bottom+24,panel.width-48,54}))a.key(GLFW_KEY_ENTER);
+  else if(inside({panel.left+24,panel.bottom+94,half,40}))a.key(GLFW_KEY_F1);
+  else if(inside({panel.left+panel.width-24-half,panel.bottom+94,half,40}))a.key(GLFW_KEY_T);
 }
 void cursor_callback(GLFWwindow* w,double x,double y){
   auto& a=app(w);int width,height;glfwGetWindowSize(w,&width,&height);
@@ -254,10 +311,12 @@ void cursor_callback(GLFWwindow* w,double x,double y){
   const bool left=glfwGetMouseButton(w,GLFW_MOUSE_BUTTON_LEFT)==GLFW_PRESS;
   const bool right=glfwGetMouseButton(w,GLFW_MOUSE_BUTTON_RIGHT)==GLFW_PRESS;
   const bool middle=glfwGetMouseButton(w,GLFW_MOUSE_BUTTON_MIDDLE)==GLFW_PRESS;
+  if(a.paused)return;
   if(!left&&!right&&!middle)return;
   const int action=right?mjMOUSE_MOVE_V:middle?mjMOUSE_ZOOM:mjMOUSE_ROTATE_V;
-  // Dragging the station view enters free orbit; T restores the fixed eye.
-  if(a.view==App::View::Driver)a.view=App::View::Orbit;
+  // Rotating or panning the station view enters free orbit; T restores the fixed
+  // eye. A middle-drag zoom is not a look-around, so it stays in the station view.
+  if(a.view==App::View::Driver&&action!=mjMOUSE_ZOOM)a.view=App::View::Orbit;
   // Camera rotation/panning in explicit world units.
   if(action==mjMOUSE_ROTATE_V){if(a.third_person)a.chase.orbit(dx,dy);else {a.camera.azimuth-=dx*.3;a.camera.elevation=std::clamp(a.camera.elevation-dy*.3,-89.9,-5.0);}}
   else if(action==mjMOUSE_ZOOM){if(a.third_person)a.chase.zoom(dy*.01);else a.camera.distance=std::clamp(a.camera.distance*std::exp(dy*.01),.5,20.0);}
@@ -282,7 +341,7 @@ int main(int argc,char** argv){
   try {
     if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--smoke|--skills] [--driver-view] [--overlap-render] [--high-quality]");
     std::string v5_port,audit_dir;
-    bool smoke_field=false,smoke=false,skills_mode=false,high_quality=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false,native_resolution=false,large_window=false,uncapped=false,station_view=false,overlap_render=false;
+    bool smoke_field=false,smoke=false,smoke_menu=false,skills_mode=false,high_quality=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false,native_resolution=false,large_window=false,uncapped=false,station_view=false,overlap_render=false;
     for(int i=2;i<argc;++i){const std::string arg=argv[i];
       if(arg=="--v5-port"){
         if(++i>=argc)throw std::runtime_error("--v5-port requires the Brain user serial tty; see docs/V5_CONTROLLER.md");
@@ -293,6 +352,7 @@ int main(int argc,char** argv){
         audit_dir=argv[i];
       }
       else if(arg=="--smoke")smoke=true;
+      else if(arg=="--smoke-menu"){smoke=true;smoke_menu=true;}
       else if(arg=="--smoke-field"){smoke=true;smoke_field=true;}
       else if(arg=="--controls")controls_open=true;
       else if(arg=="--telemetry")telemetry_open=true;
@@ -310,6 +370,8 @@ int main(int argc,char** argv){
     auto config=vexsim::load_config(argv[1]);
     if(skills_mode&&config.has_field)config.field=vexsim::override_skills_field(std::move(config.field));
     vexsim::Simulation sim(std::move(config));App a(sim,v5_port);Resources r;a.effects=high_quality;a.low_latency=!overlap_render;if(station_view)a.driver_view();a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
+    a.ready_screen=(!smoke||smoke_menu)&&audit_dir.empty()&&!sim.config().cad_preview;
+    if(a.ready_screen)a.paused=true;
     glfwSetErrorCallback([](int code,const char* message){std::cerr<<"GLFW "<<code<<": "<<message<<'\n';});
     if(!glfwInit())throw std::runtime_error("GLFW initialization failed; run from a macOS desktop session");
     mjcb_time=glfwGetTime;
@@ -328,10 +390,11 @@ int main(int argc,char** argv){
     if(!r.window)throw std::runtime_error("Could not create OpenGL window");
     glfwSetWindowSizeLimits(r.window,760,560,GLFW_DONT_CARE,GLFW_DONT_CARE);
     if(large_window)glfwSetWindowSize(r.window,1600,1000);
-    if(smoke&&controls_open)glfwSetWindowSize(r.window,760,560);
+    if(smoke&&(controls_open||smoke_menu))glfwSetWindowSize(r.window,760,560);
+    const bool smoke_visible=show_smoke||!smoke;
     if(audit_dir.empty()&&(!smoke||show_smoke))glfwFocusWindow(r.window);
     glfwMakeContextCurrent(r.window);glfwSwapInterval(1);glfwSetWindowUserPointer(r.window,&a);
-    glfwSetKeyCallback(r.window,key_callback);glfwSetCursorPosCallback(r.window,cursor_callback);glfwSetScrollCallback(r.window,scroll_callback);
+    glfwSetKeyCallback(r.window,key_callback);glfwSetMouseButtonCallback(r.window,menu_click_callback);glfwSetCursorPosCallback(r.window,cursor_callback);glfwSetScrollCallback(r.window,scroll_callback);
     mjv_makeScene(sim.model(),&r.scene,5000);mjr_makeContext(sim.model(),&r.context,high_quality?mjFONTSCALE_200:mjFONTSCALE_100);
     std::cout<<"INFO: MuJoCo "<<mj_versionString()<<" | "<<sim.config().name<<'\n';
     if(sim.config().has_field){
@@ -401,23 +464,28 @@ int main(int argc,char** argv){
     // step - runs after finish_physics(), so at most one task exists at a time.
     std::unique_ptr<vexsim::FrameWorker> worker;
     if(!serial_physics)worker=std::make_unique<vexsim::FrameWorker>();
-    struct PhysicsFrame {double remainder,seconds;};
+    struct PhysicsFrame {double remainder,seconds,input_age;};
     // Per-frame samples, not just running means: a mean hides the stalls a driver
     // actually feels. The first frames are excluded because they carry one-time
     // texture upload, shader compilation and page-in costs.
-    struct FrameSample {double frame,physics,render,swap,copy,scene,graphics{},state_age{};};
+    struct FrameSample {double frame,physics,render,swap,copy,scene,graphics{},state_age{},input_age{};};
     std::vector<FrameSample> samples;samples.reserve(4096);
     constexpr int warmup_frames=30;
     double physics_total=0,render_total=0,swap_total=0,copy_total=0,scene_total=0;int measured_frames=0;
     double frame_physics=0,frame_render=0,frame_swap=0,frame_copy=0,frame_scene=0;
     int last_scene_width=0,last_scene_height=0,last_width=0,last_height=0;
-    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false;
+    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false;std::array<bool,3> captured_help{};
     while(!glfwWindowShouldClose(r.window)){
       const double now=glfwGetTime(),elapsed=now-previous;previous=now;glfwPollEvents();
       if(a.reset_requested){sim.reset();a.reset_requested=false;a.accumulator=0;a.lag_s=0;a.chase.recenter(sim.state());a.driver.reset(sim.state());}
       // Driver shaping runs on render time, like a 20 ms V5 opcontrol loop does.
       vexsim::Command command=a.input(r.window,std::clamp(elapsed,1e-4,.1));
-      if(smoke)command=sim.state().time_s>.25?vexsim::Command{.4,.15,.05}:vexsim::Command{};
+      // Input age is the delay a driver actually feels: from the moment this
+      // frame's input was read to the moment the first physics step consumes it.
+      // It is not Controller-to-photons, which needs external instrumentation.
+      const auto input_at=std::chrono::steady_clock::now();
+      if(smoke&&(!smoke_menu||!a.ready_screen))command=sim.state().time_s>.25?vexsim::Command{.4,.15,.05}:vexsim::Command{};
+      if(a.ready_screen)command={};
       if(a.skills){
         const bool moving=std::abs(command.forward)>.02||std::abs(command.strafe)>.02||std::abs(command.turn)>.02
           ||std::abs(command.lift)>0||std::abs(command.claw)>0||std::abs(command.intake)>0
@@ -441,7 +509,7 @@ int main(int argc,char** argv){
       int width,height;glfwGetFramebufferSize(r.window,&width,&height);
       frame_physics=frame_render=frame_swap=frame_copy=frame_scene=0;
       auto prepare_scene=[&]{
-        if(a.third_person){a.chase.update(s,elapsed);a.camera=a.chase.view();}
+        if(a.third_person){a.chase.update(s,elapsed);a.chase.avoid_obstructions(sim.model(),sim.render_data(),elapsed);a.camera=a.chase.view();}
         r.scene.flags[mjRND_SHADOW]=a.effects;r.scene.flags[mjRND_REFLECTION]=a.effects;
         if(width>0&&height>0){const double scene_start=glfwGetTime();
           mjv_updateScene(sim.model(),sim.render_data(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
@@ -453,19 +521,22 @@ int main(int argc,char** argv){
       const double remaining=a.accumulator;
       // Timing uses steady_clock rather than glfwGetTime: GLFW's clock is shared
       // mutable state, and this runs off the main thread.
-      auto advance=[&sim,command,paused,single,remaining]{
+      auto advance=[&sim,command,paused,single,remaining,input_at]{
           const auto start=std::chrono::steady_clock::now();double rest=remaining;
+          const double age=std::chrono::duration<double>(start-input_at).count();
           if(single)sim.step(command);
           int catchup=0;
           while(!paused&&rest>=sim.config().timestep_s&&catchup<100){
             sim.step(command);rest-=sim.config().timestep_s;++catchup;
           }
-          return PhysicsFrame{rest,std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count()};
+          return PhysicsFrame{rest,std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count(),age};
         };
       std::future<PhysicsFrame> physics;
+      double frame_input_age=0;
       auto publish_physics=[&](const PhysicsFrame& result){
         a.accumulator=result.remainder;a.lag_s=result.remainder;
         physics_total+=result.seconds;frame_physics+=result.seconds;
+        frame_input_age=result.input_age;
       };
       if(single||(!paused&&remaining>=sim.config().timestep_s)){
         // Latest-state mode has to wait before scene construction, so running
@@ -504,6 +575,8 @@ int main(int argc,char** argv){
         }else mjr_render(viewport,&r.scene,&r.context);
         int ui_width,ui_height;glfwGetWindowSize(r.window,&ui_width,&ui_height);
         ui_width=std::max(1,ui_width);ui_height=std::max(1,ui_height);
+        const int font_scale=50*std::clamp(int(std::lround(2.*width/ui_width)),2,6);
+        if(r.context.fontScale!=font_scale)mjr_changeFont(font_scale,&r.context);
         auto ui_pixels=[&](mjrRect bounds){return mjrRect{bounds.left*width/ui_width,bounds.bottom*height/ui_height,
           bounds.width*width/ui_width,bounds.height*height/ui_height};};
         auto card=[&](mjrRect bounds,const char* text,std::array<float,3> accent={.12f,.66f,.94f}){
@@ -553,55 +626,67 @@ int main(int argc,char** argv){
           card({ui_width-304,ui_height-344,286,128},loading,{.18f,.55f,.98f});
         }
         const bool focused=glfwGetWindowAttrib(r.window,GLFW_FOCUSED);
-        std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [O] CAMERA   [P] PAUSE   [R] RESET\n%s  |  %s  |  Practice placements %d%s%s",
+        std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [O] CAMERA: %s   [P] PAUSE   [R] RESET\n%s  |  %s  |  Practice placements %d%s%s",
+          a.view_name(),
           focused?"Click / drag to look around":"Click simulator window to drive",a.native_resolution?"Native scene resolution":a.effects?"Detailed lighting":"Balanced graphics",s.field.scored,
           now<a.notice_until?"\n":"",now<a.notice_until?a.notice.c_str():"");
-        card({18,18,ui_width-36,now<a.notice_until?72:54},footer,{.96f,.69f,.13f});
+        card({18,18,ui_width-36,now<a.notice_until?82:56},footer,{.96f,.69f,.13f});
         if(a.show_help) {
+          if(smoke&&controls_open)a.help_page=std::min(2,int(s.time_s/2));
           const auto& drive=sim.config().drive_keys;const auto& keys=sim.config().mechanism_keys;
-          char help[1800];
-          if(!a.help_field_page)std::snprintf(help,sizeof(help),
-            "DRIVE + MECHANISMS                 [TAB] FIELD / CAMERA\n\n"
-            "[%c/%c] Forward      [%c/%c] Strafe      [%c/%c] Turn\n"
-            "[%c/%c] Lift         [%c] Parallel       [%c] Perpendicular\n"
-            "[%c+%c] Match-load   [%c] Intake         [%c] Eject\n\n"
-            "V5 CONTROLLER - DIRECT USB\n"
+          char help[600];
+          if(a.help_page==0)std::snprintf(help,sizeof(help),
+            "01 / DRIVE + ROBOT     [Tab] Next     [F1] Close\n\n"
+            "KEYBOARD\n"
+            "[%c/%c] Drive  [%c/%c] Strafe  [%c/%c] Turn\n"
+            "[%c/%c] Lift   [%c/%c] Wrist   [%c/%c] Intake/eject\n"
+            "[%c+%c] Match-loading wrist angle\n\n"
+            "V5 CONTROLLER / DIRECT USB\n"
+            "Left stick: drive   Right stick: turn\n"
             "[R1/R2] Lift   [L1] Parallel   [L2] Perpendicular\n"
-            "[L1+L2] Match-load   [Y] Intake   [B] Eject\n"
-            "[Down] Toggle claw-front / intake-front driving\n\n"
-            "PIN PICKUP\n"
-            "1  Lift fully down     2  Wrist vertical     3  Feed end-first\n"
-            "Claw capacity: one Pin + one Cup.  Raise partly before L1.",
+            "[L1+L2] Match-load angle   [Y/B] Intake/eject\n\n"
+            "[Down] Switch claw-front / intake-front driving",
             drive[0],drive[1],drive[2],drive[3],drive[4],drive[5],
-            keys[0],keys[1],keys[2],keys[3],keys[2],keys[3],keys[4],keys[5]);
+            keys[0],keys[1],keys[2],keys[3],keys[4],keys[5],keys[2],keys[3]);
+          else if(a.help_page==1)std::snprintf(help,sizeof(help),
+            "02 / PICKUP + LOADING  [Tab] Next     [F1] Close\n\n"
+            "PICK UP A PIN\n"
+            "Lift down. Wrist perpendicular. Feed end-first.\n"
+            "Cups approach the claw side, not the floor belt.\n"
+            "Carry one Pin + one Cup. Raise partly before L1.\n\n"
+            "MATCH LOAD / D-PAD OR KEYBOARD ARROWS\n"
+            "[Up] Add nearest   [Left] Height   [Right] Type\n"
+            "[1-4] Choose Loader   [5-8] Raise/lower Loader\n"
+            "[M] Pin/Cup   [,] Flip next load\n"
+            "Clear the chute before adding another piece.\n"
+            "Skills uses red Loaders only. Stock is finite.");
           else std::snprintf(help,sizeof(help),
-            "FIELD + CAMERA                       [TAB] ROBOT CONTROLS\n\n"
-            "[1-4] Add match load     [5-8] Raise / lower Loader\n"
-            "[M] Pin / Cup            [,] Flip next piece\n"
-            "Stock  RED %d Pin / %d Cup    BLUE %d Pin / %d Cup\n\n"
-            "Loaders  %3.0f%%  %3.0f%%  %3.0f%%  %3.0f%%\n"
-            "Toggles  %+4.0f  %+4.0f  %+4.0f  %+4.0f deg\n\n"
-            "[O] Cycle POV   [T] Driver   [F] Follow   [C] Orbit\n"
-            "Mouse drag look   Right drag pan   Scroll zoom\n\n"
-            "[P] Pause   [N] Step   [R] Reset   [B] Brake / coast\n"
-            "[F2] Input   [F3] Lighting   [F5] Resolution   [F6] Response\n"
-            "[V] Collision shapes   [F4] Telemetry\n"
-            "Placement count is a practice diagnostic, not official scoring.",
-            sim.match_stock(0,false),sim.match_stock(0,true),sim.match_stock(2,false),sim.match_stock(2,true),
-            s.field.loader_height_m[0]/.2185*100,s.field.loader_height_m[1]/.2185*100,
-            s.field.loader_height_m[2]/.2185*100,s.field.loader_height_m[3]/.2185*100,
-            s.field.toggle_angle_deg[0],s.field.toggle_angle_deg[1],s.field.toggle_angle_deg[2],s.field.toggle_angle_deg[3]);
-          card({18,90,std::min(ui_width-36,760),ui_height-200},help,
-            a.help_field_page?std::array<float,3>{.18f,.55f,.98f}:std::array<float,3>{.92f,.24f,.32f});
+            "03 / VIEW + SESSION   [Tab] Next     [F1] Close\n\n"
+            "[O] Cycle Follow / Driver / Overhead / Orbit\n"
+            "[T] Driver POV   [F] Follow   [C] Orbit\n"
+            "Mouse: drag to look, right-drag to pan, scroll zoom\n\n"
+            "[P/Space] Pause   [N] Step   [R] Reset\n"
+            "[B] Brake/coast   [F2] Auto/keyboard input\n"
+            "[F3] Lighting   [F5] Resolution   [F6] Response\n"
+            "[F4] Telemetry   [V] Collision shapes\n\n"
+            "Placements are practice diagnostics.\n"
+            "Real mass, friction and grip calibration pending.");
+          if(std::string(help).size()>=500)throw std::runtime_error("Controls page exceeds the renderer text limit");
+          card({18,104,std::min(ui_width-36,760),ui_height-218},help,
+            a.help_page==1?std::array<float,3>{.18f,.55f,.98f}:std::array<float,3>{.20f,.83f,.67f});
+          if(smoke&&controls_open&&s.time_s>=2*a.help_page+1&&!captured_help[a.help_page]){
+            const auto path="/private/tmp/vex-sim-help-"+std::to_string(a.help_page+1)+".ppm";
+            save_frame(r.context,width,height,path.c_str());captured_help[a.help_page]=true;
+          }
         }
         if(a.show_telemetry) {
-          char details[1400];
+          char details[600];
           std::snprintf(details,sizeof(details),
             "TELEMETRY  (F4 closes)\n"
-            "Ground truth X %+.3f m   Y %+.3f m\n"
+            "Position %+.3f / %+.3f m\n"
             "Heading %.1f deg   Speed %.2f m/s\n"
-            "Robot estimate X %+.3f m   Y %+.3f m\n"
-            "Odom. error %.3f m   IMU %.1f deg\n"
+            "Odometry %+.3f / %+.3f m\n"
+            "Error %.3f m   IMU %.1f deg\n"
             "Wheel          RPM       Volts     Load N\n"
             "Front left    %7.1f    %5.2f     %5.1f\n"
             "Front right   %7.1f    %5.2f     %5.1f\n"
@@ -609,8 +694,8 @@ int main(int argc,char** argv){
             "Rear right    %7.1f    %5.2f     %5.1f\n"
             "Physics %.0f Hz   Control %.0f Hz\n"
             "Backlog %.3f s   Contacts %d\n"
-            "Practice zone count %d / %d objects\n"
-            "Mass / friction calibration pending",
+            "Placements %d / %d objects\n"
+            "Calibration pending",
             s.x_m,s.y_m,s.heading_rad*180/vexsim::pi,std::hypot(s.vx_m_s,s.vy_m_s),
             s.odometry.x_m+sim.config().start_x_m,s.odometry.y_m+sim.config().start_y_m,
             s.odometry.error_m,s.imu.rotation_deg,
@@ -619,12 +704,48 @@ int main(int argc,char** argv){
             s.wheels[2].encoder_rpm,s.wheels[2].voltage_v,s.wheels[2].load_n,
             s.wheels[3].encoder_rpm,s.wheels[3].voltage_v,s.wheels[3].load_n,
             1/sim.config().timestep_s,1/sim.config().control_period_s,a.lag_s,visible_contacts,s.field.scored,s.field.pieces);
-          card({18,90,std::min(ui_width-36,620),ui_height-200},details,{.19f,.82f,.72f});
+          card({18,104,std::min(ui_width-36,620),ui_height-218},details,{.19f,.82f,.72f});
+        }
+        if(a.paused&&!sim.config().cad_preview&&!a.show_help&&!a.show_telemetry){
+          const auto panel=menu_panel_bounds(ui_width,ui_height);
+          mjr_rectangle({0,0,width,height},.008f,.012f,.022f,.55f);
+          mjr_rectangle(ui_pixels(panel),.018f,.027f,.046f,.97f);
+          mjr_rectangle(ui_pixels({panel.left,panel.bottom+panel.height-5,panel.width,5}),.16f,.82f,.62f,1);
+          auto label=[&](mjrRect rect,int font,const char* value,std::array<float,3> background,std::array<float,3> foreground){
+            mjr_label(ui_pixels(rect),font,value,background[0],background[1],background[2],1,
+              foreground[0],foreground[1],foreground[2],&r.context);
+          };
+          label({panel.left+24,panel.bottom+340,panel.width-48,28},mjFONT_NORMAL,
+            "1516X  /  DRIVER STATION",{.018f,.027f,.046f},{.30f,.84f,.70f});
+          label({panel.left+24,panel.bottom+272,panel.width-48,62},mjFONT_BIG,
+            a.ready_screen?"OVERRIDE":"PAUSED",{.018f,.027f,.046f},{.96f,.97f,.99f});
+          label({panel.left+24,panel.bottom+239,panel.width-48,27},mjFONT_NORMAL,
+            a.skills?"DRIVER SKILLS  /  60 SECONDS":"FREE PRACTICE  /  UNTIL YOU STOP",
+            {.018f,.027f,.046f},{.62f,.70f,.82f});
+          std::string input_label=std::string("INPUT  /  ")+a.input_source();
+          label({panel.left+24,panel.bottom+183,panel.width-48,32},mjFONT_NORMAL,
+            input_label.c_str(),{.045f,.066f,.094f},{.88f,.92f,.99f});
+          label({panel.left+24,panel.bottom+151,panel.width-48,28},mjFONT_NORMAL,
+            "STICKS DRIVE  /  R1-R2 LIFT  /  Y-B INTAKE",{.045f,.066f,.094f},{.76f,.83f,.92f});
+          const int half=(panel.width-60)/2;
+          label({panel.left+24,panel.bottom+94,half,40},mjFONT_NORMAL,
+            "F1  /  CONTROLS",{.066f,.096f,.137f},{.94f,.96f,.99f});
+          label({panel.left+panel.width-24-half,panel.bottom+94,half,40},mjFONT_NORMAL,
+            "T  /  DRIVER POV",{.066f,.096f,.137f},{.94f,.96f,.99f});
+          label({panel.left+24,panel.bottom+24,panel.width-48,54},mjFONT_BIG,
+            a.ready_screen?"ENTER / A   START DRIVING":"ENTER / A   RESUME DRIVING",
+            {.13f,.64f,.51f},{.98f,.99f,.99f});
         }
         frame_render=frame_scene+glfwGetTime()-render_start;render_total+=frame_render;++measured_frames;
         // Every smoke assertion below reads live simulation state or drives the
         // keyboard, so the physics task is joined before any of them run.
         if(smoke&&(s.time_s>=6||sim.config().cad_preview))finish_physics();
+        if(smoke_menu&&a.ready_screen&&measured_frames>=30){
+          save_frame(r.context,width,height,"/private/tmp/vex-sim-menu.ppm");
+          if(sim.ticks()!=0||!a.paused)throw std::runtime_error("ready screen advanced physics before Start");
+          a.key(GLFW_KEY_ENTER);
+          if(a.paused||a.ready_screen)throw std::runtime_error("Enter did not start the drive session");
+        }
         if(smoke&&sim.config().cad_preview&&now-smoke_start>=2){
           save_frame(r.context,width,height,"/private/tmp/vex-sim-smoke.ppm");
           a.key(GLFW_KEY_P);a.key(GLFW_KEY_N);
@@ -656,7 +777,29 @@ int main(int argc,char** argv){
           if(a.show_help!=before_help)throw std::runtime_error("F1 help did not close");
           const bool before_effects=a.effects;a.key(GLFW_KEY_F3);
           if(a.effects==before_effects)throw std::runtime_error("F3 effects toggle failure");
-          a.key(GLFW_KEY_F3);
+          // Shadows and reflections have to survive being switched on and off in
+          // both of the views a driver actually practises from, and neither the
+          // toggle nor the re-render may touch the physics clock.
+          {
+            const auto effects_ticks=sim.ticks();
+            a.key(GLFW_KEY_F);
+            for(int view_case=0;view_case<2;++view_case){
+              if(view_case==1){a.key(GLFW_KEY_O);a.key(GLFW_KEY_O);   // Follow -> Driver -> Overhead
+                if(a.view!=App::View::Overhead)throw std::runtime_error("effects check did not reach the overhead view");}
+              for(bool on:{true,false}){
+                a.effects=on;
+                r.scene.flags[mjRND_SHADOW]=a.effects;r.scene.flags[mjRND_REFLECTION]=a.effects;
+                mjv_updateScene(sim.model(),sim.render_data(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
+                if(r.scene.ngeom<=0)throw std::runtime_error("effects toggle emptied the scene");
+                if(r.scene.flags[mjRND_SHADOW]!=on||r.scene.flags[mjRND_REFLECTION]!=on)
+                  throw std::runtime_error("scene did not take the shadow/reflection state");
+              }
+            }
+            if(sim.ticks()!=effects_ticks)throw std::runtime_error("effects toggles changed the physics clock");
+            a.key(GLFW_KEY_F);
+          }
+          a.effects=before_effects;   // the sweep above already left it off
+          if(a.effects!=before_effects)throw std::runtime_error("effects state was not restored");
           const bool before_resolution=a.native_resolution;a.key(GLFW_KEY_F5);
           if(a.native_resolution==before_resolution)throw std::runtime_error("F5 scene resolution toggle failure");
           a.key(GLFW_KEY_F5);
@@ -673,7 +816,39 @@ int main(int argc,char** argv){
             a.key(GLFW_KEY_O);
             if(a.view!=App::View::Follow||!a.third_person)throw std::runtime_error("follow camera cycle failure");
           }
+          // The next press has to be predictable from every entry point, not
+          // just from Follow: after a direct F recenter, after a C field orbit,
+          // after T, and after a mouse pan that dropped the view into Orbit.
+          a.key(GLFW_KEY_F);a.key(GLFW_KEY_O);
+          if(a.view!=App::View::Driver)throw std::runtime_error("O after F did not reach the station view");
+          a.key(GLFW_KEY_C);
+          if(a.view!=App::View::Orbit||a.third_person)throw std::runtime_error("C did not enter field orbit");
+          a.key(GLFW_KEY_O);
+          if(a.view!=App::View::Follow||!a.third_person)throw std::runtime_error("O after C did not return to follow");
+          a.key(GLFW_KEY_T);
+          if(a.view!=App::View::Driver)throw std::runtime_error("T did not select the station view");
+          a.view=App::View::Orbit;a.third_person=false;   // what a mouse pan leaves behind
+          a.key(GLFW_KEY_O);
+          if(a.view!=App::View::Follow)throw std::runtime_error("O after a mouse pan did not return to follow");
+          // Orbit framing survives a full cycle away and back.
+          a.key(GLFW_KEY_C);a.camera.azimuth=33;a.camera.distance=2.5;a.camera.lookat[0]=.75;
+          for(int press=0;press<4;++press)a.key(GLFW_KEY_O);   // Follow, Driver, Overhead, Orbit
+          if(a.view!=App::View::Orbit)throw std::runtime_error("cycle did not come back to orbit");
+          if(std::abs(a.camera.azimuth-33)>1e-9||std::abs(a.camera.distance-2.5)>1e-9||
+             std::abs(a.camera.lookat[0]-.75)>1e-9)throw std::runtime_error("orbit framing was not preserved across the cycle");
+          a.key(GLFW_KEY_F);
+          if(std::string(a.view_name())!="FOLLOW")throw std::runtime_error("the HUD camera name does not follow the view");
           if(sim.ticks()!=camera_ticks)throw std::runtime_error("camera changed physics clock");
+          // Focus loss and a controller disappearing both have to read neutral,
+          // and both have to drop the edge state they leave behind.
+          a.previous_pad.buttons[0]=GLFW_PRESS;a.previous_v5.connected=true;
+          const auto stale=a.input(r.window,1.0/60);
+          if(!smoke_visible){
+            if(stale.forward!=0||stale.strafe!=0||stale.turn!=0||stale.lift!=0||stale.intake!=0)
+              throw std::runtime_error("an unfocused window did not read neutral");
+            if(a.previous_pad.buttons[0]==GLFW_PRESS||a.previous_v5.connected)
+              throw std::runtime_error("stale controller edge state survived focus loss");
+          }
           const bool before_input_mode=a.keyboard_only;a.key(GLFW_KEY_F2);
           if(a.keyboard_only==before_input_mode)throw std::runtime_error("F2 input-mode smoke failure");
           a.key(GLFW_KEY_F2);
@@ -708,7 +883,7 @@ int main(int argc,char** argv){
       // once the one-time startup costs are behind us.
       if(measured_frames>warmup_frames)
         samples.push_back({glfwGetTime()-now,frame_physics,frame_render,frame_swap,frame_copy,frame_scene,0,
-          sim.state().time_s-s.time_s});
+          sim.state().time_s-s.time_s,frame_input_age});
       ++frames;if(now-fps_start>=.5){a.fps=frames/(now-fps_start);frames=0;fps_start=now;}
       if(width==0||height==0)glfwWaitEventsTimeout(.01);
       else if(!smoke&&!uncapped){
@@ -744,7 +919,8 @@ int main(int argc,char** argv){
         {"frame",&FrameSample::frame},{"physics",&FrameSample::physics},
         {"graphics (render+swap)",&FrameSample::graphics},
         {"  render",&FrameSample::render},{"  of which scene update",&FrameSample::scene},
-        {"  swap",&FrameSample::swap},{"copy",&FrameSample::copy},{"simulation state age",&FrameSample::state_age}};
+        {"  swap",&FrameSample::swap},{"copy",&FrameSample::copy},{"simulation state age",&FrameSample::state_age},
+        {"input age (read to first step)",&FrameSample::input_age}};
       for(const auto& [name,field]:fields)
         std::cout<<"  "<<name<<": median="<<quantile(field,.5)<<" p95="<<quantile(field,.95)
           <<" p99="<<quantile(field,.99)<<" max="<<quantile(field,1.)<<"\n";

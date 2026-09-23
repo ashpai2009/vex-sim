@@ -91,6 +91,10 @@ void Config::validate() const {
     if(!std::isfinite(hold.settle_s)||hold.settle_s<0||hold.settle_s>5)
       throw std::runtime_error("heading hold settle_s must be in [0, 5]");
   }
+  for(double v:{camera.min_distance_m,camera.clearance_m})
+    if(!std::isfinite(v)||v<0||v>5)throw std::runtime_error("camera min_distance_m and clearance_m must be finite and within 0..5 m");
+  if(camera.min_distance_m>camera.distance_m)
+    throw std::runtime_error("camera.min_distance_m cannot exceed the resting camera.distance_m");
   if(controls.device!="auto"&&controls.device!="keyboard"&&controls.device!="gamepad")
     throw std::runtime_error("controls.device must be auto, keyboard or gamepad");
   for(const auto* binding:{&controls.forward,&controls.strafe,&controls.turn}){
@@ -108,10 +112,15 @@ void Config::validate() const {
     throw std::runtime_error("driver keys must be unique uppercase A-Z characters");
   for (int key : mechanism_keys) if (key < 'A' || key > 'Z' || !keys.insert(key).second)
     throw std::runtime_error("mechanism keys must be unique uppercase A-Z characters and must not repeat a drive key");
-  for(int key:drive_keys)if(std::string("PNRBCOFV").find(static_cast<char>(key))!=std::string::npos)
-    throw std::runtime_error("drive_keys conflicts with a reserved app control: P,N,R,B,C,O,F,V");
-  for(int key:mechanism_keys)if(std::string("PNRBCOFV").find(static_cast<char>(key))!=std::string::npos)
-    throw std::runtime_error("mechanism_keys conflicts with a reserved app control: P,N,R,B,C,O,F,V");
+  // T selects the driver station camera and M switches the match-load type, so
+  // both belong in this list beside pause, step, reset, brake, the camera keys
+  // and the collision-shape toggle. A profile that bound a mechanism to either
+  // used to shadow the app control silently.
+  static constexpr const char* reserved_keys="PNRBCOFVTM";
+  for(int key:drive_keys)if(std::string(reserved_keys).find(static_cast<char>(key))!=std::string::npos)
+    throw std::runtime_error("drive_keys conflicts with a reserved app control: P,N,R,B,C,O,F,V,T,M");
+  for(int key:mechanism_keys)if(std::string(reserved_keys).find(static_cast<char>(key))!=std::string::npos)
+    throw std::runtime_error("mechanism_keys conflicts with a reserved app control: P,N,R,B,C,O,F,V,T,M");
   for(size_t i=0;i<3;++i){
     const double limit=(i==0?width_m:i==1?length_m:height_m);
     if(!std::isfinite(com_offset_m[i])||std::abs(com_offset_m[i])>limit)
@@ -391,6 +400,12 @@ Config load_config(const std::filesystem::path& path) {
       c.camera.target_height_m=v.value("target_height_m",c.camera.target_height_m);
       c.camera.lookahead_m=v.value("lookahead_m",c.camera.lookahead_m);
       c.camera.smoothing_s=v.value("smoothing_s",c.camera.smoothing_s);
+      if(v.contains("avoid_obstructions")){
+        if(!v.at("avoid_obstructions").is_boolean())throw std::runtime_error("camera.avoid_obstructions must be a boolean");
+        c.camera.avoid_obstructions=v.at("avoid_obstructions").get<bool>();
+      }
+      c.camera.min_distance_m=v.value("min_distance_m",c.camera.min_distance_m);
+      c.camera.clearance_m=v.value("clearance_m",c.camera.clearance_m);
     }
     if (c.name.empty() || c.name.size() > 80) throw std::runtime_error("name must contain 1..80 characters");
 #define GET(key) c.key = j.at(#key).get<double>()

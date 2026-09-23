@@ -39,8 +39,41 @@ class ChaseCamera {
     initialized_=true;
   }
   const mjvCamera& view() const { return camera_; }
+  // Keep the eye on the robot's side of whatever is between them. MuJoCo's free
+  // camera is defined by lookat plus azimuth/elevation/distance, so the only
+  // thing to solve for is the distance: cast from the target out along the eye
+  // direction and stop short of the first thing the ray hits. Static field
+  // geometry and the robot's own bodies both count, because a camera inside a
+  // lift tower is as useless as one inside a wall.
+  // elapsed_s eases the eye back out once the obstruction clears. Moving in is
+  // immediate, because a late pull-in shows the inside of a wall; moving out is
+  // smoothed, because an instant snap back is what makes a chase camera jumpy.
+  void avoid_obstructions(const mjModel* model, mjData* data, double elapsed_s=0) {
+    if(!settings_.avoid_obstructions||!model||!data)return;
+    const double azimuth=camera_.azimuth*pi/180,elevation=camera_.elevation*pi/180;
+    // Direction from the target towards the eye, matching MuJoCo's convention.
+    const mjtNum towards_eye[3]{-std::cos(elevation)*std::cos(azimuth),
+                                -std::cos(elevation)*std::sin(azimuth),
+                                -std::sin(elevation)};
+    const mjtNum from[3]{camera_.lookat[0],camera_.lookat[1],camera_.lookat[2]};
+    int hit=-1;
+    const double range=mj_ray(model,data,from,towards_eye,nullptr,1,-1,&hit);
+    double wanted=settings_.distance_m;
+    if(hit>=0&&range>0&&range<wanted+settings_.clearance_m)
+      wanted=std::max(settings_.min_distance_m,range-settings_.clearance_m);
+    if(elapsed_s>0&&wanted>distance_){
+      const double alpha=-std::expm1(-elapsed_s/std::max(settings_.smoothing_s,1e-6));
+      wanted=distance_+(wanted-distance_)*alpha;
+    }
+    distance_=wanted;
+    camera_.distance=wanted;
+    obstructed_=hit>=0&&wanted<settings_.distance_m-1e-9;
+  }
+  bool obstructed() const { return obstructed_; }
  private:
+  bool obstructed_{};
   CameraConfig settings_;
+  double distance_{settings_.distance_m};
   mjvCamera camera_{};
   double yaw_offset_deg_{};
   bool initialized_{};

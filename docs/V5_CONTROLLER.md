@@ -14,6 +14,7 @@ The simulator automatically reads the Controller's USB joystick interface. The H
 |---|---|
 | Left stick | Robot-relative translation |
 | Right X | Turn; rightward stick turns clockwise in the 1516X profile |
+| A | Start or resume from the ready/pause screen; recenter the follow camera while driving |
 | Down | Toggle the drive front between the claw and floor-intake sides |
 | Up | Introduce the selected Match Load at the nearest eligible Loader |
 | Left | Raise/lower the nearest eligible Loader |

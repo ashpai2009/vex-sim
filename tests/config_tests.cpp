@@ -23,6 +23,12 @@ int main(int argc, char** argv) {
     rejects([](auto& v) { v.control_period_s = 0.009; });
     rejects([](auto& v) { v.drive_keys[1] = v.drive_keys[0]; });
     rejects([](auto& v) { v.drive_keys[0] = 'R'; });
+    // T selects the station camera and M switches the match-load type, so a
+    // profile must not be able to bind either to a drive or mechanism control.
+    rejects([](auto& v) { v.drive_keys[0] = 'T'; });
+    rejects([](auto& v) { v.mechanism_keys[0] = 'T'; });
+    rejects([](auto& v) { v.drive_keys[0] = 'M'; });
+    rejects([](auto& v) { v.mechanism_keys[0] = 'M'; });
     rejects([](auto& v) { for(auto& w:v.wheels)w.drive_angle_deg=0; });
     rejects([](auto& v) { v.com_offset_m[2] = v.height_m*1.01; });
     rejects([](auto& v) { v.com_offset_m[0] = std::numeric_limits<double>::infinity(); });

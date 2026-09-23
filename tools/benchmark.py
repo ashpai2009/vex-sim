@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-METRICS = ('frame', 'graphics (render+swap)', 'physics', 'copy')
+METRICS = ('frame', 'graphics (render+swap)', 'physics', 'copy', 'input age (read to first step)')
 ROW = re.compile(r'^\s{2,}(.+?):\s*median=([\d.]+)\s+p95=([\d.]+)\s+p99=([\d.]+)\s+max=([\d.]+)')
 
 

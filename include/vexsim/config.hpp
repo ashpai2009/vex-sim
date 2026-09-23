@@ -12,6 +12,12 @@ struct WheelConfig {
 struct CameraConfig {
   double distance_m{1.15}, elevation_deg{-20}, target_height_m{0.07};
   double lookahead_m{0.12}, smoothing_s{0.08};
+  // Pull the chase eye in when a wall or a mechanism would come between it and
+  // the robot, instead of letting the view pass through the obstruction. The
+  // eye never comes closer than min_distance_m, so it degrades to a tight
+  // third-person shot rather than snapping inside the chassis.
+  bool avoid_obstructions{true};
+  double min_distance_m{0.45}, clearance_m{0.08};
 };
 struct MotorConfig {
   std::string name, assignment;   // assignment: wheel0..wheel3, or a mechanism name.

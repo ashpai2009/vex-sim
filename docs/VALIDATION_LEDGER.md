@@ -146,3 +146,9 @@ The 1516X practice profile now uses movement and turn curve exponents 1.5 and 1.
 ## Loose-piece contact checks — September 22
 
 New field regressions bracket the modelled Pin toppling threshold between 12° and 13°, matching its tip-support geometry. A fallen Pin rests on its middle flange at 38.70 mm centre height with both narrow ends clear. Axial rays confirm a Cup remains hollow upright, inverted and on its side. After a 3.5 m/s strike at the perimeter, a Pin and Cup remain inside the wall and settle; peak Cup/Pin height was 85 mm. Contact alone seats a Pin 83.15 mm above a Cup centre, adds a second Pin/Cup at about 165 mm spacing, and lets a lifted Pin separate while the Cup moves about 1.4 mm. These are simulator consistency checks; physical materials still need calibration.
+
+## Driver interface and camera — September 22
+
+The full-CAD minimum-window smoke renders a ready screen with a clear Start action, mode and input status. It asserts that the physics clock stays at zero until Enter starts the session, then drives, pauses, steps and resets. Controller A follows the same start/resume path and retains its follow-camera recenter action during driving; clickable controls and Driver POV actions use the same callbacks. Help is split into drive, pickup/loading and view/session pages. All three 760×560 framebuffer captures fit within the renderer's 500-character text limit.
+
+The follow camera now brings its eye inside obstructing walls/mechanisms and eases back out; native camera tests cover a field corner, an unobstructed view and return smoothing. Field orbit remembers user framing across POV cycles. Focus loss or gamepad disconnect clears held inputs and button-edge state. The smoke reports command-read-to-first-physics-step age as a software timing measure, not physical Controller-to-display latency.

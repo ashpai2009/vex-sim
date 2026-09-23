@@ -38,6 +38,48 @@ int main(int argc,char** argv){
     require(std::abs(std::remainder(chase.view().azimuth-robot.heading_rad*180/pi-90,360))<1e-8,"recenter clears orbit yaw offset");
     chase.zoom(-100);require(chase.view().distance>.0,"existing view remains valid before update");
     chase.update(robot,.1);require(chase.view().distance>=.4,"zoom has near bound");
-    std::cout<<"PASS: third-person framing, heading follow, yaw wrap, smoothing, orbit/recenter and zoom\n";
+    // Obstruction response: driven into the corner with the camera looking out
+    // through the perimeter, the eye has to come in rather than sit outside the
+    // field. Opting out has to restore the resting distance exactly.
+    {
+      const double side=sim.config().field_side_m/2;
+      CameraConfig near_wall;State cornered;
+      cornered.x_m=side-.15;cornered.y_m=side-.15;cornered.heading_rad=radians(45);
+      ChaseCamera avoiding(near_wall);avoiding.recenter(cornered);
+      avoiding.avoid_obstructions(sim.model(),sim.render_data());
+      const double pulled=avoiding.view().distance;
+      CameraConfig ignoring=near_wall;ignoring.avoid_obstructions=false;
+      ChaseCamera through(ignoring);through.recenter(cornered);
+      through.avoid_obstructions(sim.model(),sim.render_data());
+      std::cout<<"  Cornered chase distance "<<pulled<<" m against a resting "
+               <<near_wall.distance_m<<" m; opted out "<<through.view().distance<<" m\n";
+      require(std::abs(through.view().distance-ignoring.distance_m)<1e-12,"opting out leaves the resting distance alone");
+      require(pulled<=near_wall.distance_m+1e-12,"the obstruction response never pushes the eye further out");
+      require(pulled>=near_wall.min_distance_m-1e-12,"the eye never goes closer than the floor");
+      require(pulled<near_wall.distance_m,"a robot in the corner pulls the eye in off the perimeter");
+      require(avoiding.obstructed(),"the camera reports that it was obstructed");
+      // Out in the open there is nothing to hit, so nothing should change. The
+      // middle of the field is not open on the Override preset: the centre Goal
+      // stands there, and the chase target would sit inside it.
+      State open;open.z_m=.11;open.x_m=.30;open.y_m=.30;
+      ChaseCamera clear(near_wall);clear.recenter(open);
+      clear.avoid_obstructions(sim.model(),sim.render_data());
+      require(std::abs(clear.view().distance-near_wall.distance_m)<1e-12,"an unobstructed view keeps its resting distance");
+      require(!clear.obstructed(),"an unobstructed view does not claim to be obstructed");
+      // Pulling in is immediate; easing back out is smoothed, so the eye must
+      // still be short of its resting distance one frame after the wall clears.
+      ChaseCamera easing(near_wall);easing.recenter(cornered);
+      easing.avoid_obstructions(sim.model(),sim.render_data(),1.0/60);
+      const double tight=easing.view().distance;
+      easing.recenter(open);easing.update(open,1.0/60);
+      easing.avoid_obstructions(sim.model(),sim.render_data(),1.0/60);
+      const double one_frame=easing.view().distance;
+      std::cout<<"  Easing out: "<<tight<<" m obstructed, "<<one_frame<<" m one frame later\n";
+      require(one_frame>tight,"the eye starts moving back out once the view clears");
+      require(one_frame<near_wall.distance_m,"it does not snap back in a single frame");
+      for(int frame=0;frame<120;++frame)easing.avoid_obstructions(sim.model(),sim.render_data(),1.0/60);
+      require(std::abs(easing.view().distance-near_wall.distance_m)<1e-6,"it settles back at the resting distance");
+    }
+    std::cout<<"PASS: third-person framing, heading follow, yaw wrap, smoothing, orbit/recenter, zoom and obstruction response\n";
   }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
