@@ -936,6 +936,7 @@
     "coupled_intakes": true,
     "_turn_note": "Simulator positive yaw is counterclockwise. Right stick toward the right must turn clockwise; invert positive stick X for this coordinate convention."
   },
+  "camera": {"avoid_obstructions": false},
   "field_file": "field.json",
   "start_x_m": 0.0,
   "start_y_m": -1.2,
