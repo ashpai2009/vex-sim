@@ -262,8 +262,10 @@ std::string field_mjcf(const Field& field) {
   for (const auto& s : field.structures) {
     if(s.shape=="override_goal"||s.shape=="override_loader"){
       if(s.shape=="override_loader"){
+        // The moving chute sits 6 mm inboard of its fixed perimeter bracket;
+        // without this clearance it contacts the wall and cannot rise.
         x<<"<body name='"<<s.name<<"_mount' pos='"<<s.position_m[0]<<' '<<s.position_m[1]<<' '<<s.position_m[2]<<"' euler='0 0 "<<s.heading_deg*pi/180
-         <<"'>"<<override_loader_mount()<<"<body name='"<<s.name<<"'><joint name='"<<s.name<<"_slide' type='slide' axis='0 0 1' range='0 .2185' damping='5'/>"
+         <<"'>"<<override_loader_mount()<<"<body name='"<<s.name<<"' pos='0 .006 0'><joint name='"<<s.name<<"_slide' type='slide' axis='0 0 1' range='0 .2185' damping='5'/>"
          <<"<inertial pos='0 0 .22' mass='.3' diaginertia='.003 .003 .0004'/>"<<override_structure(s)<<"</body></body>";continue;
       }
       x<<"<body name='"<<s.name<<"' pos='"<<s.position_m[0]<<' '<<s.position_m[1]<<' '<<s.position_m[2]
