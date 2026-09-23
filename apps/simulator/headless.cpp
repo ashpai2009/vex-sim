@@ -336,8 +336,12 @@ int main(int argc, char** argv) {
       const int body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(target)).c_str());
       const auto* pin=sim.data()->xpos+3*body;
       const double offset=std::hypot(pin[0]-score_goal_position[0],pin[1]-score_goal_position[1]);
-      if(offset>.025||pin[2]<score_goal_position[2]+score_goal->size_m[2]+.003||
-         std::abs(sim.data()->xmat[9*body+8])<.95||score_goal_support<.02)
+      const double seat_height=pin[2]-score_goal_position[2]-score_goal->size_m[2];
+      const int free_dof=sim.model()->jnt_dofadr[sim.model()->body_jntadr[body]];
+      if(offset>.025||seat_height<.003||seat_height>.04||
+         std::abs(sim.data()->xmat[9*body+8])<.95||
+         std::abs(sim.data()->qvel[free_dof+2])>.05||score_goal_support<.02||
+         sim.data()->warning[mjWARN_BADQACC].number>0)
         throw std::runtime_error("score-route settlement: offset="+std::to_string(offset)+" height="+std::to_string(pin[2])+" upright="+std::to_string(sim.data()->xmat[9*body+8])+" support="+std::to_string(score_goal_support));
       std::cout<<"PASS score-route: untouched Skills Pin captured at "<<grabbed_at
         <<"s, ejected at "<<score_ejected<<"s, settled on goal_6 at "
