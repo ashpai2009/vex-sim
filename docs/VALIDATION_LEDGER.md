@@ -142,3 +142,7 @@ The full-CAD smoke verifies nearest selection, type switching, one stock decreme
 ## Driver response — September 22
 
 The 1516X practice profile now uses movement and turn curve exponents 1.5 and 1.7 for finer low-stick positioning. Gearing and the 0.9 full-stick command remain unchanged. In a roomy actual-profile fixture with full mass and no field obstructions, steady 2-second speeds are 0.076, 0.403 and 1.437 m/s at quarter, half and full stick when driving straight; strafe differs by less than 0.002 m/s. After release from full stick, the robot travels 0.557 m and falls below 0.001 m/s by 2 s. This is a simulator measurement, not a real drivetrain calibration.
+
+## Loose-piece contact checks — September 22
+
+New field regressions bracket the modelled Pin toppling threshold between 12° and 13°, matching its tip-support geometry. A fallen Pin rests on its middle flange at 38.70 mm centre height with both narrow ends clear. Axial rays confirm a Cup remains hollow upright, inverted and on its side. After a 3.5 m/s strike at the perimeter, a Pin and Cup remain inside the wall and settle; peak Cup/Pin height was 85 mm. Contact alone seats a Pin 83.15 mm above a Cup centre, adds a second Pin/Cup at about 165 mm spacing, and lets a lifted Pin separate while the Cup moves about 1.4 mm. These are simulator consistency checks; physical materials still need calibration.

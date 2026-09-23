@@ -796,15 +796,167 @@ int main(int argc, char** argv) {
         "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,
           "rolling_friction":0.03,"tip_rolling_friction":0.001}},
         "pieces":[{"type":"pin","position_m":[0.9,0.9,0]}]})";
-      for(double tilt:{10.,16.}) {
+      // The balance angle is geometry, not a tuned constant: the Pin stands on a
+      // 17.8 mm tip radius with its centre of mass 82.5 mm up, so it should fall
+      // past atan(.0178/.0825) = 12.175 deg. A one-degree sweep puts the
+      // simulated threshold between 12 and 13, so this brackets it to the degree.
+      for(double tilt:{12.,13.}) {
         Simulation sim(load_config(write_profile(field,"")));auto* d=sim.render_data();const auto* m=sim.model();
         const int pin=mj_name2id(m,mjOBJ_BODY,"piece0"),j=mj_name2id(m,mjOBJ_JOINT,"piece0_free");
         auto* q=d->qpos+m->jnt_qposadr[j];const double a=radians(tilt);
         q[2]=.0825*std::cos(a)+.0178*std::cos(pi/12)*std::sin(a)+.0001;
         q[3]=std::cos(a/2);q[4]=std::sin(a/2);q[5]=q[6]=0;mj_forward(m,d);
         double lowest=1;for(int i=0;i<1500;++i){sim.step({});lowest=std::min(lowest,d->xmat[9*pin+8]);}
-        require(tilt==10?lowest>.95:lowest<.5,"gravity preserves the stable pose and topples the unstable pose");
+        require(tilt==12?lowest>.95:lowest<.5,"the toppling threshold matches the tip-support geometry to the degree");
       }
+    });
+    test("a fallen Pin rides on its mid flange, not on a bounding hull", [&] {
+      // The Override Pin is a double cone: 80.3 mm across the mid flange at the
+      // centre, 35.6 mm at both ends. Lying down it therefore carries its whole
+      // weight on the flange ridge, so its centre rides at the 12-gon flange
+      // radius and both ends hang clear of the tiles. A bounding cylinder would
+      // instead rest along its full length. It stays horizontal rather than
+      // tipping onto one end because the modelled side rolling drag holds the
+      // ridge, which is what a real Pin does on compliant foam.
+      const std::string field=R"({"schema_version":1,"game":"Override",
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,
+          "rolling_friction":0.03,"tip_rolling_friction":0.001}},
+        "pieces":[{"type":"pin","position_m":[0.9,0.9,0],"roll_deg":90}]})";
+      Simulation sim(load_config(write_profile(field,"")));
+      const int pin=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+      for(int i=0;i<2000;++i)sim.step({});
+      // Column 8 of the body frame is the piece axis projected on world up.
+      const double off_horizontal=std::asin(std::abs(sim.data()->xmat[9*pin+8]))*180/pi;
+      const double height=sim.data()->xpos[3*pin+2],facet=.04015*std::cos(pi/12);
+      std::cout<<"  Fallen Pin axis "<<off_horizontal<<" deg off horizontal, centre at "
+               <<height<<" m against a "<<facet<<" m flange facet\n";
+      require(off_horizontal<1,"side rolling drag holds the flange ridge instead of letting it tip onto an end");
+      require(std::abs(height-facet)<.002,"the centre rides at the flange facet radius");
+      // Both ends have to be clear of the tiles for the flange to be carrying it.
+      const double end_radius=.0178*std::cos(pi/12);
+      require(height-end_radius>.015,"the narrow ends hang above the floor");
+    });
+    test("a Cup stays hollow whichever way up it lies", [&] {
+      // Hollowness has to survive rotation, because a Cup knocked over or landed
+      // upside down is a normal match state. Each ray is fired down the Cup's own
+      // axis: it must pass through the open end, cross the interior and stop on
+      // the central web rather than on a filled end cap.
+      const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+        "piece_types":{"cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045}},
+        "pieces":[{"type":"cup","position_m":[0.8,0.8,0]},
+                  {"type":"cup","position_m":[-0.8,0.8,0],"roll_deg":180},
+                  {"type":"cup","position_m":[0.8,-0.8,0],"roll_deg":90}]})";
+      Simulation sim(load_config(write_profile(field,"")));
+      for(int i=0;i<1200;++i)sim.step({});
+      auto probe=[&](int piece,const std::array<double,3>& from,const std::array<double,3>& towards){
+        mjtNum origin[3]{from[0],from[1],from[2]},direction[3]{towards[0],towards[1],towards[2]};
+        int hit=-1;
+        const double distance=mj_ray(sim.model(),sim.data(),origin,direction,nullptr,1,-1,&hit);
+        const int body=hit>=0?sim.model()->geom_bodyid[hit]:-1;
+        const int want=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(piece)).c_str());
+        std::cout<<"    ray at piece"<<piece<<" travelled "<<distance<<" m and hit "
+                 <<(body==want?"the Cup itself":body<0?"nothing":"another body")<<"\n";
+        require(body==want,"the axial ray stops inside the Cup it was aimed at");
+        return distance;
+      };
+      // Upright and inverted: 0.3 m above the piece, straight down. The web sits
+      // at the Cup centre, one half height above the floor.
+      const double upright=probe(0,{.8,.8,.3},{0,0,-1});
+      require(upright>.20&&upright<.24,"the upright Cup is open to its middle web");
+      const double inverted=probe(1,{-.8,.8,.3},{0,0,-1});
+      require(inverted>.20&&inverted<.24,"an inverted Cup is open to its middle web too");
+      // On its side the axis is horizontal, so the ray comes in from beside it.
+      const double sideways=probe(2,{.8,-.6,.0410},{0,-1,0});
+      require(sideways>.15&&sideways<.25,"a Cup on its side is open end to end");
+    });
+    test("wall-adjacent and edge strikes keep pieces on the field", [&] {
+      // The perimeter is the one place where a bad contact shows up as a piece
+      // leaving the field entirely, so it gets struck deliberately: a standing
+      // Pin, a flat Pin and a tipped Cup, each hit hard straight at the wall.
+      const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,
+                              "rolling_friction":0.03,"tip_rolling_friction":0.001},
+                       "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045,
+                              "rolling_friction":0.03}},
+        "pieces":[{"type":"pin","position_m":[0,-1.70,0]},
+                  {"type":"pin","position_m":[0.4,-1.70,0],"roll_deg":90},
+                  {"type":"cup","position_m":[0.8,-1.70,0],"roll_deg":90}]})";
+      Simulation sim(load_config(write_profile(field,"")));
+      const auto* m=sim.model();
+      for(int i=0;i<600;++i)sim.step({});
+      for(int piece=0;piece<3;++piece){
+        const int dof=m->jnt_dofadr[m->body_jntadr[mj_name2id(m,mjOBJ_BODY,("piece"+std::to_string(piece)).c_str())]];
+        sim.render_data()->qvel[dof+1]=-3.5;   // straight at the near wall
+      }
+      double furthest=0,highest=0;
+      for(int i=0;i<2500;++i){
+        sim.step({});
+        for(int piece=0;piece<3;++piece){
+          const int body=mj_name2id(m,mjOBJ_BODY,("piece"+std::to_string(piece)).c_str());
+          furthest=std::max(furthest,std::max(std::abs(sim.data()->xpos[3*body]),std::abs(sim.data()->xpos[3*body+1])));
+          highest=std::max(highest,sim.data()->xpos[3*body+2]);
+        }
+      }
+      std::cout<<"  Wall strike at 3.5 m/s: furthest piece centre "<<furthest
+               <<" m from the middle, highest "<<highest<<" m\n";
+      // The fixture field is 3.6576 m across, so the wall face is at 1.8288 m and
+      // a piece resting against it centres just under that.
+      require(furthest<1.8288,"nothing is driven through the perimeter");
+      require(highest<.35,"nothing is launched over the wall");
+      for(int piece=0;piece<3;++piece){
+        const int dof=m->jnt_dofadr[m->body_jntadr[mj_name2id(m,mjOBJ_BODY,("piece"+std::to_string(piece)).c_str())]];
+        const double speed=std::hypot(sim.data()->qvel[dof],sim.data()->qvel[dof+1]);
+        require(speed<.05,"every struck piece comes to rest against the wall");
+      }
+    });
+    test("Pins and Cups nest, stack and separate on contact alone", [&] {
+      // Measured geometry, not tuning: the Pin flange is 80.3 mm across and the
+      // Cup rim is 80.2 mm, so a Pin dropped into a Cup sinks until its flange
+      // meets the rim and its lower cone reaches the Cup's central web. That puts
+      // the Pin centre one Cup half-height above the Cup centre. A second Pin then
+      // stacks a full Pin height above the first, and a Cup on a Cup stacks a full
+      // Cup height. Nothing here is welded: every number comes from contact.
+      const std::string types=R"("piece_types":{
+        "pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,
+               "rolling_friction":0.03,"tip_rolling_friction":0.001},
+        "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045,
+               "rolling_friction":0.03}})";
+      const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,)"+types+R"(,
+        "pieces":[{"type":"cup","position_m":[0.9,0.9,0]},
+                  {"type":"pin","position_m":[0.9,0.9,0.30]},
+                  {"type":"pin","position_m":[0.9,0.9,0.55]},
+                  {"type":"cup","position_m":[-0.9,0.9,0]},
+                  {"type":"cup","position_m":[-0.9,0.9,0.20]},
+                  {"type":"cup","position_m":[0.9,-0.9,0],"roll_deg":90}]})";
+      Simulation sim(load_config(write_profile(field,"")));
+      const auto* m=sim.model();const auto* d=sim.data();
+      auto body=[&](int i){return mj_name2id(m,mjOBJ_BODY,("piece"+std::to_string(i)).c_str());};
+      for(int i=0;i<3000;++i)sim.step({});
+      const double cup_half=.1645/2,pin_height=.165;
+      const double seat=d->xpos[3*body(1)+2]-d->xpos[3*body(0)+2];
+      const double radial=std::hypot(d->xpos[3*body(1)]-d->xpos[3*body(0)],d->xpos[3*body(1)+1]-d->xpos[3*body(0)+1]);
+      const double second=d->xpos[3*body(2)+2]-d->xpos[3*body(1)+2];
+      const double cup_stack=d->xpos[3*body(4)+2]-d->xpos[3*body(3)+2];
+      const double lying=d->xpos[3*body(5)+2];
+      std::cout<<"  Nesting: Pin seats "<<seat<<" m above the Cup centre (Cup half height "<<cup_half
+               <<"), radial slip "<<radial<<" m; second Pin "<<second<<" m higher; Cup on Cup "
+               <<cup_stack<<" m; Cup on its side rides at "<<lying<<" m\n";
+      require(std::abs(seat-cup_half)<.003,"the Pin flange seats on the Cup rim");
+      require(radial<.004,"a seated Pin stays on the Cup axis");
+      require(std::abs(second-pin_height)<.004,"a second Pin stacks one Pin height above the first");
+      require(std::abs(cup_stack-.1645)<.004,"a Cup stacks one Cup height on a Cup");
+      require(std::abs(lying-.0401)<.003,"a Cup on its side rides at its rim radius");
+      // Every one of those has to be contact, not a constraint: lift the seated
+      // Pin straight out and the Cup must stay where it was.
+      const int pin=body(1),cup=body(0);
+      const double cup_before=d->xpos[3*cup+2];
+      const int dof=m->jnt_dofadr[m->body_jntadr[pin]];
+      for(int i=0;i<600;++i){sim.render_data()->qvel[dof+2]=.35;sim.step({});}
+      const double risen=d->xpos[3*pin+2]-d->xpos[3*cup+2];
+      std::cout<<"  Extraction: Pin lifted to "<<risen<<" m above the Cup, Cup moved "
+               <<(d->xpos[3*cup+2]-cup_before)<<" m\n";
+      require(risen>.15,"the Pin comes out of the Cup");
+      require(std::abs(d->xpos[3*cup+2]-cup_before)<.01,"no sticky force carries the Cup along");
     });
     test("rolling friction brings a rolled piece to rest so the field can settle", [&] {
       // Torsional and rolling coefficients only take effect at condim 6. Written
