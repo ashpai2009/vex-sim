@@ -74,5 +74,35 @@ int main(int argc,char**argv){try{
     sim.reset();require(sim.state().mechanisms.held==0&&sim.ticks()==0,"reset clears nested grip");
     std::cout<<"PASS motor-driven Goal placement\n";
   }catch(const std::exception&e){++failures;std::cerr<<"FAIL Goal "<<goal_height<<" payload "<<payload<<": "<<e.what()<<"\n";}
+  try {
+    // Exercise the entire floor-Pin path rather than placing a pre-seated
+    // payload at the claw. The physical release must settle on the Goal.
+    auto c=base;Structure goal;goal.name="goal";goal.shape="override_goal";goal.size_m={.1425,.1425,.0825};
+    c.field.structures.push_back(goal);
+    PieceInstance pin;pin.type="pin";pin.position_m={c.start_x_m,c.start_y_m+.29*c.claw.floor_intake_direction,0};pin.roll_deg=90;
+    c.field.pieces.push_back(pin);
+    Simulation sim(c);sim.set_brake(true);Command in;in.intake=1;in.wrist_pose=WristPose::Perpendicular;
+    bool grabbed=false;
+    for(int i=0;i<1500;++i){sim.step(in);if(sim.held_pin()==0){grabbed=true;break;}}
+    require(grabbed,"floor Pin enters the claw end-first through its intake path");
+    for(int i=0;i<1000;++i){in.lift=sim.state().mechanisms.lift_height_m<.12?1:0;sim.step(in);}
+    require(sim.held_pin()==0,"floor Pin stays held while lift clears the chassis");
+    in.lift=0;in.wrist_pose=WristPose::Parallel;
+    for(int i=0;i<800;++i)sim.step(in);
+    const int body=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+    for(int i=0;i<3500;++i){const auto* at=sim.data()->xpos+3*body;
+      in.forward=std::clamp(-at[1]*2.,-.25,.25);in.strafe=std::clamp(-at[0]*2.,-.1,.1);sim.step(in);}
+    in.forward=in.strafe=0;for(int i=0;i<300;++i)sim.step(in);
+    require(sim.held_pin()==0&&sim.state().field.goal_aligned&&sim.state().field.nearest_goal_offset_m<.025,
+      "floor-fed Pin reaches a scoring-ready Goal position");
+    in.intake=-1;for(int i=0;i<1500;++i)sim.step(in);
+    in.intake=0;for(int i=0;i<1500;++i)sim.step(in);
+    const auto* settled=sim.data()->xpos+3*body;
+    const int dof=sim.model()->jnt_dofadr[sim.model()->body_jntadr[body]];
+    require(sim.held_pin()<0&&std::hypot(settled[0],settled[1])<.025&&
+      settled[2]>.0855&&settled[2]<.13&&std::abs(sim.data()->qvel[dof+2])<.05,
+      "floor-fed Pin settles supported in the low Goal");
+    std::cout<<"PASS floor Pin pickup to physical Goal placement at z="<<settled[2]<<"\n";
+  }catch(const std::exception&e){++failures;std::cerr<<"FAIL floor Pin pickup to Goal: "<<e.what()<<"\n";}
   return failures?1:0;
 }catch(const std::exception&e){std::cerr<<e.what()<<"\n";return 1;}}
