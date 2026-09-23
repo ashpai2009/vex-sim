@@ -2,6 +2,10 @@
 
 These checks establish behavior of the current model, not measured agreement with the real robot. No dynamics have been fitted to a real 1516X dataset. [Measurement protocol](MEASUREMENT_PROTOCOL.md) and [validation workflow](VALIDATION.md) describe the next accuracy gate and exact commands.
 
+## September 22 performance measurement under backup load
+
+Two sequential three-run comparisons on the complete 845-geom CAD scene gave default warm-frame medians of 12.96 and 13.02 ms (roughly 77 FPS before the normal 60 Hz interactive pacing). Graphics submission/swap used 9.90/9.85 ms, physics 2.68/2.75 ms and input-read-to-first-step about 0.01 ms. `--overlap-render` was 12.95 ms total with 0.36 ms input age; `--uncapped` was 13.12 ms versus its 13.02 ms baseline, within run spread. This is slower than an earlier ~5.8 ms sample. A concurrent macOS backup process was using ~147% CPU and no thermal/performance warning was recorded, so these results cannot isolate a code regression or justify changing visual quality. Repeat when the host is idle; input-read timing is not USB-to-display latency.
+
 ## Floor-to-Goal scoring integration (September 22)
 
 The actual 1516X profile now has a regression that starts with a horizontal loose Pin on the floor, intakes it through the rear feed, raises the lift, rotates the wrist, aligns over a low Goal, outtakes, and waits for physical settling. The Pin ends upright on the Goal at z≈0.0902 m, within 0.4 mm of its axis, with negligible vertical speed. `./sim test -R ^scoring$` passes all nine staged payload/Goal cases plus this end-to-end Pin route.

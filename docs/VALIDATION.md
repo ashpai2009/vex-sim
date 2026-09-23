@@ -21,7 +21,7 @@ Twelve suites cover:
 | `sensors` | IMU conventions/seeded noise/drift/calibration, encoder continuity/tare and odometry slip |
 | `field` | Separate object identity with no field welds, full-field sleep/wake/reset, RSC4 Skills inventory, hollow openings, contact stacks, Pin tipping, bounded intake/retention, paired-rail clearance, full-field Pin transfer, Cup/pair carrying and release, occupied Loader refusal and bidirectional Toggle contact |
 | `frame-worker` | Persistent worker results/exceptions and clean shutdown with outstanding work |
-| `scoring` | Nine motor-driven Pin/Cup/pair placements across all three Goal heights, support contact, release and reset |
+| `scoring` | Nine motor-driven Pin/Cup/pair placements across all three Goal heights; floor-Pin intake-to-low-Goal settling; exterior floor-Cup blocked-release warning; support contact and reset |
 | `driver` | Drive curves/transforms/heading hold, latched wrist presets, combined-button priority and shared Y/B commands |
 | `config` | Physical bounds, timing, ports, profile/schema and invalid setup refusal |
 
@@ -65,7 +65,7 @@ Smoke verifies rendering, force-driven displacement, pause, step and reset. `--c
 
 Run sequentially on an otherwise idle host. The helper reports repeated warm frame/graphics/physics/copy median ranges and p95; it rejects failed routes or too few frames. Hidden automated timing does not guarantee visible-window FPS, GPU time or input latency. Balanced and HQ share the complete active CAD pack and physical cadence; graphics effects/Retina can be expensive on this host. Smoke reports displayed simulation state age: latest-state mode is expected to be zero at scene preparation, while overlap mode intentionally shows the pre-step state.
 
-Official scoring and match phases, an untouched-field pickup-to-Goal route and four-pair robot placement, finer structural proxies, calibrated motors/materials, flexible plastic/rubber and real sensor/controller timing remain incomplete. The v2.0 RSC4 Skills inventory and Loader access are implemented, while Skills scoring remains diagnostic. `pickup` is a simple heuristic planner and can be blocked by a Cup/Goal cluster; it is not proof that all starting Pins are accessible to its route. Independent real-robot validation is the next accuracy gate, described in [calibration](CALIBRATION.md).
+Official scoring and match phases, an untouched-field route to a Goal, floor-Cup scoring, and four-pair robot placement, finer structural proxies, calibrated motors/materials, flexible plastic/rubber and real sensor/controller timing remain incomplete. The v2.0 RSC4 Skills inventory and Loader access are implemented, while Skills scoring remains diagnostic. `pickup` is a simple heuristic planner and can be blocked by a Cup/Goal cluster; it is not proof that all starting Pins are accessible to its route. Independent real-robot validation is the next accuracy gate, described in [calibration](CALIBRATION.md).
 
 ## Direct V5 Controller USB checks
 
