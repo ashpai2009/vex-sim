@@ -104,5 +104,31 @@ int main(int argc,char**argv){try{
       "floor-fed Pin settles supported in the low Goal");
     std::cout<<"PASS floor Pin pickup to physical Goal placement at z="<<settled[2]<<"\n";
   }catch(const std::exception&e){++failures;std::cerr<<"FAIL floor Pin pickup to Goal: "<<e.what()<<"\n";}
+  try {
+    // An exterior floor Cup reaches the same Goal axis, but its wide rim is
+    // above the horizontal claw plate. B cannot make it fall through the
+    // smaller opening; the HUD must not call this pose READY.
+    auto c=base;Structure goal;goal.name="goal";goal.shape="override_goal";goal.size_m={.1425,.1425,.0825};
+    c.field.structures.push_back(goal);
+    PieceInstance cup;cup.type="cup";cup.roll_deg=90;
+    const double seat=c.claw.aperture_frame.position_m[2]+.1645/2+.005;
+    cup.position_m={c.start_x_m,c.start_y_m+c.lift.position_m[1]+c.claw.position_m[1]+c.claw.reach_extension_m+seat,0};
+    c.field.pieces.push_back(cup);
+    Simulation sim(c);sim.set_brake(true);Command in;in.intake=1;in.wrist_pose=WristPose::Perpendicular;
+    bool grabbed=false;for(int i=0;i<1500;++i){sim.step(in);if(sim.held_cup()==0){grabbed=true;break;}}
+    require(grabbed,"outer-face floor Cup is captured");
+    for(int i=0;i<1000;++i){in.lift=sim.state().mechanisms.lift_height_m<.12?1:0;sim.step(in);}
+    in.lift=0;in.wrist_pose=WristPose::Parallel;for(int i=0;i<800;++i)sim.step(in);
+    const int body=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+    for(int i=0;i<3500;++i){const auto* at=sim.data()->xpos+3*body;
+      in.forward=std::clamp(-at[1]*2.,-.25,.25);in.strafe=std::clamp(-at[0]*2.,-.1,.1);sim.step(in);}
+    in.forward=in.strafe=0;for(int i=0;i<300;++i)sim.step(in);
+    const auto& field=sim.state().field;
+    require(sim.held_cup()==0&&field.nearest_goal_offset_m<.025&&field.nearest_goal_clearance_m>.003,
+      "outer-face Cup reaches the same centered and raised Goal pose");
+    require(field.goal_release_blocked&&!field.goal_aligned,
+      "outer-face Cup blocked by claw plate cannot report READY");
+    std::cout<<"PASS outer-face Cup scoring warning\n";
+  }catch(const std::exception&e){++failures;std::cerr<<"FAIL outer-face Cup warning: "<<e.what()<<"\n";}
   return failures?1:0;
 }catch(const std::exception&e){std::cerr<<e.what()<<"\n";return 1;}}

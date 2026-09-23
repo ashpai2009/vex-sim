@@ -7,6 +7,7 @@ These checks establish behavior of the current model, not measured agreement wit
 The actual 1516X profile now has a regression that starts with a horizontal loose Pin on the floor, intakes it through the rear feed, raises the lift, rotates the wrist, aligns over a low Goal, outtakes, and waits for physical settling. The Pin ends upright on the Goal at z≈0.0902 m, within 0.4 mm of its axis, with negligible vertical speed. `./sim test -R ^scoring$` passes all nine staged payload/Goal cases plus this end-to-end Pin route.
 
 A floor Cup captured on the outer claw face is **not yet scoreable by stationary B release**. Its 80.2 mm rim cannot pass through the 63.5 mm rigid claw plate. The Cup exits the rollers but settles back onto the plate at z≈0.455 m. Extending ejection lifts it as high as 0.74 m and causes a miss; simple forward/sideways withdrawal also misses or catches on chassis. The production ejection behavior was left unchanged. A validated release path or revised hardware contact geometry is needed before claiming this Cup route works.
+The HUD now reports `CUP BLOCKED BY CLAW` for that specific outer-face, horizontal-plate pose and does not show `READY`. A new actual-profile negative regression reaches the same centered and raised Goal pose with a floor Cup, while the nine staged rear-face payload cases still pass. Full native suite: 12/12 in 43.82 s; full-CAD 760×560 menu smoke passes. This warning does not move or score the Cup.
 
 ## Current scoring, compound-piece and response checkpoint
 

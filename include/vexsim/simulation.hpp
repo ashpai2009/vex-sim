@@ -55,6 +55,7 @@ struct FieldState {
   int scored{}, pieces{};
   int loaders{}, toggles{};
   bool goal_aligned{};              // Tight enough for a reliable physical release.
+  bool goal_release_blocked{};      // A held Cup rests above the claw plate in the release direction.
 };
 struct State {
   double time_s{}, x_m{}, y_m{}, z_m{}, heading_rad{}, vx_m_s{}, vy_m_s{}, yaw_rate_rad_s{};

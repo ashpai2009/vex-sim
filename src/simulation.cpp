@@ -968,7 +968,18 @@ State Simulation::state() const {
       payload_bottom=std::min(payload_bottom,position[2]-extent_z);
     }
     s.field.nearest_goal_clearance_m=payload_bottom-goal_top_m_[nearest];
-    s.field.goal_aligned=s.field.nearest_goal_offset_m<=.025&&s.field.nearest_goal_clearance_m>=.003;
+    // A Cup held on the outer face of the horizontal plate is supported by
+    // that plate after B. Its rim exceeds the aperture, so horizontal/height
+    // alignment alone cannot promise a drop into the Goal.
+    if(held_[1].index>=0 && config_.claw.aperture_radius_m>0) {
+      mjtNum delta[3],local[3];
+      mju_sub3(delta,data_->xpos+3*piece_body_[held_[1].index],data_->xpos+3*claw_body_);
+      mju_mulMatTVec(local,data_->xmat+9*claw_body_,delta,3,3);
+      s.field.goal_release_blocked=data_->xmat[9*claw_body_+8]>.9 &&
+        local[2]>config_.claw.aperture_frame.position_m[2];
+    }
+    s.field.goal_aligned=s.field.nearest_goal_offset_m<=.025&&
+      s.field.nearest_goal_clearance_m>=.003&&!s.field.goal_release_blocked;
   }
   s.imu = imu_state_;
   s.odometry = odometry_state_;
