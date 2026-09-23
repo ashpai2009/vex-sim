@@ -8,7 +8,7 @@
 #include <algorithm>
 int main(int argc, char** argv) {
   try {
-    if (argc < 2 || argc > 5) throw std::runtime_error("Usage: vex-sim-headless PROFILE [forward|strafe|turn|coast|brake|idle|lift|claw|intake|pickup|mechanics-cycle|route] [seconds] [output.csv]");
+    if (argc < 2 || argc > 5) throw std::runtime_error("Usage: vex-sim-headless PROFILE [forward|strafe|turn|coast|brake|idle|lift|claw|intake|pickup|mechanics-cycle|route|score-route] [seconds] [output.csv]");
     auto config = vexsim::load_config(argv[1]);
     if(config.cad_preview)throw std::runtime_error("CAD preview has no verified physics mapping; headless driving is disabled");
     const std::string mode = argc > 2 ? argv[2] : "forward";
@@ -21,14 +21,15 @@ int main(int argc, char** argv) {
     // every mechanism and both field elements a driver actually uses, so timings
     // taken on different revisions are comparable.
     const bool route = mode == "route";
+    const bool score_route = mode == "score-route";
     if (mode == "forward" || mode == "coast" || mode == "brake") command.forward = .65;
     else if (mode == "strafe") command.strafe = .65;
     else if (mode == "turn") command.turn = .5;
     else if (mode == "lift") command.lift = 1;
     else if (mode == "claw") command.claw = 1;
     else if (mode == "intake") command.intake = 1;
-    else if (mode != "idle" && !pickup && !route) throw std::runtime_error("Unknown test mode: " + mode);
-    if ((mode == "lift" || mode == "claw" || pickup || route) && !config.lift.enabled)
+    else if (mode != "idle" && !pickup && !route && !score_route) throw std::runtime_error("Unknown test mode: " + mode);
+    if ((mode == "lift" || mode == "claw" || pickup || route || score_route) && !config.lift.enabled)
       throw std::runtime_error("this profile has no mechanisms; add a mechanisms block first");
     if(config.has_field){
       const auto unconfirmed=config.field.unconfirmed();
@@ -51,6 +52,15 @@ int main(int argc, char** argv) {
       it->position_m={config.start_x_m-.29*direction*std::sin(a),config.start_y_m+.29*direction*std::cos(a),0};
       it->roll_deg=90;it->heading_deg=config.start_heading_deg;
     }
+    if(score_route){
+      if(!config.has_field)throw std::runtime_error("score-route needs an Override field profile");
+      config.field=vexsim::override_skills_field(std::move(config.field));
+    }
+    const auto score_goal=std::find_if(config.field.structures.begin(),config.field.structures.end(),
+      [](const auto& structure){return structure.name=="goal_6"&&structure.shape=="override_goal";});
+    if(score_route&&score_goal==config.field.structures.end())
+      throw std::runtime_error("score-route needs Skills Goal goal_6");
+    const std::array<double,3> score_goal_position=score_route?score_goal->position_m:std::array<double,3>{};
     vexsim::Simulation sim(config);
     std::ofstream csv;
     if (argc > 4) { csv.open(argv[4]); if (!csv) throw std::runtime_error("Could not open CSV output"); vexsim::csv_header(csv); vexsim::csv_row(csv, sim.state()); }
@@ -59,7 +69,7 @@ int main(int argc, char** argv) {
     // The starting layout puts a Cup with a Pin nested in it straight ahead, and a
     // Cup is twice the width of the 86 mm intake throat, so driving straight just
     // shoves it: the robot has to point its intake at a loose Pin, as a driver would.
-    const bool seeking = pickup || route;
+    const bool seeking = pickup || route || score_route;
     auto nearest_loose_pin = [&](const vexsim::State& now) {
       int best = -1; double closest = 1e9;
       for (size_t i = 0; i < config.field.pieces.size(); ++i) {
@@ -125,7 +135,7 @@ int main(int argc, char** argv) {
       out.intake=1;out.wrist_pose=vexsim::WristPose::Perpendicular;
       return out;
     };
-    int target = -1;
+    int target = -1;double score_heading=0,score_ejected=-1,score_goal_support=0;
     // The Toggle leg backs the rear rollers into the nearest Toggle. Driving a
     // fixed heading only measured whatever the robot happened to be pointing at,
     // and every Toggle read the same spurious angle before the wall standoff was
@@ -197,6 +207,37 @@ int main(int argc, char** argv) {
           }
         }
       }
+      if (score_route) {
+        const auto now_state = sim.state();drive = {};
+        if(now >= .25 && grabbed_at < 0 && !now_state.mechanisms.held){
+          if(target < 0)target=nearest_loose_pin(now_state);
+          drive=drive_at(now_state,target);
+        }else if(now >= .25 && (now_state.mechanisms.held || grabbed_at >= 0)){
+          if(grabbed_at < 0){grabbed_at=now;score_heading=now_state.heading_rad;}
+          drive.intake=1;
+          if(now_state.mechanisms.lift_height_m<.10){drive.lift=1;drive.wrist_pose=vexsim::WristPose::Perpendicular;}
+          else {
+            drive.wrist_pose=vexsim::WristPose::Parallel;
+            if(std::abs(now_state.mechanisms.claw_angle_deg)<3){
+              if(now_state.mechanisms.lift_height_m<.29)drive.lift=1;
+              else if(score_ejected<0){
+                const int body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(target)).c_str());
+                const auto* pin=sim.data()->xpos+3*body;
+                const auto& goal=score_goal_position;
+                const double dx=goal[0]-pin[0],dy=goal[1]-pin[1];
+                const double heading_error=std::remainder(score_heading-now_state.heading_rad,2*vexsim::pi);
+                drive.turn=std::clamp(2*heading_error,-.25,.25);
+                drive.strafe=std::clamp(1.5*(std::cos(now_state.heading_rad)*dx+std::sin(now_state.heading_rad)*dy),-.4,.4);
+                drive.forward=std::clamp(1.5*(-std::sin(now_state.heading_rad)*dx+std::cos(now_state.heading_rad)*dy),-.4,.4);
+                if(std::hypot(dx,dy)<.02 && now_state.field.goal_aligned &&
+                  std::hypot(now_state.vx_m_s,now_state.vy_m_s)<.05){
+                  drive.forward=drive.strafe=0;drive.intake=-1;score_ejected=now;}
+              }
+            }
+          }
+          if(score_ejected>=0)drive.intake=now-score_ejected<.5?-1:0;
+        }
+      }
       if (route) {
         const auto now_state = sim.state();
         drive = {};
@@ -236,6 +277,17 @@ int main(int argc, char** argv) {
         drive = {}; sim.set_brake(mode == "brake");
       }
       sim.step(drive);
+      if(score_route&&score_ejected>=0&&target>=0){
+        const int pin_body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(target)).c_str());
+        const int goal_body=mj_name2id(sim.model(),mjOBJ_BODY,"goal_6");
+        for(int k=0;k<sim.data()->ncon;++k){const auto& contact=sim.data()->contact[k];
+          const int first=sim.model()->geom_bodyid[contact.geom[0]],second=sim.model()->geom_bodyid[contact.geom[1]];
+          if((first==pin_body&&second==goal_body)||(first==goal_body&&second==pin_body)){
+            mjtNum force[6]{};mj_contactForce(sim.model(),sim.data(),k,force);
+            score_goal_support=std::max(score_goal_support,double(force[0]));
+          }
+        }
+      }
       if(cycle&&sim.held_pin()>=0){
         carried_pin=sim.held_pin();
         const int body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(sim.held_pin())).c_str());
@@ -277,6 +329,19 @@ int main(int argc, char** argv) {
       }
       std::cout<<'\n';
       if(mode=="pickup"&&grabbed_at<0)throw std::runtime_error("pickup route did not capture an untouched-field Pin");
+    }
+    if(score_route){
+      if(target<0||grabbed_at<0||score_ejected<0||sim.held_pin()>=0)
+        throw std::runtime_error("score-route did not capture and physically release a Skills Pin");
+      const int body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(target)).c_str());
+      const auto* pin=sim.data()->xpos+3*body;
+      const double offset=std::hypot(pin[0]-score_goal_position[0],pin[1]-score_goal_position[1]);
+      if(offset>.025||pin[2]<score_goal_position[2]+score_goal->size_m[2]+.003||
+         std::abs(sim.data()->xmat[9*body+8])<.95||score_goal_support<.02)
+        throw std::runtime_error("score-route settlement: offset="+std::to_string(offset)+" height="+std::to_string(pin[2])+" upright="+std::to_string(sim.data()->xmat[9*body+8])+" support="+std::to_string(score_goal_support));
+      std::cout<<"PASS score-route: untouched Skills Pin captured at "<<grabbed_at
+        <<"s, ejected at "<<score_ejected<<"s, settled on goal_6 at "
+        <<pin[0]<<','<<pin[1]<<','<<pin[2]<<"m, offset="<<offset<<"m peak Goal contact="<<score_goal_support<<"N\n";
     }
     if (route) {
       std::cout << "route: match_loads=" << loaded_pins << " loader0_stock " << stock_before << "->"

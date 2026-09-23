@@ -2,6 +2,12 @@
 
 These checks establish behavior of the current model, not measured agreement with the real robot. No dynamics have been fitted to a real 1516X dataset. [Measurement protocol](MEASUREMENT_PROTOCOL.md) and [validation workflow](VALIDATION.md) describe the next accuracy gate and exact commands.
 
+## Untouched Skills field Pin scoring route
+
+`score-route` is an independent headless acceptance route; it applies the same RSC4 Skills preset as `./sim skills` without staging or teleporting a piece. It selects a loose Pin, drives to the end-first pickup, raises and rotates the claw, steers the held piece to empty goal_6, presses B and waits for contact settling. The current trace captures at 6.578 s, releases at 27.778 s and finishes at 36 s with the Pin upright at (0.597351, −1.19587, 0.156711) m, 0.784 mm from the Goal axis. Peak measured Pin/Goal contact force is 20.495 N during landing; the body then sleeps, so its final frame has no active contact pair. The Goal supports it at the modeled seat height. This is a scripted route on the real Skills layout, not a driver assist or official scoring validation.
+
+`./sim test` now passes **13/13 native suites** in 77.08 s during the same heavy backup load. The existing head-to-head Toggle/Loader benchmark route remains unchanged. Cup outer-face scoring is still unresolved.
+
 ## September 22 performance measurement under backup load
 
 Two sequential three-run comparisons on the complete 845-geom CAD scene gave default warm-frame medians of 12.96 and 13.02 ms (roughly 77 FPS before the normal 60 Hz interactive pacing). Graphics submission/swap used 9.90/9.85 ms, physics 2.68/2.75 ms and input-read-to-first-step about 0.01 ms. `--overlap-render` was 12.95 ms total with 0.36 ms input age; `--uncapped` was 13.12 ms versus its 13.02 ms baseline, within run spread. This is slower than an earlier ~5.8 ms sample. A concurrent macOS backup process was using ~147% CPU and no thermal/performance warning was recorded, so these results cannot isolate a code regression or justify changing visual quality. Repeat when the host is idle; input-read timing is not USB-to-display latency.
