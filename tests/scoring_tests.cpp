@@ -35,7 +35,11 @@ int main(int argc,char**argv){try{
     Simulation sim(c);sim.set_brake(true);Command in;in.intake=1;
     for(int i=0;i<100;++i)sim.step(in);
     require(sim.state().mechanisms.held==c.field.pieces.size(),"entire requested payload captured");
-    const double lift_height=payload==0?std::max(0.,goal_height-.12):std::max(.02,goal_height+.03);
+    // The physical wrist now rests 37 mm lower; raise the carriage by the
+    // same amount for the established lip-clearance approach at each Goal.
+    const double lowered_rest_offset=.037;
+    const double lift_height=(payload==0?std::max(0.,goal_height-.12):std::max(.02,goal_height+.03))
+      +lowered_rest_offset;
     for(int i=0;i<1000;++i){in.lift=sim.state().mechanisms.lift_height_m<lift_height?1:0;sim.step(in);}
     in.lift=0;in.wrist_pose=WristPose::Parallel;
     for(int i=0;i<800;++i)sim.step(in);

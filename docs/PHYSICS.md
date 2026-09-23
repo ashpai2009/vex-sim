@@ -22,6 +22,8 @@ Wheel support uses a spherical contact envelope; omni roller details are visual.
 
 1516X has fixed, intermediate and final rail pairs. The final carriage rises 640 mm and the intermediate rises half that distance provisionally; equality constraints transfer intermediate mass and load. CAD engagement remains at least 27 mm /37 mm. Thin paired rail proxies replace the filled central carriage and overly deep fixed tower slabs. Forty CAD-derived member envelopes replace the two solid side slabs. Horizontal axes follow source transforms, preserving the open chassis throat. Channel cross-sections and holes remain simplified.
 
+The lowered practice rest pose places the moving lift and its attached wrist 37 mm below the imported CAD rest, leaving the lowest claw roller collision surface about 11 mm above the tiles. This remains unmeasured against the real bot. Goal approaches must raise the carriage 37 mm more than before to preserve the same lip clearance.
+
 The 8 kg total robot mass includes wheels, rollers and the 2 kg moving assembly; the 0.25 kg intermediate pair and 0.8 kg claw are not counted twice. Moving-stage COM and inertia use CAD group bounds as estimates, not actual component mass properties. Lift holding includes gravity feedforward, intermediate deployment and station keeping. The wrist uses capped motor response and gravity holding with latched −90°, 0° and +10° presets. Payload contact/reaction contributes load; no mechanism pose is teleported by driver input.
 
 The four small wrist wheels belong to two shafts: wheels on one shaft rotate together, upper/lower shafts oppose. Floor and large rear Toggle wheels share a motor through joint coupling, transmitting load. Rear chain ratio/polarity remain provisional +1:1.
