@@ -138,3 +138,7 @@ The guide accepts a 45 mm lateral / 30 degree approach window. Direct capture re
 D-pad/keyboard Up introduces the selected finite-stock piece at the nearest eligible Loader, Left changes its height, and Right selects Pin/Cup. Down continues to switch the drive front. Skills nearest-selection excludes blue Loaders. The HUD identifies the chute, stock, type and height.
 
 The full-CAD smoke verifies nearest selection, type switching, one stock decrement and immediate duplicate rejection. The new check exposed an insertion gap: a just-spawned piece sat 10 mm above the old occupancy bound and accepted a second overlapping piece before the next physics tick. The occupancy check now includes that spawn region; the native Pin regression and full-CAD Cup smoke pass. Physical chute falling, bottom-opening obstruction and reset remain covered by the field suite.
+
+## Driver response — September 22
+
+The 1516X practice profile now uses movement and turn curve exponents 1.5 and 1.7 for finer low-stick positioning. Gearing and the 0.9 full-stick command remain unchanged. In a roomy actual-profile fixture with full mass and no field obstructions, steady 2-second speeds are 0.076, 0.403 and 1.437 m/s at quarter, half and full stick when driving straight; strafe differs by less than 0.002 m/s. After release from full stick, the robot travels 0.557 m and falls below 0.001 m/s by 2 s. This is a simulator measurement, not a real drivetrain calibration.

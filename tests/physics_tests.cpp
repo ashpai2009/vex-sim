@@ -1,4 +1,5 @@
 #include "vexsim/simulation.hpp"
+#include "vexsim/driver.hpp"
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -258,6 +259,30 @@ int main(int argc, char** argv) {
       sim.reset();require(sim.ticks()==0 && sim.state().wheels[0].position_rad==0,"reset clock and encoder");
       run(sim,{},.25);run(sim,{.4,.2,.1},.5);const auto second=sim.state();
       require(first.x_m==second.x_m && first.y_m==second.y_m && first.heading_rad==second.heading_rad,"repeat trajectory exactly on same build/platform");
+    });
+    test("1516X practice response offers fine control and bounded speed", [&] {
+      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      c.visual_meshes.clear();c.has_field=false;c.field={};c.field_side_m=12;
+      c.start_x_m=c.start_y_m=c.start_heading_deg=0;
+      for(bool strafe:{false,true}){
+        double previous=0;
+        for(double stick:{.25,.5,1.}){
+          Simulation sim(c);DriverInput driver(c);run(sim,{},.3);
+          const auto command=driver.shape(strafe?0:stick,strafe?stick:0,0,sim.state(),.01);
+          run(sim,command,2.0);const auto before=sim.state();
+          const double speed=std::hypot(before.vx_m_s,before.vy_m_s);
+          require(speed>previous+.05,"increasing the stick produces increasing usable speed");previous=speed;
+          if(stick==.25)require(speed<.25,"quarter stick is precise enough for pickup and Goal approach");
+          if(stick==1)require(speed>1.2&&speed<1.85,"full stick keeps moderate physical travel speed");
+          run(sim,{},2.0);const auto stopped=sim.state();
+          const double stopping=std::hypot(stopped.x_m-before.x_m,stopped.y_m-before.y_m);
+          std::cout<<"  1516X "<<(strafe?"strafe":"forward")<<" stick="<<stick<<" speed="<<speed<<" stop distance="<<stopping<<"m residual="<<std::hypot(stopped.vx_m_s,stopped.vy_m_s)<<"m/s\n";
+          require(std::hypot(stopped.vx_m_s,stopped.vy_m_s)<.03&&stopping<.7,"release brakes without skating or drift");
+        }
+      }
+      DriverInput driver(c);State state{};
+      const auto half=driver.shape(0,0,.5,state,.01),full=driver.shape(0,0,1,state,.01);
+      require(half.turn<.3*full.turn&&half.turn>.1*full.turn,"turning offers fine control without a rate-limiter delay");
     });
     test("timestep convergence at 500/1000/2000 Hz", [&] {
       std::array<State,3> states;

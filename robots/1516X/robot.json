@@ -885,14 +885,15 @@
   "controls": {
     "device": "auto",
     "field_centric": false,
+    "_practice_response": "Softer low-stick movement (1.5) and turning (1.7), retaining 0.9 full-stick scale and physical gearing. These practice curves intentionally differ from the original team driver curve; no input smoothing delay is added.",
     "movement_curve": {
       "deadband": 0.0394,
-      "exponent": 1.01,
+      "exponent": 1.5,
       "minimum_output": 0.0394
     },
     "rotation_curve": {
       "deadband": 0.0394,
-      "exponent": 1.028,
+      "exponent": 1.7,
       "minimum_output": 0.0394
     },
     "heading_hold": {
