@@ -185,5 +185,5 @@ struct Config {
   int control_ticks() const;
   void validate() const;
 };
-Config load_config(const std::filesystem::path& path);
+Config load_config(const std::filesystem::path& path, bool omit_visual_meshes = false);
 }

@@ -9,9 +9,11 @@
 int main(int argc, char** argv) {
   try {
     if (argc < 2 || argc > 5) throw std::runtime_error("Usage: vex-sim-headless PROFILE [forward|strafe|turn|coast|brake|idle|lift|claw|intake|pickup|mechanics-cycle|route|score-route] [seconds] [output.csv]");
-    auto config = vexsim::load_config(argv[1]);
-    if(config.cad_preview)throw std::runtime_error("CAD preview has no verified physics mapping; headless driving is disabled");
     const std::string mode = argc > 2 ? argv[2] : "forward";
+    // Scoring is headless; omit private render-only CAD meshes so this
+    // physical regression also runs on clean checkouts of the tracked repo.
+    auto config = vexsim::load_config(argv[1], mode=="score-route");
+    if(config.cad_preview)throw std::runtime_error("CAD preview has no verified physics mapping; headless driving is disabled");
     const double seconds = argc > 3 ? std::stod(argv[3]) : 2;
     if (!std::isfinite(seconds) || seconds <= 0 || seconds > 3600) throw std::runtime_error("seconds must be in (0, 3600]");
     vexsim::Command command{};

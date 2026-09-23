@@ -379,7 +379,7 @@ void Config::validate() const {
     if(bytes==0 || bytes>64*1024*1024 || total_bytes>128*1024*1024)throw std::runtime_error("visual meshes limited to 64 MiB each and 128 MiB total");
   }
 }
-Config load_config(const std::filesystem::path& path) {
+Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
   try {
     std::ifstream stream(path);
     if (!stream) throw std::runtime_error("could not open file");
@@ -604,7 +604,7 @@ Config load_config(const std::filesystem::path& path) {
       if(!entries.is_array())throw std::runtime_error("provisional must be an array of parameter names");
       for(const auto& entry:entries)c.provisional.push_back(entry.get<std::string>());
     }
-    if(j.contains("visual_meshes")){
+    if(!omit_visual_meshes && j.contains("visual_meshes")){
       const auto& meshes=j.at("visual_meshes");
       if(!meshes.is_array() || meshes.size()>96)throw std::runtime_error("visual_meshes must be an array of at most 96 meshes");
       for(const auto& entry:meshes){

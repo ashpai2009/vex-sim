@@ -77,6 +77,18 @@ int main(int argc, char** argv) {
       const auto body=text.str();
       reject_file(body.substr(0,body.rfind('}'))+",\"model_cache\":\"yes\"}", "model_cache must be a boolean");
     }
+    {
+      std::ifstream source(argv[1]);std::ostringstream text;text<<source.rdbuf();
+      const auto body=text.str();
+      {std::ofstream out(temp);out<<body.substr(0,body.rfind('}'))
+        <<R"(,"visual_meshes":[{"body":"chassis","file":"missing-private-render-mesh.obj"}]})";}
+      bool rejected=false;try{(void)vexsim::load_config(temp);}catch(const std::exception&){rejected=true;}
+      if(!rejected)throw std::runtime_error("normal profile load accepted a missing visual mesh");
+      const auto headless=vexsim::load_config(temp,true);
+      if(!headless.visual_meshes.empty()||headless.mass_kg!=c.mass_kg||headless.collision_boxes.size()!=c.collision_boxes.size())
+        throw std::runtime_error("headless profile omission altered physical configuration");
+      std::filesystem::remove(temp);
+    }
     reject_file("{broken", "parse_error");
     reject_file("{\"schema_version\":2}", "schema_version");
     reject_file("{\"schema_version\":1.5}", "integer 1");

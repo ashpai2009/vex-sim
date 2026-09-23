@@ -26,7 +26,7 @@ Thirteen suites cover:
 | `driver` | Drive curves/transforms/heading hold, latched wrist presets, combined-button priority and shared Y/B commands |
 | `config` | Physical bounds, timing, ports, profile/schema and invalid setup refusal |
 
-Run `./sim score-route` to repeat the 36-second simulated untouched Skills Pin pickup-to-Goal route directly; it exits nonzero unless the Pin settles upright with measured Goal contact. This is headless and uses no runtime placement of a piece.
+Run `./sim score-route` to repeat the 36-second simulated untouched Skills Pin pickup-to-Goal route directly; it exits nonzero unless the Pin settles upright with measured Goal contact. This is headless, omits private render-only meshes while retaining the physical model, and uses no runtime placement of a piece.
 
 CMake 3.15 CTest must run inside `build`; an empty discovery from the repository root is not a pass. Actual-profile contact fixtures strip private visual meshes, preserving physical parameters and proxies. Full payload travel verifies that omitting those meshes does not reintroduce contact on placeholder visuals.
 
