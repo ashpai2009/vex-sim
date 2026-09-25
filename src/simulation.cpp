@@ -218,6 +218,26 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
       grip_site_ = mj_name2id(model_.get(), mjOBJ_SITE, "claw_grip");
     }
   }
+  for (size_t i = 0; i < config_.bodies.size(); ++i) {
+    const auto& body = config_.bodies[i];
+    ImportedJoint entry;entry.body = i;
+    if (mj_name2id(model_.get(), mjOBJ_BODY, body.name.c_str()) < 0)
+      throw std::runtime_error("imported body missing from the generated model: " + body.name);
+    if (body.joint != "fixed") {
+      const int joint = mj_name2id(model_.get(), mjOBJ_JOINT, (body.name + "_joint").c_str());
+      if (joint < 0) throw std::runtime_error("imported joint missing from the generated model: " + body.name);
+      entry.dof = model_->jnt_dofadr[joint]; entry.qpos = model_->jnt_qposadr[joint];
+      // Generalised leverage: motor radians per unit of joint travel. For a hinge
+      // that is the plain reduction; for a slide it is the turns-per-metre of the
+      // spool, rack or chain the profile measured.
+      entry.scale = body.joint == "slide" ? 1 : pi / 180;
+      entry.leverage = body.joint == "slide" ? 2 * pi / body.output_per_motor_rev : 1 / body.output_per_motor_rev;
+    }
+    imported_.push_back(entry);
+  }
+  imported_target_.assign(config_.bodies.size(), 0.0);
+  imported_voltage_.assign(config_.bodies.size(), 0.0);
+  imported_driven_.assign(config_.bodies.size(), false);
   if (config_.has_field) {
     for (size_t i = 0; i < config_.field.pieces.size(); ++i) {
       const auto name = "piece" + std::to_string(i);
@@ -228,6 +248,21 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
       piece_body_.push_back(body);
       piece_qpos_.push_back(model_->jnt_qposadr[joint]);
       piece_dof_.push_back(model_->jnt_dofadr[joint]);
+    }
+    auto register_pair=[&](const std::array<int,2>& pair){
+      const auto name="nested_"+std::to_string(pair[0])+"_"+std::to_string(pair[1]);
+      const int equality=mj_name2id(model_.get(),mjOBJ_EQUALITY,name.c_str());
+      if (equality<0) throw std::runtime_error("nested Cup+Pin constraint missing");
+      nested_pairs_.push_back({pair[0],pair[1],equality});
+      return equality;
+    };
+    for (const auto& pair:upright_cup_pin_pairs(config_.field)) register_pair(pair);
+    // Reserved nested match-load stock. The weld exists so a Loader can dispense a
+    // Pin already seated in a Cup as one object, but it stays off until that
+    // happens, or the two reserve bodies would be welded together off the field.
+    for (const auto& pair:match_load_cup_pin_pairs(config_.field)) {
+      match_pairs_.push_back(nested_pairs_.size());
+      register_pair(pair);
     }
     zone_counts_.assign(config_.field.zones.size(), 0);
   }
@@ -252,17 +287,63 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
   }
   reset();
 }
+void Simulation::place_robot(double x_m, double y_m, double heading_deg) {
+  if(!std::isfinite(x_m)||!std::isfinite(y_m)||!std::isfinite(heading_deg))
+    throw std::runtime_error("start pose must be finite");
+  // A robot placed with a corner through the wall would be launched by the first
+  // contact, so the bound is the swept footprint radius, not the half width.
+  const double reach=std::hypot(config_.width_m,config_.length_m)/2;
+  const double inner=config_.field_side_m/2;
+  if(std::abs(x_m)+reach>inner || std::abs(y_m)+reach>inner)
+    throw std::runtime_error("start pose puts the robot through the perimeter wall; keep it "
+      +std::to_string(reach)+" m clear of each wall");
+  const double yaw=radians(heading_deg),start_yaw=radians(config_.start_heading_deg);
+  if(config_.keep_upright){
+    // The two slide axes were baked to the start heading, so the placement is
+    // expressed in that basis rather than in world X/Y.
+    const double dx=x_m-config_.start_x_m,dy=y_m-config_.start_y_m;
+    data_->qpos[chassis_qpos_+0]=dx*std::cos(start_yaw)-dy*std::sin(start_yaw);
+    data_->qpos[chassis_qpos_+1]=dx*std::sin(start_yaw)+dy*std::cos(start_yaw);
+    data_->qpos[chassis_qpos_+3]=std::remainder(yaw-start_yaw,2*pi);
+    for(int a=0;a<4;++a)data_->qvel[chassis_dof_+a]=0;
+  }else{
+    data_->qpos[chassis_qpos_+0]=x_m;data_->qpos[chassis_qpos_+1]=y_m;
+    data_->qpos[chassis_qpos_+2]=config_.start_z_m;
+    data_->qpos[chassis_qpos_+3]=std::cos(yaw/2);
+    data_->qpos[chassis_qpos_+4]=data_->qpos[chassis_qpos_+5]=0;
+    data_->qpos[chassis_qpos_+6]=std::sin(yaw/2);
+    for(int a=0;a<6;++a)data_->qvel[chassis_dof_+a]=0;
+  }
+  // Odometry and the IMU integrate from where the robot now stands, the way a
+  // program that tares at the start of autonomous does.
+  previous_heading_rad_=yaw;odometry_state_.x_m=x_m;odometry_state_.y_m=y_m;
+  odometry_heading_deg_=-heading_deg;odometry_state_.heading_deg=-heading_deg;
+  odometry_state_.vx_m_s=odometry_state_.vy_m_s=odometry_state_.error_m=0;
+  true_rotation_deg_=imu_reading_deg_=imu_sampled_deg_=0;
+  mj_forward(model_.get(),data_.get());
+  tare_encoders();
+}
 void Simulation::reset() {
   mj_resetData(model_.get(), data_.get());
   ticks_ = 0; wheels_ = {}; loads_ = {}; voltages_ = {}; brake_ = config_.brake; mechanisms_ = {}; lift_target_m_ = 0; profile_ = {};
   if (claw_qpos_ >= 0) data_->qpos[claw_qpos_] = radians(config_.claw.start_angle_deg);
   claw_target_rad_=radians(config_.claw.start_angle_deg);
+  for (size_t i = 0; i < imported_.size(); ++i) {
+    const auto& entry = imported_[i];
+    if (entry.qpos < 0) continue;
+    const double start = config_.bodies[entry.body].start * entry.scale;
+    data_->qpos[entry.qpos] = start;
+    imported_target_[i] = start;
+    imported_voltage_[i] = 0;
+    imported_driven_[i] = false;
+  }
   release_piece();field_state_={};std::fill(zone_counts_.begin(),zone_counts_.end(),0);
   true_rotation_deg_=imu_reading_deg_=imu_sampled_deg_=0;imu_ticks_=0;
   odometry_ticks_=0;odometry_state_={};odometry_state_.enabled=config_.odometry.enabled;odometry_heading_deg_=0;
   encoder_previous_rad_={};encoder_tare_rad_={};
   imu_random_=config_.imu.seed;imu_state_={};previous_heading_rad_=radians(config_.start_heading_deg);
   for(size_t i=0;i<piece_active_.size();++i)piece_active_[i]=!config_.field.pieces[i].match_load;
+  for(size_t index:match_pairs_)data_->eq_active[nested_pairs_[index].equality]=0;
   std::fill(loader_target_.begin(),loader_target_.end(),0);
   if(thread_pool_ && !data_->threadpool)mju_bindThreadPool(data_.get(),thread_pool_.get());
   mj_forward(model_.get(), data_.get());
@@ -408,6 +489,7 @@ void Simulation::step(Command command) {
   const auto since=[](auto start){return std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();};
   auto phase=mark();
   apply_mechanisms(command);
+  apply_imported(command);
   profile_.mechanism_s+=since(phase);phase=mark();
   apply_grip(command);
   profile_.grip_s+=since(phase);phase=mark();
@@ -416,6 +498,15 @@ void Simulation::step(Command command) {
   mj_step2(model_.get(), data_.get());
   profile_.mujoco_s+=since(phase);
   capture_loads();
+  // A nested upright pair remains one stack while standing or carried. Once
+  // either part falls over, break the constraint and keep two free bodies.
+  for (const auto& pair:nested_pairs_) if(data_->eq_active[pair.equality] &&
+      !is_held(pair.cup) && !is_held(pair.pin)) {
+    const auto* cup=data_->xmat+9*piece_body_[pair.cup];
+    const auto* pin=data_->xmat+9*piece_body_[pair.pin];
+    if(std::abs(cup[8])<std::cos(radians(45)) || std::abs(pin[8])<std::cos(radians(45)))
+      data_->eq_active[pair.equality]=0;
+  }
   ++ticks_;++profile_.steps;
   // Rendering needs current poses, not a second collision detection and force solve.
   // Contacts/loads retain the completed physics step; step1 refreshes them next tick.
@@ -481,6 +572,47 @@ void Simulation::apply_mechanisms(const Command& command) {
     claw.cartridge_rpm,claw.motors,claw.efficiency,config_.supply_voltage_v)*reduction;
   data_->qfrc_applied[claw_dof_] += claw_torque;
   mechanisms_.claw_voltage_v = claw_voltage;
+}
+// Imported mechanisms. Nothing here knows what the mechanism is for: it reads the
+// joint, asks the solver what gravity is doing to it, and answers with as much
+// torque as the stated motors and gearing can actually produce.
+void Simulation::apply_imported(const Command& command) {
+  for (size_t i = 0; i < imported_.size(); ++i) {
+    const auto& entry = imported_[i];
+    if (entry.dof < 0) continue;
+    const auto& body = config_.bodies[entry.body];
+    if (body.command.empty()) continue;   // Passive linkage: it moves, nothing drives it.
+    const double position = data_->qpos[entry.qpos], speed = data_->qvel[entry.dof];
+    const double low = body.min * entry.scale, high = body.max * entry.scale;
+    const ActionCommand* request = nullptr;
+    for (const auto& action : command.actions) if (action.name == body.command) { request = &action; break; }
+    imported_driven_[i] = request != nullptr;
+    const double stall = cartridge_stall(body.cartridge_rpm);
+    const double capacity = stall * body.motors * body.efficiency;
+    const double free_speed = body.cartridge_rpm * 2 * pi / 60;
+    double voltage = 0;
+    if (request && !request->latch && std::abs(request->value) > 1e-9) {
+      voltage = std::clamp(request->value, -1.0, 1.0) * config_.supply_voltage_v;
+      imported_target_[i] = std::clamp(position, low, high);
+    } else if (body.hold) {
+      if (request && request->latch) imported_target_[i] = std::clamp(request->target * entry.scale, low, high);
+      // Cancel whatever gravity and Coriolis are doing to this joint, then close the
+      // remaining error. Taking the bias force from the solver instead of deriving a
+      // holding torque from the mechanism's geometry is what lets an arbitrary
+      // linkage hold station: nothing in this function has to know its shape.
+      const double travel = std::max(high - low, 1e-6);
+      const double gain = body.hold_kp > 0 ? body.hold_kp : capacity * std::abs(entry.leverage) / (.1 * travel);
+      const double damping = body.hold_kd > 0 ? body.hold_kd : gain * .1;
+      const double desired = data_->qfrc_bias[entry.dof] + gain * (imported_target_[i] - position) - damping * speed;
+      voltage = std::clamp(config_.supply_voltage_v * (desired / (capacity * entry.leverage)
+                                                       + speed * entry.leverage / free_speed),
+                           -config_.supply_voltage_v, config_.supply_voltage_v);
+    } else imported_target_[i] = std::clamp(position, low, high);
+    const double torque = geared_motor_torque(voltage, speed * entry.leverage, stall, body.cartridge_rpm,
+                                              body.motors, body.efficiency, config_.supply_voltage_v);
+    data_->qfrc_applied[entry.dof] += torque * entry.leverage;
+    imported_voltage_[i] = voltage;
+  }
 }
 void Simulation::release_piece(bool eject) {
   if(eject){
@@ -571,6 +703,10 @@ void Simulation::apply_grip(const Command& command) {
   };
   // Roller contact assistance models compliant flexwheel pressure only within
   // their reachable corridor. Equal reaction loads the robot; no qpos is changed.
+  // Remembered so the front flexwheels below never pull on the same piece the
+  // Pin feed is already seating. Two assists driving one body is how the carried
+  // Pin diverged before, and it diverged here too until this was added.
+  int feeding=-1;
   if(std::abs(command.intake)>0 && floor_ready && held_[0].index<0) {
     int candidate=-1;double closest=1e9;
     for(size_t i=0;i<piece_body_.size();++i) {
@@ -579,6 +715,7 @@ void Simulation::apply_grip(const Command& command) {
       const auto* p=data_->xpos+3*piece_body_[i];const double range=std::hypot(p[0]-grip[0],p[1]-grip[1]);
       if(range<closest){closest=range;candidate=static_cast<int>(i);}
     }
+    feeding=candidate;
     if(candidate>=0){
       const auto* position=data_->xpos+3*piece_body_[candidate];
       // Belt traction approaches its commanded surface speed; a constant pull
@@ -617,6 +754,136 @@ void Simulation::apply_grip(const Command& command) {
       mj_applyFT(model_.get(),data_.get(),force,nullptr,position,chassis_,data_->qfrc_applied);
     }
   }
+  // Front intake flexwheels (entry_*). These are a deliberate addition that is
+  // not in the source CAD: the owner asked for wheels on the first stage of the
+  // intake so it draws Cups and Pins in instead of shoving them along the tiles.
+  //
+  // They get the same compliant-traction treatment the Pin feed and the Toggle
+  // wheels get, and for the same reason: a rigid cylinder either misses a piece
+  // or interferes with it, so raw contact cannot model a squashing flexwheel.
+  // Measured before this was added, driving the intake into a centred piece with
+  // the intake running moved it exactly as far as with the intake off. The force
+  // is bounded, the reaction loads the chassis, and nothing is captured or
+  // repositioned here: seating a piece remains the claw's job. Unlike the Pin
+  // feed this accepts any piece type and a wider corridor, because a sweeper's
+  // purpose is to gather from off the centreline.
+  mjtNum entry_mouth[3]{};int entry_rollers=0;
+  for(const auto& roller:config_.rollers)
+    if(roller.command=="intake" && roller.parent=="chassis" && roller.name.rfind("entry",0)==0) {
+      const int body=mj_name2id(model_.get(),mjOBJ_BODY,roller.name.c_str());
+      if(body<0)continue;
+      for(int a=0;a<3;++a)entry_mouth[a]+=data_->xpos[3*body+a];++entry_rollers;
+    }
+  // Nothing is swept while the claw already has a payload: a driver running the
+  // intake to hold what they are carrying should not also be dragging the floor,
+  // and sweeping during a carry disturbed the scripted Cup routes.
+  // A true fallback: it runs only when the Pin feed has found nothing to seat and
+  // the claw is carrying nothing. It can therefore never compete with the intake
+  // logic that owns capture, which is what broke the scripted routes when the two
+  // could act in the same frame.
+  if(entry_rollers && command.intake>0 && feeding<0 && held_[0].index<0 && held_[1].index<0) {
+    for(int a=0;a<3;++a)entry_mouth[a]/=entry_rollers;
+    int source=-1;double sign=1;
+    for(size_t r=0;r<config_.rollers.size();++r)
+      if(config_.rollers[r].command=="intake"&&config_.rollers[r].linked_to.empty()) {
+        source=int(r);sign=config_.rollers[r].reversed?-1:1;break;
+      }
+    const double free=source>=0?config_.rollers[source].cartridge_rpm*2*pi/60:0;
+    const double surface_rate=source>=0&&free>0?sign*data_->qvel[roller_dof_[source]]/free:0;
+    if(surface_rate>0) {
+      mjtNum robot_velocity[6]{};
+      mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,chassis_,robot_velocity,0);
+      // One piece at a time. A sweeper can only drive what it is touching, and
+      // applying the assist to everything in the corridor at once put several
+      // force budgets and their chassis reactions into one jam, which diverged.
+      int swept=-1;double nearest=1e9;
+      for(size_t i=0;i<piece_body_.size();++i) {
+        if(!piece_active_[i] || is_held(static_cast<int>(i)) || static_cast<int>(i)==feeding)continue;
+        // A nested pair is welded together; driving one half of a constrained
+        // body pair is the other way this used to diverge.
+        bool bonded=false;
+        for(const auto& pair:nested_pairs_)
+          if(data_->eq_active[pair.equality] && (pair.cup==static_cast<int>(i)||pair.pin==static_cast<int>(i)))bonded=true;
+        if(bonded)continue;
+        const int body=piece_body_[i];const auto* position=data_->xpos+3*body;
+        // Hand-off rule: the sweeper gathers only what the main intake will not
+        // take yet. An end-on Pin is already the Pin feed's job, and sweeping it
+        // too made two assists move one piece, which broke capture on the scripted
+        // routes. Cups, which the Pin feed refuses outright, and Pins lying across
+        // the mouth, which it refuses for alignment, are what is left.
+        const auto* kind=config_.field.find_type(config_.field.pieces[i].type);
+        // Cups only. The Pin path already has an owner: the Pin feed seats aligned
+        // Pins, and the claw's approach window depends on a misaligned Pin staying
+        // where the driver put it, so sweeping Pins moved them out from under two
+        // validated behaviours. A Cup has no owner at all today, which is the gap
+        // the front wheels were asked to close.
+        if(!kind || kind->shape!="override_cup")continue;
+        mjtNum delta[3]{position[0]-entry_mouth[0],position[1]-entry_mouth[1],position[2]-entry_mouth[2]};
+        const double side=delta[0]*chassis[0]+delta[1]*chassis[3]+delta[2]*chassis[6];
+        const double ahead=claw.floor_intake_direction*(delta[0]*chassis[1]+delta[1]*chassis[4]+delta[2]*chassis[7]);
+        // Only ahead of the wheels. Anything closer has reached the intake proper,
+        // where the Pin feed and the claw own it; overlapping the two corridors
+        // made both pull on one piece and the solver diverged.
+        if(std::abs(side)>.075 || ahead<-.02 || ahead>.16 || position[2]>.12)continue;
+        const double range=mju_dist3(position,entry_mouth);
+        if(range<nearest){nearest=range;swept=static_cast<int>(i);}
+      }
+      if(swept>=0) {
+        const size_t i=static_cast<size_t>(swept);
+        const int body=piece_body_[i];const auto* position=data_->xpos+3*body;
+        mjtNum delta[3]{position[0]-entry_mouth[0],position[1]-entry_mouth[1],position[2]-entry_mouth[2]};
+        const double side=delta[0]*chassis[0]+delta[1]*chassis[3]+delta[2]*chassis[6];
+        mjtNum piece_velocity[6]{},offset[3],spin[3];
+        mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,body,piece_velocity,0);
+        mju_sub3(offset,position,data_->xipos+3*chassis_);mju_cross(spin,robot_velocity,offset);
+        const double transport=-claw.floor_intake_direction*((piece_velocity[3]-robot_velocity[3]-spin[0])*chassis[1]+
+          (piece_velocity[4]-robot_velocity[4]-spin[1])*chassis[4]);
+        // Belt traction falls off as the piece approaches the commanded surface
+        // speed, so a light Cup cannot be accelerated past what the motor can do.
+        const double budget=claw.feed_force_n/2;   // small sweeper wheels, provisional
+        const double magnitude=budget*std::clamp(surface_rate-transport/claw.feed_speed_m_s,-1.,1.);
+        if(magnitude>0) {
+        // Off-axis pieces are also steered toward the centreline, which is what a
+        // funnel does. Position alone overshot badly in measurement, sliding a
+        // 55 mm off-axis Pin 190 mm across and out the far side, so the term is
+        // damped against the piece's own lateral speed and the total force is
+        // then held inside the same budget.
+        const double lateral=(piece_velocity[3]-robot_velocity[3]-spin[0])*chassis[0]+
+                             (piece_velocity[4]-robot_velocity[4]-spin[1])*chassis[3];
+        // The velocity weight is three times the position weight: applying the
+        // sweep at wheel height tips pieces, which makes round ones roll, and a
+        // position-only term let a centred Pin wander 83 mm off axis.
+        const double centring=std::clamp(-side/.075-3*lateral/claw.feed_speed_m_s,-1.,1.)*budget*.35;
+        mjtNum force[3]{
+          -claw.floor_intake_direction*chassis[1]*magnitude+chassis[0]*centring,
+          -claw.floor_intake_direction*chassis[4]*magnitude+chassis[3]*centring,0};
+        const double total=mju_norm3(force);
+        if(total>budget)mju_scl3(force,force,budget/total);
+        // Apply toward the wheel's height rather than through the centre of mass,
+        // so a tall upright Cup tips and is then swept in: through the centre it
+        // merely slid, and measured only 36 mm of travel while staying upright.
+        // The lever arm is capped at 25 mm. Clamping to the piece's half height
+        // instead allowed a 61 mm arm on a lying Cup, and 3 N at 61 mm on a body
+        // whose inertia is about 1e-4 kg m^2 is an angular acceleration near
+        // 1800 rad/s^2, which is what made the solver diverge.
+        mjtNum at[3]{position[0],position[1],
+          position[2]+std::clamp(entry_mouth[2]-position[2],-.025,.025)};
+        mj_applyFT(model_.get(),data_.get(),force,nullptr,at,body,data_->qfrc_applied);
+        for(auto& f:force)f=-f;
+        mj_applyFT(model_.get(),data_.get(),force,nullptr,at,chassis_,data_->qfrc_applied);
+        if(source>=0)
+          data_->qfrc_applied[roller_dof_[source]]-=sign*magnitude*claw.feed_speed_m_s/free;
+        }
+      }
+    }
+  }
+  auto bonded_partner=[&](int index){
+    for(const auto& pair:nested_pairs_)if(data_->eq_active[pair.equality]) {
+      if(pair.cup==index)return pair.pin;
+      if(pair.pin==index)return pair.cup;
+    }
+    return -1;
+  };
   if(gripper>0)for(int slot:{1,0}) {
     if(held_[slot].index>=0)continue;
     double closest=1e9;int candidate=-1;
@@ -630,14 +897,14 @@ void Simulation::apply_grip(const Command& command) {
       const int body=piece_body_[i];const auto* position=data_->xpos+3*body;
       // A floor Cup cannot seat while the wrist is still lowering into its
       // pickup pose. Latching early stores a tilted frame and wedges its rim.
-      if(cup&&position[2]<.12&&!cup_floor_ready)continue;
+      if(cup&&position[2]<.12&&!cup_floor_ready && bonded_partner(static_cast<int>(i))!=held_[0].index)continue;
       const bool floor_pin=type->shape=="override_pin"&&position[2]<.12;
       const bool floor_feed=floor_pin&&floor_ready&&pin_aligned(body)&&floor_corridor(body);
       // Direct wrist pickup is also possible on the claw side; the rear
       // conveyor gate must not exclude a Pin already touching the wrist.
       const bool direct_floor_pin=floor_pin&&floor_ready&&pin_aligned(body)&&
         mju_dist3(position,capture_mouth)<claw.intake_reach_m;
-      if(floor_pin&&!floor_feed&&!direct_floor_pin)continue;
+      if(floor_pin&&!floor_feed&&!direct_floor_pin && bonded_partner(static_cast<int>(i))<0)continue;
       const int other=held_[1-slot].index;
       const mjtNum* reference=capture_mouth;
       if(other>=0) {
@@ -724,15 +991,22 @@ void Simulation::apply_grip(const Command& command) {
       const double aligned=std::abs(pin[2]*wrist[2]+pin[5]*wrist[5]+pin[8]*wrist[8]);
       const auto* type=config_.field.find_type(config_.field.pieces[held.index].type);
       const double lateral=std::hypot(local[0]-claw.aperture_frame.position_m[0],local[1]-claw.aperture_frame.position_m[1]);
+      mjtNum grip_delta[3],grip_local[3];mju_sub3(grip_delta,grip,data_->xpos+3*claw_body_);
+      mju_mulMatTVec(grip_local,wrist,grip_delta,3,3);
+      // A tilted Cup rim sweeps farther than its axial half-height. Back it
+      // clear of the plate while the rollers center and lift it, then seat.
+      const bool cup=type->shape=="override_cup";
+      // Seat the piece against the face it is actually on. Both an Override Pin's
+      // 80.3 mm mid flange and a Cup's 80.2 mm rim are wider than the 63.5 mm
+      // plate opening, so neither can be drawn through it: a target on the far
+      // face is a target the compliance can never reach. A Pin used to be given
+      // one anyway, so `seating` never cleared and the Pin sat on the plate in a
+      // permanent approach state for the whole carry.
+      const double face=held.offset[2]+grip_local[2]>claw.aperture_frame.position_m[2]?1:-1;
+      const double clearance=cup?.035:.005;
+      const double seated_z=claw.aperture_frame.position_m[2]+face*(type->height_m/2+clearance)-grip_local[2];
       if(lateral<.008 && aligned>.98)held.seating=false;
-      else {mjtNum grip_delta[3],grip_local[3];mju_sub3(grip_delta,grip,data_->xpos+3*claw_body_);
-        mju_mulMatTVec(grip_local,wrist,grip_delta,3,3);
-        // A tilted Cup rim sweeps farther than its axial half-height. Back it
-        // clear of the plate while the rollers center and lift it, then seat.
-        const bool cup=type->shape=="override_cup";
-        const double face=cup&&held.offset[2]+grip_local[2]>claw.aperture_frame.position_m[2]?1:-1;
-        const double clearance=cup?.035:.005;
-        local_target[2]=claw.aperture_frame.position_m[2]+face*(type->height_m/2+clearance)-grip_local[2];}
+      else local_target[2]=seated_z;
     }
     return local_target;
   };
@@ -794,6 +1068,63 @@ int Simulation::match_stock(int loader,bool cup) const {
 void Simulation::toggle_loader(int loader){
   if(loader>=0 && loader<static_cast<int>(loader_target_.size()))loader_target_[loader]=loader_target_[loader]>.1?0:.2185;
 }
+bool Simulation::introduce_match_pair(int loader,bool flipped){
+  if(config_.cad_preview || loader<0 || loader>=static_cast<int>(loader_body_.size()))return false;
+  const std::string alliance=loader<2?"red":"blue";
+  const auto* mouth=data_->xpos+3*loader_body_[loader];
+  if(!chute_clear(loader))return false;
+  for(size_t index:match_pairs_){
+    const auto& pair=nested_pairs_[index];
+    if(piece_active_[pair.cup]||piece_active_[pair.pin])continue;
+    if(config_.field.pieces[pair.cup].alliance!=alliance)continue;
+    const auto* cup_type=config_.field.find_type(config_.field.pieces[pair.cup].type);
+    const auto* pin_type=config_.field.find_type(config_.field.pieces[pair.pin].type);
+    if(!cup_type||!pin_type)continue;
+    // The Cup sits in the chute the way a single Cup would; the Pin sits in it at
+    // the seat depth the field's own nested stacks use, so the pair leaves the
+    // Loader as one object rather than as two that happen to touch.
+    const double cup_z=mouth[2]+.365+cup_type->height_m/2+.01;
+    const double seat=nested_pin_seat_m;
+    auto* cup_pose=data_->qpos+piece_qpos_[pair.cup];
+    cup_pose[0]=mouth[0];cup_pose[1]=mouth[1];cup_pose[2]=cup_z;
+    // A Cup carrying a Pin is dispensed open end up, so `flipped` is not offered
+    // here: inverted, the Pin would simply fall out on the way down.
+    cup_pose[3]=1;cup_pose[4]=cup_pose[5]=cup_pose[6]=0;
+    auto* pin_pose=data_->qpos+piece_qpos_[pair.pin];
+    pin_pose[0]=mouth[0];pin_pose[1]=mouth[1];pin_pose[2]=cup_z+seat;
+    pin_pose[3]=1;pin_pose[4]=pin_pose[5]=pin_pose[6]=0;
+    mju_zero(data_->qvel+piece_dof_[pair.cup],6);
+    mju_zero(data_->qvel+piece_dof_[pair.pin],6);
+    piece_active_[pair.cup]=piece_active_[pair.pin]=true;
+    data_->eq_active[pair.equality]=1;
+    mj_forward(model_.get(),data_.get());
+    (void)flipped;
+    return true;
+  }
+  return false;
+}
+int Simulation::match_pair_stock(int loader) const {
+  if(loader<0 || loader>=static_cast<int>(loader_body_.size()))return 0;
+  const std::string alliance=loader<2?"red":"blue";
+  int count=0;
+  for(size_t index:match_pairs_){
+    const auto& pair=nested_pairs_[index];
+    if(piece_active_[pair.cup]||piece_active_[pair.pin])continue;
+    if(config_.field.pieces[pair.cup].alliance==alliance)++count;
+  }
+  return count;
+}
+bool Simulation::chute_clear(int loader) const {
+  const auto* mouth=data_->xpos+3*loader_body_[loader];
+  for(size_t other=0;other<piece_active_.size();++other)if(piece_active_[other]){
+    const auto* location=data_->xpos+3*piece_body_[other];
+    const auto* other_type=config_.field.find_type(config_.field.pieces[other].type);
+    const double relative_z=location[2]-mouth[2],half_height=other_type->height_m/2;
+    if(std::hypot(location[0]-mouth[0],location[1]-mouth[1])<.07 &&
+       relative_z>-half_height && relative_z<.365+half_height+.025)return false;
+  }
+  return true;
+}
 bool Simulation::introduce_match_load(int loader,bool cup,bool flipped){
   if(config_.cad_preview || loader<0 || loader>=static_cast<int>(loader_body_.size()))return false;
   const std::string alliance=loader<2?"red":"blue";
@@ -803,16 +1134,10 @@ bool Simulation::introduce_match_load(int loader,bool cup,bool flipped){
     if(p.alliance!=alliance || p.type!=(cup?"cup":"pin"))continue;
     const auto* type=config_.field.find_type(p.type);
     const double z=mouth[2]+.365+type->height_m/2+.01;
-    for(size_t other=0;other<piece_active_.size();++other)if(piece_active_[other]){
-      const auto* location=data_->xpos+3*piece_body_[other];
-      const auto* other_type=config_.field.find_type(config_.field.pieces[other].type);
-      const double relative_z=location[2]-mouth[2],half_height=other_type->height_m/2;
-      // Keep a new Match Load out while another object occupies the open throat
-      // or its bottom opening. The driver must let the first object leave through
-      // the bottom, as SG11 requires, instead of spawning objects through it.
-      if(std::hypot(location[0]-mouth[0],location[1]-mouth[1])<.07 &&
-         relative_z>-half_height && relative_z<.365+half_height+.025)return false;
-    }
+    // Keep a new Match Load out while another object occupies the open throat or
+    // its bottom opening. The driver must let the first object leave through the
+    // bottom, as SG11 requires, instead of spawning objects through it.
+    if(!chute_clear(loader))return false;
     auto* pose=data_->qpos+piece_qpos_[i];pose[0]=mouth[0];pose[1]=mouth[1];pose[2]=z;
     pose[3]=flipped?0:1;pose[4]=flipped?1:0;pose[5]=pose[6]=0;
     mju_zero(data_->qvel+piece_dof_[i],6);piece_active_[i]=true;
@@ -954,10 +1279,38 @@ State Simulation::state() const {
       payload_x+=position[0];payload_y+=position[1];++members;
     }
     payload_x/=members;payload_y/=members;
+    // Which sockets already hold something. A socket that does is not a place a
+    // second Pin can be dropped from the height this lift reaches, so the nearest
+    // Goal and the nearest one that can take the Pin are tracked separately.
+    auto occupied=[&](size_t goal_index){
+      const auto* goal=data_->xpos+3*goal_body_[goal_index];
+      for(size_t i=0;i<piece_body_.size();++i){
+        if(!piece_active_[i])continue;
+        bool payload=false;for(const auto& held:held_)if(held.index==int(i))payload=true;
+        if(payload)continue;
+        const auto* at=data_->xpos+3*piece_body_[i];
+        if(std::hypot(at[0]-goal[0],at[1]-goal[1])<.05&&at[2]>goal_top_m_[goal_index]-.09)return true;
+      }
+      return false;
+    };
     s.field.nearest_goal_offset_m=std::numeric_limits<double>::infinity();size_t nearest=0;
+    double open_offset=std::numeric_limits<double>::infinity();size_t open=0;
     for(size_t i=0;i<goal_body_.size();++i){const auto* goal=data_->xpos+3*goal_body_[i];
       const double offset=std::hypot(payload_x-goal[0],payload_y-goal[1]);
       if(offset<s.field.nearest_goal_offset_m){s.field.nearest_goal_offset_m=offset;nearest=i;}
+      if(offset<open_offset&&!occupied(i)){open_offset=offset;open=i;s.field.open_goal=true;}
+    }
+    s.field.nearest_goal_occupied=occupied(nearest);
+    auto robot_frame=[&](size_t goal_index,double& forward,double& strafe){
+      const auto* goal=data_->xpos+3*goal_body_[goal_index];
+      const double dx=goal[0]-payload_x,dy=goal[1]-payload_y;
+      strafe=std::cos(s.heading_rad)*dx+std::sin(s.heading_rad)*dy;
+      forward=-std::sin(s.heading_rad)*dx+std::cos(s.heading_rad)*dy;
+    };
+    robot_frame(nearest,s.field.nearest_goal_forward_m,s.field.nearest_goal_strafe_m);
+    if(s.field.open_goal){
+      s.field.open_goal_offset_m=open_offset;
+      robot_frame(open,s.field.open_goal_forward_m,s.field.open_goal_strafe_m);
     }
     double payload_bottom=std::numeric_limits<double>::infinity();
     for(const auto& held:held_)if(held.index>=0){
@@ -968,17 +1321,39 @@ State Simulation::state() const {
       payload_bottom=std::min(payload_bottom,position[2]-extent_z);
     }
     s.field.nearest_goal_clearance_m=payload_bottom-goal_top_m_[nearest];
-    // A Cup held on the outer face of the horizontal plate is supported by
-    // that plate after B. Its rim exceeds the aperture, so horizontal/height
-    // alignment alone cannot promise a drop into the Goal.
-    if(held_[1].index>=0 && config_.claw.aperture_radius_m>0) {
-      mjtNum delta[3],local[3];
-      mju_sub3(delta,data_->xpos+3*piece_body_[held_[1].index],data_->xpos+3*claw_body_);
-      mju_mulMatTVec(local,data_->xmat+9*claw_body_,delta,3,3);
-      s.field.goal_release_blocked=data_->xmat[9*claw_body_+8]>.9 &&
-        local[2]>config_.claw.aperture_frame.position_m[2];
+    if(s.field.open_goal)s.field.open_goal_clearance_m=payload_bottom-goal_top_m_[open];
+    // A payload resting on the upper face of the horizontal plate is supported by
+    // that plate once the grip lets go, so being lined up over the socket cannot
+    // promise a drop. A Cup's 80.2 mm rim and an Override Pin's 80.3 mm mid flange
+    // are both wider than the 63.5 mm plate opening, and reversing the rollers
+    // pushes the payload further onto the plate rather than through it. Measured:
+    // a Pin released from this seat directly over an empty socket stays on the
+    // claw at six contacts totalling 49 N and never descends. Only a payload
+    // seated on the far face of the plate can fall away from it.
+    if(config_.claw.aperture_radius_m>0) {
+      for(int slot=0;slot<2&&!s.field.goal_release_blocked;++slot) {
+        if(held_[slot].index<0)continue;
+        mjtNum delta[3],local[3];
+        mju_sub3(delta,data_->xpos+3*piece_body_[held_[slot].index],data_->xpos+3*claw_body_);
+        mju_mulMatTVec(local,data_->xmat+9*claw_body_,delta,3,3);
+        s.field.goal_release_blocked=data_->xmat[9*claw_body_+8]>.9 &&
+          local[2]>config_.claw.aperture_frame.position_m[2];
+      }
     }
-    s.field.goal_aligned=s.field.nearest_goal_offset_m<=.025&&
+    // The lateral window is the socket's measured one rather than a guess. Spawning
+    // an upright Pin above an empty socket and letting it fall from rest, it seats
+    // from any offset out to 35-40 mm when released within 40 mm of the rim, and
+    // only within 10-20 mm when released 100 mm or more above it. Repeating the
+    // drop into an occupied socket, where the Pin has to balance on a seated Pin's
+    // tip instead of entering a funnel, narrows the window to 15 mm.
+    //
+    // Release height is deliberately NOT bounded here. Those numbers are for a Pin
+    // dropped from rest; a release off the claw is driven down by the gripper
+    // rollers and guided by the plate opening, and the scoring regression places
+    // payloads from well over 100 mm up and still seats them. Bounding the height
+    // on the free-fall numbers made that regression fail, which is the evidence
+    // that the two cases are not the same.
+    s.field.goal_aligned=s.field.nearest_goal_offset_m<=(s.field.nearest_goal_occupied?.015:.035)&&
       s.field.nearest_goal_clearance_m>=.003&&!s.field.goal_release_blocked;
   }
   s.imu = imu_state_;
@@ -990,6 +1365,21 @@ State Simulation::state() const {
   if (claw_dof_ >= 0) {
     s.mechanisms.claw_angle_deg = data_->qpos[claw_qpos_] * 180 / pi;
     s.mechanisms.claw_speed_deg_s = data_->qvel[claw_dof_] * 180 / pi;
+  }
+  s.joints.reserve(imported_.size());
+  for (size_t i = 0; i < imported_.size(); ++i) {
+    const auto& entry = imported_[i];
+    const auto& body = config_.bodies[entry.body];
+    JointState joint;joint.name = body.name;
+    joint.min = body.min; joint.max = body.max;
+    if (entry.qpos >= 0) {
+      joint.position = data_->qpos[entry.qpos] / entry.scale;
+      joint.speed = data_->qvel[entry.dof] / entry.scale;
+      joint.voltage = imported_voltage_[i];
+      joint.target = imported_target_[i] / entry.scale;
+      joint.driven = imported_driven_[i];
+    }
+    s.joints.push_back(std::move(joint));
   }
   for (size_t i = 0; i < 4; ++i) {
     s.wheels[i].position_rad = data_->qpos[qpos_[i]];
@@ -1005,11 +1395,14 @@ void csv_header(std::ostream& out) {
   out << "time_s,x_m,y_m,z_m,heading_rad,vx_m_s,vy_m_s,yaw_rate_rad_s"
       << ",lift_m,lift_speed_m_s,lift_voltage_v,claw_deg,claw_speed_deg_s,intake,held"
       << ",points_red,points_blue,pieces_scored";
-  for (int i = 0; i < 4; ++i) for (const char* field : {"voltage_v","position_rad","speed_rad_s","torque_nm","load_n","force_n","slip_m_s"})
+  for (int i = 0; i < 4; ++i) for (const char* field : {"voltage_v","position_rad","speed_rad_s","torque_nm","load_n","force_n","slip_m_s","encoder_deg","encoder_rpm"})
     out << ",wheel" << i << '_' << field;
   // Sensor readings last, and kept clearly distinct from the ground-truth columns
-  // at the front: these are what the robot's own code would see.
-  out << ",imu_rotation_deg,imu_heading_deg,imu_yaw_rate_deg_s,imu_calibrating\n";
+  // at the front: these are what the robot's own code would see. The encoder and
+  // odometry columns are what make a sensor plot possible against the ground truth
+  // in the same row, which is the only way to see an estimate diverge over time.
+  out << ",imu_rotation_deg,imu_heading_deg,imu_yaw_rate_deg_s,imu_calibrating"
+      << ",odometry_x_m,odometry_y_m,odometry_heading_deg,odometry_vx_m_s,odometry_vy_m_s,odometry_error_m\n";
 }
 void csv_row(std::ostream& out, const State& s) {
   out << std::setprecision(12) << s.time_s << ',' << s.x_m << ',' << s.y_m << ',' << s.z_m << ',' << s.heading_rad
@@ -1018,8 +1411,10 @@ void csv_row(std::ostream& out, const State& s) {
     << ',' << s.mechanisms.claw_angle_deg << ',' << s.mechanisms.claw_speed_deg_s << ',' << s.mechanisms.intake_command
     << ',' << s.mechanisms.held << ',' << s.field.points_red << ',' << s.field.points_blue << ',' << s.field.scored;
   for (const auto& w : s.wheels) out << ',' << w.voltage_v << ',' << w.position_rad << ',' << w.speed_rad_s << ','
-    << w.torque_nm << ',' << w.load_n << ',' << w.force_n << ',' << w.slip_m_s;
+    << w.torque_nm << ',' << w.load_n << ',' << w.force_n << ',' << w.slip_m_s << ',' << w.encoder_deg << ',' << w.encoder_rpm;
   out << ',' << s.imu.rotation_deg << ',' << s.imu.heading_deg << ',' << s.imu.yaw_rate_deg_s
-    << ',' << (s.imu.calibrating ? 1 : 0) << '\n';
+    << ',' << (s.imu.calibrating ? 1 : 0)
+    << ',' << s.odometry.x_m << ',' << s.odometry.y_m << ',' << s.odometry.heading_deg
+    << ',' << s.odometry.vx_m_s << ',' << s.odometry.vy_m_s << ',' << s.odometry.error_m << '\n';
 }
 }

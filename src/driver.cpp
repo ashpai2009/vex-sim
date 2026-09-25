@@ -21,6 +21,74 @@ Command mechanism_command(const Controls& controls, const MechanismButtons& b) {
   return c;
 }
 
+std::vector<ActionCommand> resolve_actions(const Controls& controls,
+                                           const std::vector<std::string>& held_buttons,
+                                           const std::vector<int>& held_keys,
+                                           const std::vector<std::pair<std::string,double>>& axes) {
+  const auto held=[&](const std::string& button){
+    return std::find(held_buttons.begin(),held_buttons.end(),button)!=held_buttons.end();
+  };
+  const auto reading=[&](const std::string& name){
+    for(const auto& entry:axes)if(entry.first==name)return entry.second;
+    return 0.;
+  };
+  // A binding fires from whichever of its three inputs is active. The key is an
+  // alternative to the buttons and not a condition on them: the same binding is how
+  // a profile says "R1 on the controller, or I on the keyboard", and requiring both
+  // would leave keyboard practice unable to reach any mechanism.
+  const auto by_buttons=[&](const ActionBinding& binding){
+    if(binding.buttons.empty()||!binding.axis.empty())return false;
+    for(const auto& button:binding.buttons)if(!held(button))return false;
+    return true;
+  };
+  const auto by_key=[&](const ActionBinding& binding){
+    return binding.key!=0 && std::find(held_keys.begin(),held_keys.end(),binding.key)!=held_keys.end();
+  };
+  const auto by_axis=[&](const ActionBinding& binding){
+    return !binding.axis.empty() && std::abs(reading(binding.axis))>=binding.deadband;
+  };
+  const auto matches=[&](const ActionBinding& binding){
+    return by_axis(binding)||by_buttons(binding)||by_key(binding);
+  };
+  std::vector<bool> firing(controls.actions.size(),false);
+  for(size_t i=0;i<controls.actions.size();++i)firing[i]=matches(controls.actions[i]);
+  // Shadowing is about buttons only. A binding reached by its key or its axis is not
+  // part of any chord, so it neither shadows nor is shadowed.
+  for(size_t i=0;i<controls.actions.size();++i){
+    if(!firing[i]||!by_buttons(controls.actions[i]))continue;
+    const auto& mine=controls.actions[i].buttons;
+    for(size_t k=0;k<controls.actions.size();++k){
+      if(k==i||!by_buttons(controls.actions[k]))continue;
+      const auto& theirs=controls.actions[k].buttons;
+      if(theirs.size()<=mine.size())continue;
+      const bool superset=std::all_of(mine.begin(),mine.end(),[&](const std::string& button){
+        return std::find(theirs.begin(),theirs.end(),button)!=theirs.end();});
+      if(superset){firing[i]=false;break;}
+    }
+  }
+  std::vector<ActionCommand> requests;
+  for(size_t i=0;i<controls.actions.size();++i){
+    if(!firing[i])continue;
+    const auto& binding=controls.actions[i];
+    auto existing=std::find_if(requests.begin(),requests.end(),
+                               [&](const ActionCommand& r){return r.name==binding.action;});
+    if(existing==requests.end()){requests.push_back({binding.action,0,false,0});existing=requests.end()-1;}
+    if(binding.latch){existing->latch=true;existing->target=binding.target;}
+    else if(!binding.axis.empty()){
+      // An axis is proportional: how far the stick is pushed is how hard the joint
+      // runs. The deadband is already past, so the travel beyond it is rescaled to
+      // the full range rather than starting at a step.
+      const double raw=std::clamp(reading(binding.axis),-1.0,1.0);
+      const double span=std::max(1e-6,1-binding.deadband);
+      const double shaped=std::copysign(std::min(1.,(std::abs(raw)-binding.deadband)/span),raw);
+      existing->value=std::clamp(existing->value+shaped*binding.value,-1.0,1.0);
+    }
+    // Opposed jogs on one action cancel, the way holding both lift buttons does.
+    else existing->value=std::clamp(existing->value+binding.value,-1.0,1.0);
+  }
+  return requests;
+}
+
 double apply_curve(const DriveCurve& curve, double axis) {
   if (!std::isfinite(axis)) return 0;
   axis = std::clamp(axis, -1.0, 1.0);

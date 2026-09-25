@@ -4,17 +4,51 @@
 #include <cmath>
 
 namespace vexsim {
-// A standing driver centered on the near field perimeter.
-inline mjvCamera driver_station_camera(double field_side_m) {
+// Where a standing driver's eyes are: centred outside the near perimeter, at
+// 1.35 m. This never moves, because the driver does not.
+inline void driver_station_eye(double field_side_m, double eye[3]) {
+  eye[0]=0; eye[1]=-field_side_m/2-.55; eye[2]=1.35;
+}
+// The driver's point of view, aimed at a point on the field. The eye is fixed and
+// only the aim changes, which is what a driver actually does: they stand still at
+// the station and turn their head to follow their robot. Passing no target aims at
+// the middle of the field, which is where a view starts before anything moves.
+inline mjvCamera driver_station_camera(double field_side_m,
+                                      double target_x=0, double target_y=0, double target_z=.25) {
   mjvCamera view{};mjv_defaultCamera(&view);view.type=mjCAMERA_FREE;
-  const double eye_x=0,eye_y=-field_side_m/2-.55,eye_z=1.35;
-  view.lookat[2]=.25;
-  const double horizontal=std::hypot(eye_x,eye_y);
-  view.azimuth=std::atan2(-eye_y,-eye_x)*180/pi;
-  view.elevation=-std::atan2(eye_z-view.lookat[2],horizontal)*180/pi;
-  view.distance=std::hypot(horizontal,eye_z-view.lookat[2]);
+  double eye[3];driver_station_eye(field_side_m,eye);
+  view.lookat[0]=target_x; view.lookat[1]=target_y; view.lookat[2]=target_z;
+  const double dx=eye[0]-target_x,dy=eye[1]-target_y,dz=eye[2]-target_z;
+  const double horizontal=std::hypot(dx,dy);
+  // MuJoCo puts the eye at lookat minus distance times the forward direction, so
+  // the angles describe the direction the camera looks, not where it sits: they
+  // point from the eye toward the target, which is the negative of (dx,dy,dz).
+  view.azimuth=std::atan2(-dy,-dx)*180/pi;
+  view.elevation=-std::atan2(dz,horizontal)*180/pi;
+  view.distance=std::hypot(horizontal,dz);
   return view;
 }
+// A driver's head does not snap. The aim eases toward the robot with the same kind
+// of time-based smoothing the chase camera uses, so the view is frame-rate
+// independent, and the eye stays exactly where the driver is standing.
+class DriverStationCamera {
+ public:
+  explicit DriverStationCamera(double field_side_m, double smoothing_s=.25)
+    : side_(field_side_m), smoothing_s_(smoothing_s) {}
+  void aim(const State& robot, double elapsed_s) {
+    const double target[3]{robot.x_m,robot.y_m,robot.z_m+.20};
+    const double alpha=aimed_ ? -std::expm1(-std::max(0.0,elapsed_s)/std::max(smoothing_s_,1e-6)) : 1;
+    for(int i=0;i<3;++i)at_[i]+=(target[i]-at_[i])*alpha;
+    aimed_=true;
+  }
+  void recentre() { aimed_=false; at_[0]=at_[1]=0; at_[2]=.25; }
+  mjvCamera view() const { return driver_station_camera(side_,at_[0],at_[1],at_[2]); }
+  const double* target() const { return at_; }
+ private:
+  double side_, smoothing_s_;
+  double at_[3]{0,0,.25};
+  bool aimed_{};
+};
 // Camera motion only affects rendering, never the simulation clock or physics.
 class ChaseCamera {
  public:

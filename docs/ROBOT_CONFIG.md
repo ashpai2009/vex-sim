@@ -77,3 +77,57 @@ Rollers declare `name`, `parent` (`chassis`/`claw`), `command`, `position_m`, ra
 Claw `reach_extension_m` defaults to zero and accepts 0–0.15 m. It moves the entire wrist and its rollers forward, with visible supports connecting the original carriage mount to the new hinge. The actual practice profile uses 0.05 m to clear the Goal approach limit. This is a simulated mount change, not a measurement from the supplied STEP. It is provisional until loaded reach is measured.
 
 `keep_upright` (default false) selects a chassis constrained to X/Y translation, yaw and a small vertical contact allowance. The 1516X practice profile enables it at the owner’s request. This prevents flips explicitly; use false for free-body balance calibration.
+
+## Imported mechanisms: `bodies` and `controls.actions`
+
+The frames, units, joint direction and gear-ratio sign these fields use, and the file
+each one arrives from, are set out in [the import contract](IMPORT_CONTRACT.md).
+
+The `mechanisms` block above is the 1516X's own lift and claw, hand-built and calibrated. `bodies` is how every other robot states its mechanisms instead of being forced into that shape. A four-bar, a turret, a two-stage arm, a tilting hopper and a cascade are all the same thing here: a parent, an axis, a pivot, measured travel, and a ratio to the motor that drives it. The two coexist; a profile that has no `mechanisms` block pays nothing for its existence.
+
+`bodies` is an array of up to 24 entries, each hanging off `chassis` or off another entry:
+
+| Key | Meaning |
+| --- | --- |
+| `name` | Unique, and the name a `visual_meshes` entry attaches to. `lift`, `claw` and `wrist_mount` are only taken when the built-in mechanisms are enabled |
+| `parent` | `chassis`, or another body. Cycles are rejected |
+| `joint` | `hinge`, `slide` or `fixed` |
+| `axis` | Joint axis **in the parent frame**, which is the frame CAD reports a pivot in. Normalised on load, and carried into the body frame if `rest_rotation_deg` is non-zero |
+| `pivot_m` | Joint origin in the parent frame, at rest |
+| `rest_rotation_deg` | Body orientation at rest relative to the parent, Euler XYZ |
+| `min`, `max`, `start` | Travel and resting pose in the joint's own units: **degrees for a hinge, metres for a slide**. Always measured; a CAD pivot axis states where a joint is and never how far it turns |
+| `mass_kg`, `com_offset_m`, `inertia_size_m` | Mass, its centre in the body frame, and the extents it is spread over. `inertia_size_m` is required: a mass with no extents has no inertia |
+| `collision_boxes` | Up to 8 body-local proxies, same shape as the chassis ones. Boxes by design; render meshes are never collision geometry |
+| `command` | The action name this joint answers to. Omitted leaves it passive: it still moves, nothing drives it |
+| `joint: "builtin"` | Only in a body manifest, never in a profile: `chassis` and `wheel0..wheel3` are bodies the engine already owns and moves, and the manifest only says which CAD components ride on them |
+| `motors`, `cartridge_rpm`, `efficiency` | The V5 motors geared to it. `motors` must match how many entries in `motors` are assigned to this body |
+| `output_per_motor_rev` | Joint revolutions per motor revolution for a hinge; metres of travel per motor revolution for a slide. A 12T driving a 60T is `0.2`; a 38 mm spool through 1:1 is `0.2393` |
+| `damping`, `hold`, `hold_kp`, `hold_kd` | Joint damping, and whether the joint holds the pose it was left at. Zero gains derive them from the joint's own stall |
+| `reflected_inertia` | Rotor inertia reflected to the joint. Zero derives it from the gearing, which is almost always right |
+| `linked_to`, `link_ratio` | Rigidly tie this joint to another at a fixed ratio: a cascade stage, a chained roller, a linked four-bar side. A linked joint follows and cannot also be driven |
+
+The derived figure is one number standing in for every V5 motor, so a joint that uses it
+is recorded as provisional and named at every run; measure and state `reflected_inertia`
+for a mechanism whose response you care about. Reflected inertia is not optional physics. A reduction multiplies rotor inertia by the square of the ratio, so a 20:1 arm carries far more of its motors' inertia than of its own link's. Leaving it out lets an undamped geared joint gain hundreds of degrees per second in one 2 ms step at stall, bounce off both limits, and read as a mechanism that cannot move at all. The derived value uses 5 × 10⁻⁴ kg·m² per motor at its own output shaft, which is what the drivetrain's measured `reflected_inertia_kg_m2` of 0.002 implies behind its 2:1 reduction.
+
+Holding is done against the solver rather than against the geometry: at zero command the joint cancels its own `qfrc_bias` and closes the remaining error. Nothing in that path has to know the mechanism's shape, which is what lets an arbitrary linkage hold station.
+
+`controls.actions` is how the driver reaches them: up to 32 bindings of `action` (a body's `command`) to one of three inputs, plus a signed `value`:
+
+- `buttons` — a list; all must be held at once.
+- `key` — one uppercase A-Z, an **alternative** to the buttons and not a condition on them, so the same binding says "R1 on the controller, or I on the keyboard".
+- `axis` — `left_x`, `left_y`, `right_x`, `right_y`, `trigger_l` or `trigger_r`, with a `deadband` (default 0.05). The command is proportional to how far the axis is pushed, rescaled past the deadband so it does not start with a step. An axis binding is neither shadowed by a chord nor shadows one, and it cannot also be latched: an axis says how hard to run, not where to stop.
+
+A binding may also `latch` with a `target` pose in the joint's own units, which persists after the button is released.
+
+The buttons a mechanism may name are the twelve a V5 Controller actually has: `a`, `b`, `x`, `y`, `l1`, `r1`, `l2`, `r2` and the four d-pad directions. `start` and `back` are deliberately excluded even though a desktop gamepad has them and the app's own brake/reset/pause/recenter may use them — a mechanism bound to a button the real controller lacks works in practice and cannot exist on the robot.
+
+Every button in a chord must be held for its binding to fire, and **a binding whose button set is a strict subset of another matching binding's is shadowed and does not fire**. That is what makes a chord a gesture of its own: bind L1 to "wrist down", L2 to "wrist up" and L1+L2 to "wrist to match-load", and holding both runs only the third. Without the shadowing rule the two single-button bindings would both fire and their +1 and −1 would cancel, so the chord would silently do nothing. Shadowing compares button sets rather than counting buttons, so an unrelated action held at the same time is unaffected. Opposed jogs on one action do cancel, the way holding both lift buttons does.
+
+A latched binding on a body with `hold: false` is refused. A latch asks for a pose and expects it to be kept; a joint that holds nothing keeps none, so the request would be accepted and quietly do nothing. A free-spinning roller has no pose to ask for — jog it instead.
+
+The profile is refused when a body is driven but no motor is wired to it, when a motor is assigned to a body that does not exist or is not driven, when a body's stated motor count disagrees with how many are wired, when a driven body has no binding at all, when two bindings share a button combination, when a latched target lies outside the measured travel, or when the stated gearing cannot hold the joint's own mass at full reach. A mechanism the driver cannot reach is the most common way an import looks finished and is not, so it is refused rather than reported.
+
+Telemetry reports each imported joint as a `JointState`: `position`, `speed`, `voltage`, the `target` it is being driven or held to, its `min` and `max`, and `driven`, which is true while a driver input is asking for it. A joint holding a pose and a joint being driven to one are identical in position alone, which is most of what a driver needs to tell apart. The driving overlay shows name, now/ask and range for up to six joints and marks the driven one; `[F4]` lists them all with voltages beside the profile's unmeasured parameters.
+
+`./build/vex-sim-headless PROFILE mechanisms 2` drives every imported joint to both ends of its measured travel, then lets go for a second and checks it held. `./build/vex-sim PROFILE --audit-poses DIR` drives them to rest, halfway, both limits and a combined pose, checks each settles and that no body is non-finite, below the tiles or a metre off the robot, renders a frame per pose, and requires every driven body to be in a genuinely different pose at its maximum — judging a hinge on its orientation and a slide on its position, because a hinge's own origin sits on its pivot and never translates. The time budget comes from each mechanism's own free speed, so a 100 rpm turret through a 5:1 is not judged against a 600 rpm spool.

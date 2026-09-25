@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "name": "Placed start: position and orientation",
+  "_note": "Shows the start block: the robot is set down at a stated position and heading before the first step, so every distance after it is measured from a known pose instead of from wherever the profile happens to start. The legs afterwards are a square that returns to the start, which is what makes a placement error visible.",
+  "start": {
+    "x_m": 0.9,
+    "y_m": -0.9,
+    "heading_deg": 45,
+    "_note": "Facing the near corner diagonally, which a profile start pose cannot express without editing the profile."
+  },
+  "steps": [
+    {"action": "wait", "timeout_s": 0.5, "note": "let the field settle"},
+    {"action": "claw", "value": -90, "timeout_s": 2.0, "note": "intake pose"},
+    {"action": "lift", "value": 0.15, "timeout_s": 3.0, "note": "carry height"},
+    {"action": "drive", "value": 0.3, "power": 0.35, "timeout_s": 4.0, "note": "first leg"},
+    {"action": "strafe", "value": 0.3, "power": 0.35, "timeout_s": 4.0, "note": "sideways leg, which only an X-drive can do"},
+    {"action": "turn", "value": -45, "power": 0.4, "timeout_s": 4.0, "note": "square up to the field axes"},
+    {"action": "lift", "value": 0.0, "timeout_s": 3.0, "note": "back to the floor"}
+  ]
+}

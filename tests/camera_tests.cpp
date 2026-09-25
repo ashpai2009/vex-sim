@@ -16,6 +16,49 @@ int main(int argc,char** argv){
     require(std::abs(station_eye[0])<.05&&station_eye[1]<-sim.config().field_side_m/2-.4&&
       std::abs(station_eye[2]-1.35)<.001,"driver eye is centered outside the near perimeter");
     require(station.elevation>-30&&station.elevation<-15&&station.distance<3.5,"driver view has a low angle and nearby distance");
+    // The driver stands still and turns their head, so the eye must not move when
+    // the aim follows the robot, and the aim must actually reach it.
+    {
+      const double side=sim.config().field_side_m;
+      double eye_expected[3];driver_station_eye(side,eye_expected);
+      DriverStationCamera following(side);
+      State away;away.x_m=1.2;away.y_m=0.9;away.z_m=.11;
+      for(int frame=0;frame<240;++frame)following.aim(away,1.0/60);
+      auto aimed=following.view();
+      mjv_updateScene(sim.model(),sim.render_data(),&options,nullptr,&aimed,mjCAT_ALL,&scene.value);
+      const double aimed_eye[3]{scene.value.camera[0].pos[0],scene.value.camera[0].pos[1],scene.value.camera[0].pos[2]};
+      // Compared against the centred aim rather than against the nominal eye,
+      // because MuJoCo reconstructs the eye from azimuth/elevation/distance and
+      // that round trip is not bit-exact. What matters is that following the robot
+      // does not move it.
+      DriverStationCamera centred(side);
+      auto middle=centred.view();
+      mjv_updateScene(sim.model(),sim.render_data(),&options,nullptr,&middle,mjCAT_ALL,&scene.value);
+      const double centred_eye[3]{scene.value.camera[0].pos[0],scene.value.camera[0].pos[1],scene.value.camera[0].pos[2]};
+      std::cout<<"  Driver eye "<<centred_eye[0]<<", "<<centred_eye[1]<<", "<<centred_eye[2]
+               <<" aimed at the middle; "<<aimed_eye[0]<<", "<<aimed_eye[1]<<", "<<aimed_eye[2]
+               <<" aimed at the robot at "<<following.target()[0]<<", "<<following.target()[1]
+               <<"; nominal "<<eye_expected[0]<<", "<<eye_expected[1]<<", "<<eye_expected[2]<<"\n";
+      for(int axis=0;axis<3;++axis)
+        require(std::abs(aimed_eye[axis]-centred_eye[axis])<.05,"the driver's eye does not move when the aim follows the robot");
+      require(std::abs(centred_eye[2]-eye_expected[2])<.02,"the driver's eye stays at standing height");
+      require(centred_eye[1]<-side/2-.4,"the driver stands outside the near perimeter");
+      require(std::abs(following.target()[0]-away.x_m)<.01&&std::abs(following.target()[1]-away.y_m)<.01,
+              "the aim reaches the robot");
+      // Frame-rate independence, the same property the chase camera has.
+      DriverStationCamera sixty_hz(side),fast_hz(side);
+      sixty_hz.aim(State{},0);fast_hz.aim(State{},0);
+      for(int frame=0;frame<60;++frame)sixty_hz.aim(away,1.0/60);
+      for(int frame=0;frame<144;++frame)fast_hz.aim(away,1.0/144);
+      require(std::abs(sixty_hz.target()[0]-fast_hz.target()[0])<1e-10,"driver aim smoothing follows elapsed time, not frame count");
+      // Recentring drops the follow, so the next aim snaps rather than easing.
+      DriverStationCamera reset(side);
+      for(int frame=0;frame<240;++frame)reset.aim(away,1.0/60);
+      reset.recentre();
+      require(std::abs(reset.target()[0])<1e-12&&std::abs(reset.target()[1])<1e-12,"recentring returns the aim to the field centre");
+      reset.aim(away,1.0/60);
+      require(std::abs(reset.target()[0]-away.x_m)<1e-12,"the first aim after recentring snaps to the robot");
+    }
     CameraConfig settings;
     ChaseCamera chase(settings);State robot;robot.z_m=.11;chase.recenter(robot);
     auto frame=[&]{auto view=chase.view();mjv_updateScene(sim.model(),sim.render_data(),&options,nullptr,&view,mjCAT_ALL,&scene.value);};

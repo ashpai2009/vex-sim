@@ -21,8 +21,9 @@ add_library(vexsim_config src/config.cpp src/field.cpp src/override_geometry.cpp
 target_include_directories(vexsim_config PUBLIC include PRIVATE "${VEXSIM_DEPS}/json")
 target_compile_options(vexsim_config PRIVATE -Wall -Wextra -Wpedantic)
 include(CTest)
-add_library(vexsim_core src/simulation.cpp src/model.cpp src/visuals.cpp src/driver.cpp src/v5_input.cpp src/v5_usb.cpp)
+add_library(vexsim_core src/simulation.cpp src/model.cpp src/visuals.cpp src/driver.cpp src/v5_input.cpp src/v5_usb.cpp src/autonomous.cpp)
 target_link_libraries(vexsim_core PUBLIC vexsim_config mujoco_native "-framework IOKit" "-framework CoreFoundation")
+target_include_directories(vexsim_core PRIVATE "${VEXSIM_DEPS}/json")
 target_compile_options(vexsim_core PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(vex-controller-check apps/controller_check.cpp)
 target_link_libraries(vex-controller-check PRIVATE vexsim_core)
@@ -82,9 +83,43 @@ if(BUILD_TESTING)
   add_executable(loader-controls-tests tests/loader_controls_tests.cpp)
   target_link_libraries(loader-controls-tests PRIVATE vexsim_core)
   add_test(NAME loader-controls COMMAND loader-controls-tests "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json")
+  add_executable(nested-pair-tests tests/nested_pair_tests.cpp)
+  target_link_libraries(nested-pair-tests PRIVATE vexsim_core)
+  add_test(NAME nested-pair COMMAND nested-pair-tests "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json")
+  # The field audit is a gate as well as a listing: it exits non-zero when an
+  # element fails to compile, a Toggle reaches the wall, symmetry breaks, or the
+  # starting layout overlaps or creeps.
+  add_test(NAME field-audit COMMAND vex-sim-headless "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json" field-audit)
+  # The Skills preset is a different layout, so it is audited separately.
+  add_test(NAME field-audit-skills COMMAND vex-sim-headless "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json" field-audit skills)
+  add_executable(autonomous-tests tests/autonomous_tests.cpp)
+  target_link_libraries(autonomous-tests PRIVATE vexsim_core)
+  target_include_directories(autonomous-tests PRIVATE "${VEXSIM_DEPS}/json")
+  add_test(NAME autonomous COMMAND autonomous-tests "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json")
+  add_test(NAME auton-example COMMAND vex-sim-headless "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json" auton "${CMAKE_CURRENT_SOURCE_DIR}/routines/skills-opener.json")
+  add_test(NAME auton-start-pose COMMAND vex-sim-headless "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json" auton "${CMAKE_CURRENT_SOURCE_DIR}/routines/start-pose.json")
   add_executable(driver-tests tests/driver_tests.cpp)
   target_link_libraries(driver-tests PRIVATE vexsim_core)
   add_test(NAME driver COMMAND driver-tests "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json")
+  add_executable(bodies-tests tests/bodies_tests.cpp)
+  target_link_libraries(bodies-tests PRIVATE vexsim_core vexsim_config)
+  add_test(NAME bodies COMMAND bodies-tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles/arm.json")
+  # The same fixture driven through the physics: every imported joint to both of
+  # its measured limits, then held there with the button released.
+  add_test(NAME imported-mechanisms COMMAND vex-sim-headless "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles/arm.json" mechanisms 2)
+  # The Python side of the import pipeline. These need only a plain python3: the
+  # fixtures are synthetic assemblies built from VEX catalogue names, so they run
+  # on a clean checkout with no CAD dependencies and nobody's private robot.
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME body-mapping COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/body_mapping_tests.py")
+    add_test(NAME import-end-to-end COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_end_to_end_tests.py"
+             "$<TARGET_FILE:vex-sim-headless>")
+    add_test(NAME import-failures COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_failure_tests.py")
+  endif()
   add_executable(config-tests tests/config_tests.cpp)
   target_link_libraries(config-tests PRIVATE vexsim_config)
   add_test(NAME config COMMAND config-tests "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json")

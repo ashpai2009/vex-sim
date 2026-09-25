@@ -1,0 +1,187 @@
+#include "vexsim/autonomous.hpp"
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+using namespace vexsim;
+void require(bool condition,const std::string& why){if(!condition)throw std::runtime_error(why);}
+int main(int argc,char** argv){
+  try{
+    if(argc!=2)throw std::runtime_error("expected robot profile path");
+    int failures=0;
+    auto test=[&](const char* name,std::function<void()> body){
+      try{body();std::cout<<"PASS "<<name<<'\n';}
+      catch(const std::exception& e){++failures;std::cerr<<"FAIL "<<name<<": "<<e.what()<<'\n';}
+    };
+    const std::string minimal=R"({"schema_version":1,"name":"one step",
+      "steps":[{"action":"drive","value":0.2,"timeout_s":3}]})";
+
+    test("a routine parses, defaults its tolerances and keeps its notes",[&]{
+      const auto program=parse_auton(minimal,"fixture");
+      require(program.name=="one step","the name survives");
+      require(program.steps.size()==1,"one step");
+      require(std::abs(program.steps[0].tolerance-.02)<1e-12,"a drive step defaults to a 20 mm tolerance");
+      require(std::abs(program.steps[0].power-.5)<1e-12,"power defaults to half");
+      const auto turning=parse_auton(R"({"schema_version":1,"name":"t","steps":[
+        {"action":"turn","value":90,"note":"face the Goal"}]})","fixture");
+      require(std::abs(turning.steps[0].tolerance-2.0)<1e-12,"a turn step defaults to 2 degrees");
+      require(turning.steps[0].note=="face the Goal","the note is carried through");
+    });
+
+    test("a bad routine is refused with the file and the reason",[&]{
+      auto rejects=[&](const std::string& text,const std::string& expected){
+        std::string error;
+        try{(void)parse_auton(text,"fixture.json");}catch(const std::exception& e){error=e.what();}
+        if(error.find(expected)==std::string::npos||error.find("fixture.json")==std::string::npos)
+          throw std::runtime_error("expected '"+expected+"' with the filename, got '"+error+"'");
+      };
+      rejects(R"({"name":"x","steps":[]})","schema_version");
+      rejects(R"({"schema_version":1,"name":"x","steps":[]})","at least one step");
+      rejects(R"({"schema_version":1,"name":"x","steps":[{"action":"fly","value":1}]})","unknown action");
+      rejects(R"({"schema_version":1,"name":"x","steps":[{"action":"drive","value":9}]})","limited to 4 m");
+      rejects(R"({"schema_version":1,"name":"x","steps":[{"action":"lift","value":-1}]})","lift height");
+      rejects(R"({"schema_version":1,"name":"x","steps":[{"action":"drive","value":1,"power":0}]})","power must be");
+      rejects(R"({"schema_version":1,"name":"x","steps":[{"action":"drive","value":1,"timeout_s":99}]})","timeout_s");
+      rejects(R"({"schema_version":1,"name":"x","steps":[{"action":"drive","value":1,"loader":9}]})","loader must be");
+      // A key nothing reads is a silent lie about what the routine does.
+      rejects(R"({"schema_version":1,"name":"x","steps":[{"action":"wait","timeuot_s":1}]})","unknown step key");
+      rejects(R"({"schema_version":1,"name":"x","stpes":[]})","unknown routine key");
+      // Longer than a Skills run cannot finish inside one.
+      std::ostringstream many;many<<R"({"schema_version":1,"name":"x","steps":[)";
+      for(int i=0;i<25;++i)many<<(i?",":"")<<R"({"action":"wait","timeout_s":3})";
+      many<<"]}";
+      rejects(many.str(),"more than 60 seconds");
+      // Underscore keys are the documented comment escape and must still load.
+      (void)parse_auton(R"({"schema_version":1,"_why":"notes","name":"x","steps":[
+        {"action":"wait","timeout_s":1,"_why":"settle"}]})","fixture.json");
+    });
+
+    test("a drive step measures travel and reports how short it stopped",[&]{
+      auto config=load_config(argv[1]);
+      config.visual_meshes.clear();config.has_field=false;config.field={};config.field_side_m=12;
+      config.start_x_m=config.start_y_m=config.start_heading_deg=0;
+      Simulation sim(config);
+      const auto program=parse_auton(R"({"schema_version":1,"name":"square-ish","steps":[
+        {"action":"drive","value":0.4,"power":0.5,"timeout_s":5},
+        {"action":"turn","value":90,"power":0.4,"timeout_s":5},
+        {"action":"drive","value":0.3,"power":0.5,"timeout_s":5}]})","fixture");
+      const auto outcome=run_auton(sim,program);
+      require(outcome.steps.size()==3,"every step reported");
+      for(const auto& step:outcome.steps)
+        require(step.finished,"a clear floor lets each step finish: "+step.action);
+      const auto state=sim.state();
+      std::cout<<"  drive/turn/drive ended at "<<state.x_m<<", "<<state.y_m<<" facing "
+               <<state.heading_rad*180/pi<<" deg after "<<outcome.seconds<<" s\n";
+      // A 90 degree turn then 0.3 m: the second leg has to be roughly across the
+      // first, which is the check that turn and drive share one frame of reference.
+      require(std::abs(state.x_m)>.2,"the second leg went across the first");
+      require(std::abs(std::remainder(state.heading_rad*180/pi-90,360))<6,"the heading ends near the commanded turn");
+      require(outcome.ok(),"nothing timed out");
+    });
+
+    test("a step that cannot finish is reported as timed out, not as success",[&]{
+      auto config=load_config(argv[1]);
+      config.visual_meshes.clear();config.has_field=false;config.field={};config.field_side_m=12;
+      config.start_x_m=config.start_y_m=config.start_heading_deg=0;
+      Simulation sim(config);
+      // 3 m in 0.4 s is not possible for this drivetrain, so the step must say so.
+      const auto program=parse_auton(R"({"schema_version":1,"name":"impossible","steps":[
+        {"action":"drive","value":3.0,"power":1.0,"timeout_s":0.4}]})","fixture");
+      const auto outcome=run_auton(sim,program);
+      require(outcome.steps.size()==1&&!outcome.steps[0].finished,"the step is marked timed out");
+      require(outcome.timed_out==1&&outcome.completed==0,"the tally counts it as a timeout");
+      require(!outcome.ok(),"the routine reports itself unsuccessful");
+      require(outcome.steps[0].error>1.0,"it reports how far short it stopped");
+      std::cout<<"  impossible drive stopped "<<outcome.steps[0].error<<" m short\n";
+    });
+
+    test("the same routine on the same profile runs identically",[&]{
+      auto config=load_config(argv[1]);
+      config.visual_meshes.clear();config.has_field=false;config.field={};config.field_side_m=12;
+      config.start_x_m=config.start_y_m=config.start_heading_deg=0;
+      const auto program=parse_auton(R"({"schema_version":1,"name":"repeat","steps":[
+        {"action":"drive","value":0.3,"timeout_s":4},
+        {"action":"turn","value":-45,"timeout_s":4}]})","fixture");
+      State first{},second{};
+      for(int round=0;round<2;++round){
+        Simulation sim(config);
+        (void)run_auton(sim,program);
+        (round==0?first:second)=sim.state();
+      }
+      require(std::abs(first.x_m-second.x_m)<1e-12&&std::abs(first.y_m-second.y_m)<1e-12&&
+              std::abs(first.heading_rad-second.heading_rad)<1e-12,"a routine is deterministic");
+    });
+
+    test("the shipped example routine loads and every step is reachable",[&]{
+      const auto here=std::filesystem::path(argv[1]).parent_path().parent_path().parent_path();
+      const auto path=here/"routines"/"skills-opener.json";
+      require(std::filesystem::exists(path),"routines/skills-opener.json ships with the repository");
+      const auto program=load_auton(path);
+      require(!program.steps.empty(),"the example has steps");
+      double total=0;for(const auto& step:program.steps)total+=step.timeout_s;
+      require(total<=60,"the example fits inside a Skills run");
+      std::cout<<"  example routine '"<<program.name<<"' has "<<program.steps.size()
+               <<" steps totalling at most "<<total<<" s\n";
+    });
+
+    test("a start block places the robot before the first step",[&]{
+      auto config=load_config(argv[1]);
+      config.visual_meshes.clear();config.has_field=false;config.field={};config.field_side_m=12;
+      config.start_x_m=config.start_y_m=config.start_heading_deg=0;
+      const auto program=parse_auton(R"({"schema_version":1,"name":"placed",
+        "start":{"x_m":1.1,"y_m":-0.8,"heading_deg":135},
+        "steps":[{"action":"wait","timeout_s":0.2}]})","fixture");
+      require(program.start.set,"the start block is parsed");
+      Simulation sim(config);
+      const auto before=sim.state();
+      require(std::hypot(before.x_m,before.y_m)<1e-9,"the profile start pose is the origin here");
+      (void)run_auton(sim,program);
+      const auto after=sim.state();
+      // The robot settles under gravity during the wait, so this is a placement
+      // check with a millimetre of slack rather than an exact teleport check.
+      require(std::abs(after.x_m-1.1)<.005&&std::abs(after.y_m+0.8)<.005,
+        "the robot starts where the routine says");
+      require(std::abs(std::remainder(after.heading_rad*180/pi-135,360))<1.0,
+        "the robot starts facing where the routine says");
+      // Odometry has to agree, because a routine that lies about where it started
+      // would make every dead-reckoned distance after it wrong.
+      require(std::hypot(after.odometry.x_m-1.1,after.odometry.y_m+0.8)<.02,
+        "odometry starts from the placed pose");
+    });
+
+    test("a start pose outside the perimeter is rejected rather than clamped",[&]{
+      auto config=load_config(argv[1]);
+      config.visual_meshes.clear();config.has_field=false;config.field={};config.field_side_m=12;
+      const auto program=parse_auton(R"({"schema_version":1,"name":"off field",
+        "start":{"x_m":1.8,"y_m":0,"heading_deg":0},
+        "steps":[{"action":"wait","timeout_s":0.2}]})","fixture");
+      Simulation sim(config);
+      bool threw=false;
+      try{sim.place_robot(20,0,0);}catch(const std::exception&){threw=true;}
+      require(threw,"a pose beyond the wall is refused");
+      // Inside a 12 m fixture field the routine's own pose is fine, so the bound
+      // that matters is the field's, not a constant in the parser.
+      (void)run_auton(sim,program);
+    });
+
+    test("score and collect are accepted, and score refuses a value",[&]{
+      const auto program=parse_auton(R"({"schema_version":1,"name":"actions","steps":[
+        {"action":"collect","power":0.3,"timeout_s":6},
+        {"action":"strafe","value":-0.4,"timeout_s":4},
+        {"action":"score","timeout_s":10}]})","fixture");
+      require(program.steps.size()==3,"the three new actions parse");
+      require(program.steps[2].tolerance>0,"score gets a default tolerance");
+      bool threw=false;
+      try{parse_auton(R"({"schema_version":1,"name":"bad","steps":[
+        {"action":"score","value":0.5,"timeout_s":5}]})","fixture");}
+      catch(const std::exception&){threw=true;}
+      require(threw,"score rejects a value it would ignore");
+    });
+
+    if(failures){std::cerr<<failures<<" autonomous test(s) failed\n";return 1;}
+    std::cout<<"PASS: autonomous routine parsing, execution, reporting and determinism\n";
+  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}

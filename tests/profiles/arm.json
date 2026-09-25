@@ -1,0 +1,321 @@
+{
+  "schema_version": 1,
+  "camera": {
+    "distance_m": 1.15,
+    "elevation_deg": -20,
+    "target_height_m": 0.07,
+    "lookahead_m": 0.12,
+    "smoothing_s": 0.08
+  },
+  "name": "Arm fixture (synthetic, not a real robot)",
+  "drivetrain_type": "x_drive",
+  "mass_kg": 8.0,
+  "width_m": 0.32,
+  "length_m": 0.32,
+  "height_m": 0.1,
+  "wheel_radius_m": 0.0508,
+  "wheel_width_m": 0.025,
+  "wheel_mass_kg": 0.12,
+  "wheel_axial_inertia_kg_m2": 0.00016,
+  "wheel_radial_inertia_kg_m2": 8.5e-05,
+  "reflected_inertia_kg_m2": 0.002,
+  "wheel_offset_z_m": -0.06,
+  "timestep_s": 0.002,
+  "control_period_s": 0.01,
+  "contact_time_s": 0.01,
+  "gravity_m_s2": 9.81,
+  "field_side_m": 3.6576,
+  "wall_height_m": 0.2,
+  "wall_thickness_m": 0.04,
+  "collision_friction": 0.4,
+  "nominal_voltage_v": 12.0,
+  "supply_voltage_v": 12.0,
+  "free_speed_rpm": 200.0,
+  "stall_torque_nm": 1.5,
+  "max_torque_nm": 1.5,
+  "external_ratio": 1.0,
+  "efficiency": 0.85,
+  "bearing_drag_nm_per_rad_s": 0.001,
+  "drive_friction": 0.9,
+  "roller_friction": 0.035,
+  "slip_speed_m_s": 0.12,
+  "roller_slip_speed_m_s": 0.06,
+  "rolling_resistance": 0.012,
+  "resistance_speed_m_s": 0.05,
+  "start_x_m": 0.0,
+  "start_y_m": 0.0,
+  "start_z_m": 0.14,
+  "start_heading_deg": 0.0,
+  "wheels": [
+    {
+      "x_m": -0.16,
+      "y_m": 0.16,
+      "drive_angle_deg": 45.0
+    },
+    {
+      "x_m": 0.16,
+      "y_m": 0.16,
+      "drive_angle_deg": 135.0
+    },
+    {
+      "x_m": -0.16,
+      "y_m": -0.16,
+      "drive_angle_deg": 135.0
+    },
+    {
+      "x_m": 0.16,
+      "y_m": -0.16,
+      "drive_angle_deg": 45.0
+    }
+  ],
+  "drive_keys": [
+    "W",
+    "S",
+    "D",
+    "A",
+    "Q",
+    "E"
+  ],
+  "input_scale": 0.65,
+  "brake": true,
+  "bodies": [
+    {
+      "name": "turret",
+      "parent": "chassis",
+      "joint": "hinge",
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "pivot_m": [
+        0,
+        0,
+        0.09
+      ],
+      "min": -170,
+      "max": 170,
+      "start": 0,
+      "mass_kg": 0.7,
+      "com_offset_m": [
+        0,
+        0,
+        0.03
+      ],
+      "inertia_size_m": [
+        0.12,
+        0.12,
+        0.06
+      ],
+      "command": "turret",
+      "motors": 1,
+      "cartridge_rpm": 100,
+      "output_per_motor_rev": 0.2,
+      "efficiency": 0.8,
+      "damping": 0.2,
+      "collision_boxes": [
+        {
+          "size_m": [
+            0.12,
+            0.12,
+            0.06
+          ],
+          "position_m": [
+            0,
+            0,
+            0.03
+          ]
+        }
+      ]
+    },
+    {
+      "name": "arm",
+      "parent": "turret",
+      "joint": "hinge",
+      "axis": [
+        1,
+        0,
+        0
+      ],
+      "pivot_m": [
+        0,
+        0,
+        0.06
+      ],
+      "min": -10,
+      "max": 95,
+      "start": 0,
+      "mass_kg": 0.6,
+      "com_offset_m": [
+        0,
+        0.11,
+        0
+      ],
+      "inertia_size_m": [
+        0.06,
+        0.22,
+        0.04
+      ],
+      "command": "arm",
+      "motors": 2,
+      "cartridge_rpm": 100,
+      "output_per_motor_rev": 0.05,
+      "efficiency": 0.8,
+      "damping": 0.4
+    },
+    {
+      "name": "extension",
+      "parent": "arm",
+      "joint": "slide",
+      "axis": [
+        0,
+        1,
+        0
+      ],
+      "pivot_m": [
+        0,
+        0.2,
+        0
+      ],
+      "min": 0,
+      "max": 0.25,
+      "start": 0,
+      "mass_kg": 0.35,
+      "com_offset_m": [
+        0,
+        0.06,
+        0
+      ],
+      "inertia_size_m": [
+        0.05,
+        0.14,
+        0.03
+      ],
+      "command": "extension",
+      "motors": 1,
+      "cartridge_rpm": 200,
+      "output_per_motor_rev": 0.02,
+      "efficiency": 0.8,
+      "damping": 3.0
+    }
+  ],
+  "motors": [
+    {
+      "name": "drive_fl",
+      "assignment": "wheel0",
+      "port": 1,
+      "cartridge_rpm": 200.0
+    },
+    {
+      "name": "drive_fr",
+      "assignment": "wheel1",
+      "port": 2,
+      "cartridge_rpm": 200.0
+    },
+    {
+      "name": "drive_bl",
+      "assignment": "wheel2",
+      "port": 3,
+      "cartridge_rpm": 200.0
+    },
+    {
+      "name": "drive_br",
+      "assignment": "wheel3",
+      "port": 4,
+      "cartridge_rpm": 200.0
+    },
+    {
+      "name": "turret_motor",
+      "assignment": "turret",
+      "port": 5,
+      "cartridge_rpm": 100
+    },
+    {
+      "name": "arm_left",
+      "assignment": "arm",
+      "port": 6,
+      "cartridge_rpm": 100
+    },
+    {
+      "name": "arm_right",
+      "assignment": "arm",
+      "port": 7,
+      "reversed": true,
+      "cartridge_rpm": 100
+    },
+    {
+      "name": "extension_motor",
+      "assignment": "extension",
+      "port": 8,
+      "cartridge_rpm": 200
+    }
+  ],
+  "controls": {
+    "actions": [
+      {
+        "action": "turret",
+        "buttons": [
+          "left"
+        ],
+        "value": 1,
+        "key": "Z"
+      },
+      {
+        "action": "turret",
+        "buttons": [
+          "right"
+        ],
+        "value": -1,
+        "key": "X"
+      },
+      {
+        "action": "arm",
+        "buttons": [
+          "r1"
+        ],
+        "value": 1,
+        "key": "I"
+      },
+      {
+        "action": "arm",
+        "buttons": [
+          "r2"
+        ],
+        "value": -1,
+        "key": "K"
+      },
+      {
+        "action": "arm",
+        "buttons": [
+          "r1",
+          "r2"
+        ],
+        "latch": true,
+        "target": 90,
+        "key": "U"
+      },
+      {
+        "action": "extension",
+        "buttons": [
+          "l1"
+        ],
+        "value": 1,
+        "key": "J"
+      },
+      {
+        "action": "extension",
+        "buttons": [
+          "l2"
+        ],
+        "value": -1,
+        "key": "L"
+      },
+      {
+        "action": "extension",
+        "axis": "trigger_r",
+        "value": 1,
+        "deadband": 0.1
+      }
+    ]
+  }
+}

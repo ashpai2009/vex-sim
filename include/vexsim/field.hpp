@@ -74,6 +74,18 @@ struct Field {
 Field load_field(const std::filesystem::path& path);
 // V5RC Override v2.0 RSC4 setup: empty Goals and the reduced Skills reserve.
 Field override_skills_field(Field field);
+// Initially coaxial Cup+Pin placements; each piece still has its own free joint.
+std::vector<std::array<int,2>> upright_cup_pin_pairs(const Field& field);
+// Reserve stock for the Loaders' nested Cup+Pin load, which dispenses a Pin already
+// sitting in a Cup as one object. Each pair is a match-load Cup and a match-load Pin
+// of the same alliance; the constraint holding them together exists from model build
+// but stays inactive until a pair is actually dispensed.
+std::vector<std::array<int,2>> match_load_cup_pin_pairs(const Field& field);
+// How far above a Cup's centre a nested Pin's centre sits, matching the field's own
+// authored nested stacks. The Loaders' nested load is built at this spacing and the
+// weld holding it together is authored with it, so nothing has to be rewritten at
+// runtime when a pair is dispensed.
+inline constexpr double nested_pin_seat_m = .0835;
 std::string field_assets(const Field& field);
 std::string field_mjcf(const Field& field);
 }

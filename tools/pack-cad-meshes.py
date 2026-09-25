@@ -17,19 +17,30 @@ BODIES = ('chassis', 'wheel0', 'wheel1', 'wheel2', 'wheel3', 'lift', 'claw', 'wr
 
 
 def body_assignment(path, excluded):
-    """Component -> body name from a reviewed manifest, rejecting gaps and overlaps."""
+    """Component -> body name from a reviewed manifest, rejecting gaps and overlaps.
+
+    Two manifests are accepted. map-assembly.py writes the 1516X's chassis-and-wheels
+    split and its own checks, and its body names have to be ones the built-in model
+    has. map-bodies.py writes an arbitrary body tree for an imported robot, and its
+    names are whatever that robot's mechanisms are called; they are matched against
+    the profile by the `bodies` block instead of against a fixed list here.
+    """
     manifest=json.loads(Path(path).read_text(encoding='utf-8'))
-    if manifest.get('schema_version')!=1 or 'bodies' not in manifest:raise ValueError('expected a map-assembly.py body manifest')
-    failed=[c['name'] for c in manifest['checks'] if not c['passed']]
-    if failed:raise ValueError('body manifest has failing checks: '+', '.join(failed))
+    if manifest.get('schema_version')!=1 or 'bodies' not in manifest:raise ValueError('expected a map-assembly.py or map-bodies.py body manifest')
+    imported=str(manifest.get('mapper','')).startswith('vexsim map-bodies')
+    if imported:
+        if manifest.get('review'):raise ValueError(f'{len(manifest["review"])} assignment(s) are still marked for review; resolve them with tools/import-review.py before packing meshes against them')
+    else:
+        failed=[c['name'] for c in manifest['checks'] if not c['passed']]
+        if failed:raise ValueError('body manifest has failing checks: '+', '.join(failed))
     assignment={}
     for body in manifest['bodies']:
-        if body['name'] not in BODIES:raise ValueError('unsupported body name: '+body['name'])
+        if not imported and body['name'] not in BODIES:raise ValueError('unsupported body name: '+body['name'])
         for component in body['components']:
             if component in assignment:raise ValueError(f'component {component} is claimed by two bodies')
             if component in excluded:raise ValueError(f'component {component} is both excluded and mapped to a body')
             assignment[component]=body['name']
-    return assignment
+    return assignment, [b['name'] for b in manifest['bodies']] if imported else list(BODIES)
 
 
 def pack(assembly, output, max_faces=190000, exclude_components=(), bodies=None):
@@ -41,7 +52,7 @@ def pack(assembly, output, max_faces=190000, exclude_components=(), bodies=None)
     ids={c['id'] for c in manifest.get('components',[])}
     if excluded-ids:raise ValueError('excluded component ID is absent from manifest')
     if excluded and 'packing' in manifest:raise ValueError('exclude components before packing; use optimized source manifest')
-    assignment=body_assignment(bodies,excluded) if bodies else None
+    assignment,body_order=body_assignment(bodies,excluded) if bodies else (None,list(BODIES))
     plans=[]
     for index,mesh in enumerate(manifest['visual_meshes']):
         path=assembly.parent/mesh['file']
@@ -68,7 +79,7 @@ def pack(assembly, output, max_faces=190000, exclude_components=(), bodies=None)
                         raise ValueError(f'component {group["component"]} is not mapped to any body')
                     else:
                         kept.setdefault(assignment[group['component']],[]).append(data)
-            for body in BODIES:
+            for body in body_order:
                 if body in kept:
                     joined=b''.join(kept[body])
                     if joined:plans.append((mesh,path,len(joined)//50,joined,body if assignment else mesh['body'],index))
@@ -117,5 +128,5 @@ if __name__=='__main__':
     parser.add_argument('assembly',type=Path);parser.add_argument('output',type=Path)
     parser.add_argument('--max-faces',type=int,default=190000)
     parser.add_argument('--exclude-component',type=int,action='append',default=[],help='explicit verified non-robot component ID; may repeat')
-    parser.add_argument('--bodies',type=Path,default=None,help='map-assembly.py body manifest; splits batches per body')
+    parser.add_argument('--bodies',type=Path,default=None,help='map-assembly.py or map-bodies.py body manifest; splits batches per body')
     args=parser.parse_args();pack(args.assembly,args.output,args.max_faces,args.exclude_component,args.bodies)

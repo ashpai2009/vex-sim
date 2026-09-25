@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -116,11 +117,13 @@ void Config::validate() const {
   // both belong in this list beside pause, step, reset, brake, the camera keys
   // and the collision-shape toggle. A profile that bound a mechanism to either
   // used to shadow the app control silently.
-  static constexpr const char* reserved_keys="PNRBCOFVTM";
+  // Y starts and stops a loaded autonomous routine. A is deliberately NOT used for
+  // that: the shipped profiles bind A to strafe left.
+  static constexpr const char* reserved_keys="PNRBCOFVTMY";
   for(int key:drive_keys)if(std::string(reserved_keys).find(static_cast<char>(key))!=std::string::npos)
-    throw std::runtime_error("drive_keys conflicts with a reserved app control: P,N,R,B,C,O,F,V,T,M");
+    throw std::runtime_error("drive_keys conflicts with a reserved app control: P,N,R,B,C,O,F,V,T,M,Y");
   for(int key:mechanism_keys)if(std::string(reserved_keys).find(static_cast<char>(key))!=std::string::npos)
-    throw std::runtime_error("mechanism_keys conflicts with a reserved app control: P,N,R,B,C,O,F,V,T,M");
+    throw std::runtime_error("mechanism_keys conflicts with a reserved app control: P,N,R,B,C,O,F,V,T,M,Y");
   for(size_t i=0;i<3;++i){
     const double limit=(i==0?width_m:i==1?length_m:height_m);
     if(!std::isfinite(com_offset_m[i])||std::abs(com_offset_m[i])>limit)
@@ -237,12 +240,21 @@ void Config::validate() const {
         throw std::runtime_error("the claw sweeps below the floor at its lowest angle; raise mechanisms.claw.position_m or shorten it");
     }
   }
-  if(rollers.size()>10)throw std::runtime_error("at most ten mechanism rollers are supported");
+  // The 1516X profile already declares ten (four drive-side, four wrist, two
+  // intake-entry flexwheels), and a fixture that adds one more to drive a Toggle
+  // is a legitimate configuration rather than a mistake, so the guard sits above
+  // that rather than exactly on it.
+  if(rollers.size()>12)throw std::runtime_error("at most twelve mechanism rollers are supported");
   std::set<std::string> roller_names;
   double chassis_roller_mass=0,claw_roller_mass=0;
   for(const auto& roller:rollers){
     if(roller.name.empty()||!roller_names.insert(roller.name).second)throw std::runtime_error("roller names must be unique");
-    static const std::set<std::string> allowed{"floor_left","floor_right","gripper_left","gripper_right","gripper_lower_left","gripper_lower_right","toggle_left","toggle_right"};
+    // entry_left/entry_right are the front intake flexwheels. They are a
+    // deliberate addition that is NOT in the source CAD: the owner asked for
+    // flexwheels on the first stage of the intake so it draws Cups and Pins in
+    // rather than needing the chassis pushed onto them.
+    static const std::set<std::string> allowed{"floor_left","floor_right","entry_left","entry_right",
+      "gripper_left","gripper_right","gripper_lower_left","gripper_lower_right","toggle_left","toggle_right"};
     if(!allowed.count(roller.name))throw std::runtime_error("unsupported flex roller body name");
     if(roller.parent!="chassis"&&roller.parent!="claw")throw std::runtime_error("roller parent must be chassis or claw");
     if(roller.parent=="claw"&&!claw.enabled)throw std::runtime_error("wrist rollers require a claw");
@@ -300,6 +312,7 @@ void Config::validate() const {
     std::set<std::string> names;
     std::array<int,4> counts{};
     std::array<int,4> reversed_count{};
+    std::map<std::string,int> assigned;
     for(const auto& motor:motors){
       if(motor.name.empty()||motor.name.size()>40)throw std::runtime_error("each motor needs a name of 1..40 characters");
       if(!names.insert(motor.name).second)throw std::runtime_error("motor names must be unique: "+motor.name);
@@ -316,9 +329,38 @@ void Config::validate() const {
         reversed_count[index]+=motor.reversed?1:0;
       } else if(motor.assignment.empty()||motor.assignment.size()>40){
         throw std::runtime_error("motor assignment must be wheel0..wheel3 or a mechanism name: "+motor.name);
+      } else ++assigned[motor.assignment];
+    }
+    // Every motor has to power something the simulator actually turns. A typo in
+    // an assignment used to read as a motor that exists, draws no current and
+    // moves nothing, which is indistinguishable from a mechanism that is simply
+    // slow -- exactly the failure this profile format exists to prevent.
+    {
+      static const std::set<std::string> builtin{"lift","claw","intake","gripper","toggle"};
+      for(const auto& entry:assigned){
+        const std::string& assignment=entry.first;const int count=entry.second;
+        const auto body=std::find_if(bodies.begin(),bodies.end(),[&](const auto& b){return b.name==assignment;});
+        if(body!=bodies.end()){
+          if(body->command.empty())
+            throw std::runtime_error("motors are assigned to body '"+assignment+"', which has no command and so is not driven");
+          if(count!=body->motors)
+            throw std::runtime_error("body '"+assignment+"' states "+std::to_string(body->motors)+" motors but "
+                                     +std::to_string(count)+" are wired to it");
+          continue;
+        }
+        if(builtin.count(assignment))continue;
+        if(std::any_of(rollers.begin(),rollers.end(),[&](const auto& r){return r.command==assignment||r.name==assignment;}))continue;
+        throw std::runtime_error("motor assignment '"+assignment+"' names no wheel, body, roller or built-in mechanism");
       }
+      for(const auto& body:bodies)if(!body.command.empty()&&!assigned.count(body.name))
+        throw std::runtime_error("body '"+body.name+"' is driven but no motor in the profile is wired to it");
     }
     if(motors.size()>21)throw std::runtime_error("a V5 brain addresses at most 21 smart ports");
+    // A smart port carries one device. The motor list already rejects two motors
+    // on one port, but the IMU was checked only for being in range, so a profile
+    // could put it on a port a motor already owns and nothing would object.
+    if(imu.enabled&&ports.count(imu.port))
+      throw std::runtime_error("imu.port "+std::to_string(imu.port)+" is already used by a motor");
     for(size_t i=0;i<4;++i){
       if(counts[i]<1)throw std::runtime_error("wheel"+std::to_string(i)+" has no drive motor");
       if(counts[i]!=counts[0])throw std::runtime_error("every wheel needs the same number of drive motors");
@@ -337,6 +379,196 @@ void Config::validate() const {
       current=&*source;
     }
   }
+  // --- generic articulated bodies ---------------------------------------------
+  {
+    std::set<std::string> body_names;
+    // "lift" and "claw" are only taken when the built-in mechanisms are enabled.
+    // An imported robot that has a lift naturally calls it a lift, and refusing
+    // that name on a profile with no built-in lift would be a collision with
+    // nothing at all.
+    std::set<std::string> reserved{"chassis","field","wheel0","wheel1","wheel2","wheel3"};
+    if(lift.enabled)reserved.insert("lift");
+    if(claw.enabled){reserved.insert("claw");reserved.insert("wrist_mount");}
+    double body_mass=0;
+    for(const auto& body:bodies){
+      const std::string where=" (bodies."+body.name+")";
+      if(body.name.empty()||body.name.size()>40)throw std::runtime_error("each body needs a name of 1..40 characters");
+      if(reserved.count(body.name)||(lift.enabled&&body.name.rfind("lift_stage",0)==0)||roller_names.count(body.name))
+        throw std::runtime_error("body name '"+body.name+"' is already a built-in body; choose another");
+      if(!body_names.insert(body.name).second)throw std::runtime_error("body names must be unique: "+body.name);
+      if(body.joint!="hinge"&&body.joint!="slide"&&body.joint!="fixed")
+        throw std::runtime_error("body joint must be hinge, slide or fixed"+where);
+      double axis_norm=0;
+      for(double v:body.axis){if(!std::isfinite(v))throw std::runtime_error("body axis must be finite"+where);axis_norm+=v*v;}
+      if(body.joint!="fixed"&&axis_norm<1e-12)throw std::runtime_error("body axis must have a direction"+where);
+      for(double v:body.pivot_m)if(!std::isfinite(v)||std::abs(v)>2)
+        throw std::runtime_error("body pivot_m must be finite and within +/-2 m"+where);
+      for(double v:body.rest_rotation_deg)if(!std::isfinite(v)||std::abs(v)>360)
+        throw std::runtime_error("body rest_rotation_deg must be finite and within +/-360 degrees"+where);
+      if(!std::isfinite(body.mass_kg)||body.mass_kg<=0||body.mass_kg>=mass_kg)
+        throw std::runtime_error("body mass_kg must be positive and part of the robot mass"+where);
+      body_mass+=body.mass_kg;
+      for(double v:body.com_offset_m)if(!std::isfinite(v)||std::abs(v)>1)
+        throw std::runtime_error("body com_offset_m must be finite and within +/-1 m"+where);
+      for(double v:body.inertia_size_m)if(!std::isfinite(v)||v<0||v>1)
+        throw std::runtime_error("body inertia_size_m must be finite and at most 1 m"+where);
+      if(body.inertia_size_m==std::array<double,3>{})
+        throw std::runtime_error("body inertia_size_m must state the extents its mass is spread over"+where);
+      if(body.collision_boxes.size()>8)throw std::runtime_error("a body supports at most 8 collision proxies"+where);
+      for(const auto& box:body.collision_boxes){
+        check_heading(box);
+        for(int a=0;a<3;++a)
+          if(!std::isfinite(box.size_m[a])||box.size_m[a]<=0||box.size_m[a]>1||
+             !std::isfinite(box.position_m[a])||std::abs(box.position_m[a])>1)
+            throw std::runtime_error("body collision proxy sizes must be positive and finite, positions within +/-1 m"+where);
+      }
+      if(body.joint=="fixed"){
+        if(!body.command.empty())throw std::runtime_error("a fixed body cannot be driven; give it a hinge or slide joint"+where);
+        if(!body.linked_to.empty())throw std::runtime_error("a fixed body has no joint to link"+where);
+        continue;
+      }
+      if(!std::isfinite(body.min)||!std::isfinite(body.max)||body.min>=body.max)
+        throw std::runtime_error("body travel must be an increasing finite range; a CAD pivot axis does not state how far it turns"+where);
+      if(!std::isfinite(body.start)||body.start<body.min||body.start>body.max)
+        throw std::runtime_error("body start must lie inside its measured travel"+where);
+      if(body.joint=="hinge"&&(body.min<-360||body.max>360))
+        throw std::runtime_error("hinge travel must be within +/-360 degrees"+where);
+      if(body.joint=="slide"&&(body.max-body.min)>2)
+        throw std::runtime_error("slide travel must be at most 2 m"+where);
+      if(!std::isfinite(body.damping)||body.damping<0)throw std::runtime_error("body damping must be finite and nonnegative"+where);
+      if(!body.command.empty()){
+        if(body.command.size()>40)throw std::runtime_error("body command must be 1..40 characters"+where);
+        if(body.motors<1||body.motors>4)throw std::runtime_error("body motors must be 1..4"+where);
+        if(body.cartridge_rpm!=100&&body.cartridge_rpm!=200&&body.cartridge_rpm!=600)
+          throw std::runtime_error("body cartridge_rpm must be 100, 200 or 600"+where);
+        if(body.efficiency<=0||body.efficiency>1)throw std::runtime_error("body efficiency must be in (0, 1]"+where);
+        const double output=body.output_per_motor_rev;
+        if(!std::isfinite(output)||output==0)throw std::runtime_error("body output_per_motor_rev must be finite and nonzero"+where);
+        if(body.joint=="hinge"&&std::abs(output)>20)
+          throw std::runtime_error("body output_per_motor_rev above 20 joint turns per motor turn is not a gearbox"+where);
+        if(body.joint=="slide"&&std::abs(output)>1)
+          throw std::runtime_error("body output_per_motor_rev above 1 m of travel per motor turn is not a drive"+where);
+        if(!std::isfinite(body.reflected_inertia)||body.reflected_inertia<0||body.reflected_inertia>1000)
+          throw std::runtime_error("body reflected_inertia must be finite and in [0, 1000]"+where);
+        for(double gain:{body.hold_kp,body.hold_kd})
+          if(!std::isfinite(gain)||gain<0||gain>10000)throw std::runtime_error("body hold gains must be finite and in [0, 10000]"+where);
+        // A mechanism that cannot lift its own weight through its whole travel is a
+        // mistyped ratio, not a robot. Checked at the worst case, which for a hinge
+        // is horizontal and for a slide is straight up against gravity.
+        const double stall=body.motors*(body.cartridge_rpm==100?2.1:body.cartridge_rpm==200?1.05:.35)*body.efficiency;
+        const double reach=std::max({std::abs(body.com_offset_m[0]),std::abs(body.com_offset_m[1]),std::abs(body.com_offset_m[2])});
+        if(body.joint=="hinge"){
+          const double available=stall/std::abs(output);
+          if(available<body.mass_kg*gravity_m_s2*reach)
+            throw std::runtime_error("this joint's stall torque cannot hold its own mass at full reach; check motors, cartridge or output_per_motor_rev"+where);
+        }else{
+          const double available=stall*2*3.14159265358979323846/std::abs(output);
+          if(available<body.mass_kg*gravity_m_s2)
+            throw std::runtime_error("this joint's stall force cannot hold its own mass; check motors, cartridge or output_per_motor_rev"+where);
+        }
+      }
+    }
+    if(mass_kg-4*wheel_mass_kg-(lift.enabled?lift.carriage_mass_kg:0)-body_mass<=.05)
+      throw std::runtime_error("wheels, carriage and bodies must leave positive chassis mass");
+    // Parent chains and joint links are both walked, because either can be made to
+    // point at itself and MuJoCo would take a body that is its own parent as a
+    // model with no root, which compiles into a robot with no chassis.
+    for(const auto& body:bodies){
+      std::set<std::string> seen{body.name};
+      std::string parent=body.parent;
+      while(parent!="chassis"){
+        const auto next=std::find_if(bodies.begin(),bodies.end(),[&](const auto& b){return b.name==parent;});
+        if(next==bodies.end())throw std::runtime_error("body '"+body.name+"' has parent '"+parent+"', which is neither chassis nor another body");
+        if(!seen.insert(parent).second)throw std::runtime_error("body parent chain contains a cycle at '"+parent+"'");
+        parent=next->parent;
+      }
+      if(body.linked_to.empty())continue;
+      if(!std::isfinite(body.link_ratio)||std::abs(body.link_ratio)<.05||std::abs(body.link_ratio)>20)
+        throw std::runtime_error("body link_ratio magnitude must be in [0.05, 20]: "+body.name);
+      std::set<std::string> visited{body.name};
+      const BodySpec* current=&body;
+      while(!current->linked_to.empty()){
+        const auto source=std::find_if(bodies.begin(),bodies.end(),[&](const auto& b){return b.name==current->linked_to;});
+        if(source==bodies.end())throw std::runtime_error("body linked_to names a missing body: "+current->linked_to);
+        if(source->joint=="fixed")throw std::runtime_error("body '"+body.name+"' links to '"+source->name+"', which has no joint");
+        if(!visited.insert(source->name).second)throw std::runtime_error("body joint links contain a cycle at '"+source->name+"'");
+        current=&*source;
+      }
+      if(!body.command.empty())
+        throw std::runtime_error("body '"+body.name+"' is both linked to another joint and driven; a linked joint follows, it is not commanded");
+    }
+    // --- controller bindings ----------------------------------------------------
+    std::set<std::string> commanded;
+    for(const auto& body:bodies)if(!body.command.empty())commanded.insert(body.command);
+    std::set<std::vector<std::string>> chords;
+    std::set<int> action_keys;
+    for(const auto& binding:controls.actions){
+      if(binding.action.empty())throw std::runtime_error("each controls.actions entry must name an action");
+      if(!commanded.count(binding.action))
+        throw std::runtime_error("controls.actions binds '"+binding.action+"', which no body answers to");
+      if(!binding.axis.empty()){
+        static const std::set<std::string> axes{"left_x","left_y","right_x","right_y","trigger_l","trigger_r"};
+        if(!axes.count(binding.axis))
+          throw std::runtime_error("action axis must be left_x, left_y, right_x, right_y, trigger_l or trigger_r: "+binding.axis);
+        if(!binding.buttons.empty())
+          throw std::runtime_error("action '"+binding.action+"' names both an axis and buttons; a proportional "
+            "axis and an on/off button are two different intents for one action, so choose one");
+        if(binding.latch)
+          throw std::runtime_error("action '"+binding.action+"' is both an axis and a latched pose; an axis is "
+            "how hard to run, not where to stop");
+        if(!std::isfinite(binding.deadband)||binding.deadband<0||binding.deadband>=1)
+          throw std::runtime_error("action deadband must be in [0, 1): "+binding.action);
+      }
+      if(binding.buttons.empty()&&binding.key==0&&binding.axis.empty())
+        throw std::runtime_error("action '"+binding.action+"' has neither a button, a key nor an axis, so nothing can drive it");
+      if(binding.buttons.size()>3)throw std::runtime_error("a button chord of more than three buttons is not playable: "+binding.action);
+      std::set<std::string> unique;
+      for(const auto& button:binding.buttons){
+        // The twelve a V5 Controller actually has. Start and Back are deliberately
+        // not here even though a desktop gamepad has them and the app's own
+        // brake/reset/pause/recenter may use them: a mechanism bound to a button the
+        // real controller does not have works in practice and cannot exist on the
+        // robot, which is the opposite of what this simulator is for.
+        static const std::set<std::string> valid{"a","b","x","y","l1","r1","l2","r2","up","down","left","right"};
+        if(!valid.count(button))throw std::runtime_error("action button must be one a V5 Controller has "
+          "-- a, b, x, y, l1, r1, l2, r2 or a d-pad direction -- and not '"+button+"'");
+        if(!unique.insert(button).second)throw std::runtime_error("an action chord repeats the button '"+button+"'");
+      }
+      if(!binding.buttons.empty()){
+        std::vector<std::string> sorted(unique.begin(),unique.end());
+        if(!chords.insert(sorted).second)
+          throw std::runtime_error("two actions are bound to the same button combination, so neither could win");
+      }
+      if(binding.key){
+        if(binding.key<'A'||binding.key>'Z')throw std::runtime_error("an action key must be one uppercase A-Z character");
+        if(!action_keys.insert(binding.key).second)throw std::runtime_error("two actions share a keyboard key");
+        if(std::string("PNRBCOFVTMY").find(static_cast<char>(binding.key))!=std::string::npos)
+          throw std::runtime_error("action key conflicts with a reserved app control: P,N,R,B,C,O,F,V,T,M,Y");
+        for(int key:drive_keys)if(key==binding.key)throw std::runtime_error("an action key repeats a drive key");
+      }
+      if(!std::isfinite(binding.value)||binding.value==0||std::abs(binding.value)>1)
+        throw std::runtime_error("action value must be finite and in [-1,0) or (0,1]: "+binding.action);
+      if(binding.latch){
+        const auto driven=std::find_if(bodies.begin(),bodies.end(),
+          [&](const auto& b){return b.command==binding.action;});
+        if(!std::isfinite(binding.target)||binding.target<driven->min||binding.target>driven->max)
+          throw std::runtime_error("latched action target lies outside the joint's measured travel: "+binding.action);
+        // A latch asks for a pose and expects it to be kept. A joint with hold off
+        // keeps nothing, so the request would be accepted and quietly do nothing --
+        // the exact failure this format exists to prevent. A free-spinning roller
+        // has no pose to ask for; jog it instead.
+        if(!driven->hold)
+          throw std::runtime_error("action '"+binding.action+"' is latched to a pose, but body '"
+            +driven->name+"' has hold off and cannot keep one; use a jog, or turn hold on");
+      }
+    }
+    // A mechanism the driver cannot reach is the single most common way an import
+    // looks finished and is not, so it is refused rather than reported.
+    for(const auto& name:commanded)
+      if(std::none_of(controls.actions.begin(),controls.actions.end(),
+                      [&](const auto& b){return b.action==name;}))
+        throw std::runtime_error("body command '"+name+"' has no controls.actions binding, so no driver input reaches it");
+  }
   if(odometry.enabled){
     if(!std::isfinite(odometry.update_hz)||odometry.update_hz<=0||odometry.update_hz>1000)
       throw std::runtime_error("sensors.odometry.update_hz must be in (0, 1000]");
@@ -352,16 +584,22 @@ void Config::validate() const {
   std::uintmax_t total_bytes=0;
   for(const auto& mesh:visual_meshes){
     const bool roller=roller_names.count(mesh.body)!=0;
+    const bool imported=std::any_of(bodies.begin(),bodies.end(),[&](const auto& b){return b.name==mesh.body;});
     const bool stage=mesh.body.rfind("lift_stage",0)==0 && mesh.body.size()==11 && mesh.body[10]>='1' && mesh.body[10]<='7';
-    if(mesh.body!="chassis" && mesh.body!="field" && mesh.body!="lift" && mesh.body!="claw" && mesh.body!="wrist_mount" && !stage && !roller &&
+    if(mesh.body!="chassis" && mesh.body!="field" && mesh.body!="lift" && mesh.body!="claw" && mesh.body!="wrist_mount" && !stage && !roller && !imported &&
        mesh.body!="wheel0" && mesh.body!="wheel1" && mesh.body!="wheel2" && mesh.body!="wheel3")
-      throw std::runtime_error("visual mesh body must be chassis, field, lift, claw, wrist_mount, lift_stage1..7, or wheel0..wheel3");
-    if((mesh.body=="lift"||stage) && !lift.enabled)
-      throw std::runtime_error("visual mesh names a lift body, but the profile has no lift mechanism");
-    if((mesh.body=="claw"||mesh.body=="wrist_mount") && !claw.enabled)
-      throw std::runtime_error("visual mesh names the claw, but the profile has no claw mechanism");
-    if(stage && static_cast<int>(mesh.body[10]-'0') >= lift.channels)
-      throw std::runtime_error("visual mesh names a lift stage beyond mechanisms.lift.channels");
+      throw std::runtime_error("visual mesh body '"+mesh.body+"' is not a body of this robot: expected chassis, field, wheel0..wheel3, a name from `bodies`, or the built-in lift, claw, wrist_mount, lift_stage1..7 and roller bodies");
+    // These only speak about the built-in mechanism. An imported robot may well
+    // have a body of its own called "lift", and once `bodies` declares one the
+    // mesh belongs to that body rather than to a mechanism the profile does not have.
+    if(!imported){
+      if((mesh.body=="lift"||stage) && !lift.enabled)
+        throw std::runtime_error("visual mesh names a lift body, but the profile has no lift mechanism");
+      if((mesh.body=="claw"||mesh.body=="wrist_mount") && !claw.enabled)
+        throw std::runtime_error("visual mesh names the claw, but the profile has no claw mechanism");
+      if(stage && static_cast<int>(mesh.body[10]-'0') >= lift.channels)
+        throw std::runtime_error("visual mesh names a lift stage beyond mechanisms.lift.channels");
+    }
     for(double value:mesh.scale)if(!std::isfinite(value)||value<=0||value>100)throw std::runtime_error("visual mesh scale must be finite and in (0,100]");
     for(double value:mesh.position_m)if(!std::isfinite(value)||std::abs(value)>100)throw std::runtime_error("visual mesh position_m must be finite and within +/-100 m");
     for(double value:mesh.rotation_deg)if(!std::isfinite(value))throw std::runtime_error("visual mesh rotation_deg must be finite");
@@ -384,6 +622,32 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
     std::ifstream stream(path);
     if (!stream) throw std::runtime_error("could not open file");
     const auto j = nlohmann::json::parse(stream);
+    if(!j.is_object())throw std::runtime_error("a profile must be a JSON object");
+    // A misspelled key used to be ignored in silence, so an author could set a
+    // value, see it have no effect, and have no way to tell that nothing had read
+    // it. For a project whose whole discipline is knowing which numbers are real,
+    // that is the worst possible failure mode, so every top-level key must be one
+    // the parser actually reads. Keys beginning with an underscore are the
+    // documented exception: they are notes for people, and nothing reads them.
+    static const std::set<std::string> understood{
+      "bearing_drag_nm_per_rad_s","bodies","brake","cad_preview","camera","chassis_inertia_kg_m2",
+      "code_reference","collision_boxes","collision_friction","com_offset_m","contact_time_s",
+      "control_period_s","controls","drive_friction","drive_keys","drivetrain_type","efficiency",
+      "external_ratio","field_file","field_side_m","free_speed_rpm","gravity_m_s2","height_m",
+      "input_scale","keep_upright","length_m","mass_kg","max_torque_nm","mechanism_keys",
+      "mechanisms","model_cache","motors","name","nominal_voltage_v","physics_threads",
+      "provisional","reflected_inertia_kg_m2","resistance_speed_m_s","roller_friction",
+      "roller_slip_speed_m_s","rollers","rolling_resistance","schema_version","sensors",
+      "sleep_tolerance","slip_speed_m_s","stall_torque_nm","start_heading_deg","start_x_m",
+      "start_y_m","start_z_m","supply_voltage_v","timestep_s","visual_meshes","wall_height_m",
+      "wall_thickness_m","wheel_axial_inertia_kg_m2","wheel_mass_kg","wheel_offset_z_m",
+      "wheel_radial_inertia_kg_m2","wheel_radius_m","wheel_width_m","wheels","width_m"};
+    for(const auto& entry:j.items()){
+      const auto& key=entry.key();
+      if(!key.empty()&&key.front()=='_')continue;
+      if(!understood.count(key))
+        throw std::runtime_error("unknown profile key '"+key+"'; prefix a note with _ or correct the spelling");
+    }
     if (!j.at("schema_version").is_number_integer() || j.at("schema_version").get<int>() != 1)
       throw std::runtime_error("unsupported schema_version; expected integer 1");
     if (j.at("drivetrain_type").get<std::string>() != "x_drive")
@@ -526,6 +790,58 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
         roller.linked_to=entry.value("linked_to",std::string{});roller.chain_ratio=entry.value("chain_ratio",1.);
         c.rollers.push_back(roller);
     }
+    if(j.contains("bodies")){
+      const auto& entries=j.at("bodies");
+      if(!entries.is_array())throw std::runtime_error("bodies must be an array");
+      if(entries.size()>24)throw std::runtime_error("bodies supports at most 24 moving parts");
+      for(const auto& entry:entries){
+        if(!entry.is_object())throw std::runtime_error("each bodies entry must be an object");
+        static const std::set<std::string> understood_body{"axis","cartridge_rpm","collision_boxes",
+          "com_offset_m","command","damping","efficiency","hold","hold_kd","hold_kp","inertia_size_m",
+          "joint","link_ratio","linked_to","mass_kg","max","min","motors","name","output_per_motor_rev",
+          "parent","pivot_m","reflected_inertia","rest_rotation_deg","start"};
+        for(const auto& field:entry.items()){
+          if(!field.key().empty()&&field.key().front()=='_')continue;
+          if(!understood_body.count(field.key()))
+            throw std::runtime_error("unknown key '"+field.key()+"' in a bodies entry; prefix a note with _ or correct the spelling");
+        }
+        BodySpec body;
+        body.name=entry.at("name").get<std::string>();
+        body.parent=entry.value("parent",body.parent);
+        body.joint=entry.value("joint",body.joint);
+        if(entry.contains("axis"))body.axis=entry.at("axis").get<std::array<double,3>>();
+        if(entry.contains("pivot_m"))body.pivot_m=entry.at("pivot_m").get<std::array<double,3>>();
+        if(entry.contains("rest_rotation_deg"))body.rest_rotation_deg=entry.at("rest_rotation_deg").get<std::array<double,3>>();
+        body.min=entry.value("min",0.);body.max=entry.value("max",0.);
+        body.start=entry.value("start",body.min);
+        body.mass_kg=entry.value("mass_kg",0.);
+        if(entry.contains("com_offset_m"))body.com_offset_m=entry.at("com_offset_m").get<std::array<double,3>>();
+        if(entry.contains("inertia_size_m"))body.inertia_size_m=entry.at("inertia_size_m").get<std::array<double,3>>();
+        if(entry.contains("collision_boxes")){
+          const auto& boxes=entry.at("collision_boxes");
+          if(!boxes.is_array()||boxes.size()>8)throw std::runtime_error("body collision_boxes must be an array of at most 8 proxies");
+          for(const auto& box:boxes)body.collision_boxes.push_back({box.at("size_m").get<std::array<double,3>>(),
+            box.at("position_m").get<std::array<double,3>>(),box.value("heading_deg",0.)});
+        }
+        body.command=entry.value("command",std::string{});
+        body.motors=entry.value("motors",body.motors);
+        body.cartridge_rpm=entry.value("cartridge_rpm",body.cartridge_rpm);
+        body.output_per_motor_rev=entry.value("output_per_motor_rev",body.output_per_motor_rev);
+        body.efficiency=entry.value("efficiency",body.efficiency);
+        body.damping=entry.value("damping",body.damping);
+        body.hold=entry.value("hold",body.hold);
+        body.hold_kp=entry.value("hold_kp",body.hold_kp);body.hold_kd=entry.value("hold_kd",body.hold_kd);
+        body.reflected_inertia=entry.value("reflected_inertia",0.);
+        body.linked_to=entry.value("linked_to",std::string{});
+        body.link_ratio=entry.value("link_ratio",body.link_ratio);
+        // The axis is stored normalised so every downstream consumer -- the MJCF
+        // writer, the mapper's rest-pose check and the ratio maths -- reads the same
+        // direction regardless of how the CAD stated it.
+        const double norm=std::sqrt(body.axis[0]*body.axis[0]+body.axis[1]*body.axis[1]+body.axis[2]*body.axis[2]);
+        if(std::isfinite(norm)&&norm>1e-12)for(auto& v:body.axis)v/=norm;
+        c.bodies.push_back(std::move(body));
+      }
+    }
     if(j.contains("motors")){
       const auto& entries=j.at("motors");
       if(!entries.is_array())throw std::runtime_error("motors must be an array");
@@ -585,6 +901,31 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
         c.controls.claw_up=b.value("claw_up",c.controls.claw_up);c.controls.claw_down=b.value("claw_down",c.controls.claw_down);
         c.controls.intake=b.value("intake",c.controls.intake);c.controls.eject=b.value("eject",c.controls.eject);
         c.controls.grip=b.value("grip",c.controls.grip);c.controls.release=b.value("release",c.controls.release);
+      }
+      if(v.contains("actions")){
+        const auto& entries=v.at("actions");
+        if(!entries.is_array())throw std::runtime_error("controls.actions must be an array");
+        if(entries.size()>32)throw std::runtime_error("controls.actions supports at most 32 bindings");
+        for(const auto& entry:entries){
+          ActionBinding binding;
+          binding.action=entry.at("action").get<std::string>();
+          if(entry.contains("buttons")){
+            const auto& buttons=entry.at("buttons");
+            if(!buttons.is_array())throw std::runtime_error("controls.actions buttons must be an array; a chord is a list of buttons held together");
+            for(const auto& button:buttons)binding.buttons.push_back(button.get<std::string>());
+          }
+          if(entry.contains("key")){
+            const auto key=entry.at("key").get<std::string>();
+            if(key.size()!=1)throw std::runtime_error("an action key must be one uppercase character");
+            binding.key=key[0];
+          }
+          binding.axis=entry.value("axis",std::string{});
+          binding.deadband=entry.value("deadband",binding.deadband);
+          binding.value=entry.value("value",binding.value);
+          binding.latch=entry.value("latch",false);
+          binding.target=entry.value("target",0.);
+          c.controls.actions.push_back(std::move(binding));
+        }
       }
     }
     if(j.contains("collision_boxes")){

@@ -38,12 +38,20 @@ int main(int argc, char** argv) {
       { std::ofstream out(temp.root/"field.json"); out << field; }
       const auto path = temp.root/"robot.json";
       std::ofstream out(path);
-      out << base.substr(0, base.rfind('}')) << ",\"field_file\":\"field.json\"" << extra << "}";
+      // The fixture profile has to agree with the fixture field on the span, and
+      // must not reach for the profile's private render meshes: they live beside
+      // the real profile, not beside this temporary copy. Both are written last so
+      // they override whatever the source profile said.
+      const double side = nlohmann::json::parse(field).value("field_side_m", 3.6576);
+      out << base.substr(0, base.rfind('}')) << ",\"field_file\":\"field.json\""
+          << ",\"field_side_m\":" << side << ",\"visual_meshes\":[],\"model_cache\":false"
+          << extra << "}";
       return path;
     };
     const std::string mechanisms =
       R"(,"mechanisms":{"lift":{"enabled":true,"travel_m":0.6,"position_m":[0,-0.02,0.06]},)"
-      R"("claw":{"enabled":true,"start_angle_deg":-90,"position_m":[0,0.25,0],"intake_reach_m":0.12}})";
+      R"("claw":{"enabled":true,"start_angle_deg":-90,"position_m":[0,0.25,0],"intake_reach_m":0.12,)"
+      R"("reach_extension_m":0}})";
     int failures = 0;
     auto test = [&](const char* name, auto body) {
       try { body(); std::cout << "PASS " << name << '\n'; }
@@ -559,6 +567,10 @@ int main(int argc, char** argv) {
         "toggles":[{"name":"bar","rotary":true,"position_m":[0,-0.245,0.356],"size_m":[0.6602,0.06,0.06],"axis":[1,0,0]}]})";
       auto run=[&](double intake){
         auto config=load_config(write_profile(field,""));config.controls.coupled_intakes=true;config.keep_upright=true;config.start_y_m=-.04;
+        // Roller body names come from a fixed set, so this fixture replaces the
+        // profile's entries of the two names it needs instead of adding duplicates.
+        std::erase_if(config.rollers,[](const RollerConfig& r){
+          return r.name=="floor_left"||r.name=="toggle_left"||r.linked_to=="floor_left";});
         config.rollers.push_back({"floor_left","chassis","intake",{-.08,-.19,.065},.04,.0133,.025,600});
         auto toggle=RollerConfig{"toggle_left","chassis","toggle",{-.08,-.19,.3052},.0508,.0254,.025,600};
         toggle.linked_to="floor_left";toggle.chain_ratio=1;config.rollers.push_back(toggle);
@@ -809,6 +821,106 @@ int main(int argc, char** argv) {
         double lowest=1;for(int i=0;i<1500;++i){sim.step({});lowest=std::min(lowest,d->xmat[9*pin+8]);}
         require(tilt==12?lowest>.95:lowest<.5,"the toppling threshold matches the tip-support geometry to the degree");
       }
+    });
+    test("front intake flexwheels draw a Cup in and the intake off does not", [&] {
+      // entry_left/entry_right are a deliberate addition that is not in the source
+      // CAD. The robot is pinned in place, so the only force available is the
+      // intake: any motion toward the robot is the wheels doing their job, and the
+      // intake-off control has to show no motion at all.
+      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      c.visual_meshes.clear();
+      int entry=0;for(const auto& roller:c.rollers)if(roller.name.rfind("entry",0)==0)++entry;
+      require(entry==2,"the practice profile carries both front intake flexwheels");
+      c.field.pieces.clear();c.field.structures.clear();c.field.zones.clear();
+      c.field.pieces.push_back({"cup","",false,{0,-0.30,0},0,90});
+      c.start_x_m=0;c.start_y_m=0;c.start_heading_deg=0;
+      auto run=[&](bool intake){
+        Simulation sim(c);
+        const int body=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+        const int joint=mj_name2id(sim.model(),mjOBJ_JOINT,"chassis_free");
+        const int qadr=sim.model()->jnt_qposadr[joint],dadr=sim.model()->jnt_dofadr[joint];
+        const double hold[3]{sim.render_data()->qpos[qadr],sim.render_data()->qpos[qadr+1],sim.render_data()->qpos[qadr+2]};
+        for(int i=0;i<250;++i)sim.step({});
+        const double start=sim.data()->xpos[3*body+1];
+        for(int i=0;i<3000;++i){
+          for(int a=0;a<3;++a){sim.render_data()->qpos[qadr+a]=hold[a];sim.render_data()->qvel[dadr+a]=0;}
+          Command drive{};if(intake)drive.intake=1;sim.step(drive);
+        }
+        return sim.data()->xpos[3*body+1]-start;
+      };
+      const double drawn=run(true),idle=run(false);
+      std::cout<<"  Front flexwheels drew a side-lying Cup "<<drawn<<" m in; intake off moved it "<<idle<<" m\n";
+      require(std::abs(idle)<.002,"a Cup in front of a still robot with the intake off does not move");
+      require(drawn>.08,"the front flexwheels draw a Cup toward the intake");
+      require(drawn<.20,"and they cannot fling it past the intake");
+    });
+    test("top-height pushes tip a Pin the same way from every side, asleep or awake", [&] {
+      // A real push lands on the Pin's upper cone, not at its centre of mass, so
+      // the disturbance is applied as a horizontal impulse at the top of the
+      // piece. Weak has to leave it standing and strong has to lay it down, and
+      // because the Pin is a body of revolution the answer must not depend on
+      // which side the push came from. A settled Pin is asleep, so the same push
+      // also has to wake it and produce the same outcome.
+      const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,
+          "rolling_friction":0.03,"tip_rolling_friction":0.001}},
+        "pieces":[{"type":"pin","position_m":[0.9,0.9,0]}]})";
+      const auto profile=write_profile(field,"");
+      // Impulse applied at +0.0825 m on the Pin's own axis, so it both pushes and
+      // rotates exactly as a contact at the top would.
+      auto push=[&](double speed,double heading,bool settle_first){
+        Simulation run(load_config(profile));
+        const auto* m=run.model();
+        const int pin=mj_name2id(m,mjOBJ_BODY,"piece0");
+        const int dof=m->jnt_dofadr[mj_name2id(m,mjOBJ_JOINT,"piece0_free")];
+        int asleep_before=-1;
+        if(settle_first){
+          for(int i=0;i<2500;++i)run.step({});
+          asleep_before=run.data()->body_awake[pin]==mjS_ASLEEP?1:0;
+        }
+        const double dx=std::cos(heading),dy=std::sin(heading);
+        auto* q=run.render_data()->qvel+dof;
+        q[0]+=speed*dx;q[1]+=speed*dy;
+        // v = w x r with r = (0,0,0.0825) gives the spin that puts the impulse at
+        // the top rather than through the centre.
+        q[3]+=-speed*dy/.0825;q[4]+=speed*dx/.0825;
+        mj_forward(m,run.render_data());
+        double lowest=1;
+        for(int i=0;i<2000;++i){run.step({});lowest=std::min(lowest,run.data()->xmat[9*pin+8]);}
+        return std::make_pair(lowest,asleep_before);
+      };
+      double weakest=1,strongest=1,weak_spread=0,strong_spread=0;
+      double weak_first=0,strong_first=0;
+      for(int side=0;side<4;++side){
+        const double heading=side*pi/2;
+        const double weak=push(.15,heading,false).first,strong=push(.30,heading,false).first;
+        if(side==0){weak_first=weak;strong_first=strong;}
+        weak_spread=std::max(weak_spread,std::abs(weak-weak_first));
+        strong_spread=std::max(strong_spread,std::abs(strong-strong_first));
+        weakest=std::min(weakest,weak);strongest=std::min(strongest,strong);
+      }
+      std::cout<<"  Top-height push: weak leaves cosine "<<weakest<<" (spread "<<weak_spread
+               <<" across four sides), strong leaves "<<strongest<<" (spread "<<strong_spread<<")\n";
+      require(weakest>.9,"a weak push at the top leaves the Pin standing");
+      require(strongest<.5,"a strong push at the top lays it down");
+      require(weak_spread<.05&&strong_spread<.05,"a body of revolution answers the same push from every side");
+      const auto slept=push(.30,0,true);
+      require(slept.second==1,"a settled Pin is actually asleep before the push");
+      std::cout<<"  The same push on a sleeping Pin leaves cosine "<<slept.first<<"\n";
+      require(std::abs(slept.first-strong_first)<.1,"waking from sleep does not change the outcome");
+      // The threshold is not a tuned number either. A 0.01 m/s sweep puts it
+      // between 0.17 and 0.18 m/s at the top of the Pin, and the energy that
+      // carries is what it takes to lift the centre of mass over the balance
+      // angle: the Pin has to rise 0.0825/cos(12.175 deg) - 0.0825 = 1.9 mm, so
+      // m g dh = 1.12 mJ, against 0.5 m v^2 + 0.5 I w^2 = 1.15 mJ delivered at
+      // v = 0.175 m/s with w = v/0.0825. Agreement to 3 percent.
+      const double threshold=.175,spin=threshold/.0825;
+      const double delivered=.5*.06*threshold*threshold+.5*.00010068*spin*spin;
+      const double needed=.06*9.81*(.0825/std::cos(std::atan(.0178/.0825))-.0825);
+      std::cout<<"  Threshold energy "<<delivered*1e3<<" mJ delivered against "<<needed*1e3
+               <<" mJ to clear the balance angle\n";
+      require(std::abs(delivered-needed)/needed<.10,"the toppling threshold matches the energy to clear the balance angle");
+      require(push(.17,0,false).first>.9&&push(.18,0,false).first<.5,"the threshold sits between 0.17 and 0.18 m/s");
     });
     test("a fallen Pin rides on its mid flange, not on a bounding hull", [&] {
       // The Override Pin is a double cone: 80.3 mm across the mid flange at the

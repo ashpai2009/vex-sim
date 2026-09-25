@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "name": "Skills opener: match load, carry, score",
+  "_note": "A worked example, not a competition routine. Distances are what the practice field geometry allows, not a tuned run.",
+  "steps": [
+    {
+      "action": "wait",
+      "timeout_s": 0.5,
+      "note": "let the field settle"
+    },
+    {
+      "action": "claw",
+      "value": -90,
+      "timeout_s": 2.0,
+      "note": "present the intake"
+    },
+    {
+      "action": "load",
+      "loader": 0,
+      "note": "request a Pin from the near red Loader"
+    },
+    {
+      "action": "intake",
+      "value": 1,
+      "timeout_s": 2.5,
+      "note": "run the intake while the Pin drops"
+    },
+    {
+      "action": "drive",
+      "value": -0.27,
+      "power": 0.35,
+      "timeout_s": 5.0,
+      "note": "back onto the Pin, intake end first"
+    },
+    {
+      "action": "intake",
+      "value": 1,
+      "timeout_s": 2.0,
+      "note": "keep pulling to seat it"
+    },
+    {
+      "action": "lift",
+      "value": 0.29,
+      "timeout_s": 4.0,
+      "note": "raise to the mid Goal"
+    },
+    {
+      "action": "claw",
+      "value": 0,
+      "timeout_s": 2.5,
+      "note": "present parallel to score"
+    },
+    {
+      "action": "turn",
+      "value": 90,
+      "power": 0.4,
+      "timeout_s": 4.0,
+      "note": "face the Goal"
+    },
+    {
+      "action": "drive",
+      "value": 0.45,
+      "power": 0.3,
+      "timeout_s": 5.0,
+      "note": "approach the Goal"
+    },
+    {
+      "action": "intake",
+      "value": -1,
+      "timeout_s": 1.5,
+      "note": "eject onto the Goal"
+    },
+    {
+      "action": "drive",
+      "value": -0.25,
+      "power": 0.35,
+      "timeout_s": 3.0,
+      "note": "back clear"
+    }
+  ]
+}

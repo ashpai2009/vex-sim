@@ -25,6 +25,11 @@ int main(int argc, char** argv) {
     rejects([](auto& v) { v.drive_keys[0] = 'R'; });
     // T selects the station camera and M switches the match-load type, so a
     // profile must not be able to bind either to a drive or mechanism control.
+    // One smart port, one device: the IMU cannot sit on a motor's port.
+    rejects([](auto& v) {
+      v.imu.enabled = true; v.imu.port = 7;
+      v.motors.push_back({"probe","lift",7,false,200});
+    });
     rejects([](auto& v) { v.drive_keys[0] = 'T'; });
     rejects([](auto& v) { v.mechanism_keys[0] = 'T'; });
     rejects([](auto& v) { v.drive_keys[0] = 'M'; });
@@ -76,6 +81,18 @@ int main(int argc, char** argv) {
       std::ifstream source(argv[1]); std::ostringstream text; text << source.rdbuf();
       const auto body=text.str();
       reject_file(body.substr(0,body.rfind('}'))+",\"model_cache\":\"yes\"}", "model_cache must be a boolean");
+      // A key nothing reads is a silent lie about what the profile configures, so
+      // a misspelling has to fail rather than fall back to the default.
+      reject_file(body.substr(0,body.rfind('}'))+",\"mass_kilograms\":9.0}", "unknown profile key 'mass_kilograms'");
+      reject_file(body.substr(0,body.rfind('}'))+",\"vision\":{\"enabled\":true}}", "unknown profile key 'vision'");
+      // Underscore notes are the documented exception, and both shipped profiles
+      // rely on them, so they must still load.
+      {
+        const auto note=body.substr(0,body.rfind('}'))+",\"_note\":\"a comment nothing reads\"}";
+        {std::ofstream out(temp);out<<note;}
+        (void)vexsim::load_config(temp);
+        std::filesystem::remove(temp);
+      }
     }
     {
       std::ifstream source(argv[1]);std::ostringstream text;text<<source.rdbuf();

@@ -110,6 +110,84 @@ static std::string flex_rollers(const Config& c,const std::string& parent){
   }
   return x.str();
 }
+// Euler XYZ, matching MuJoCo's default eulerseq, as a 3x3 row-major rotation.
+static std::array<double,9> euler_matrix(const std::array<double,3>& degrees){
+  const double a=radians(degrees[0]),b=radians(degrees[1]),g=radians(degrees[2]);
+  const double ca=std::cos(a),sa=std::sin(a),cb=std::cos(b),sb=std::sin(b),cg=std::cos(g),sg=std::sin(g);
+  return {cb*cg, -cb*sg, sb,
+          sa*sb*cg+ca*sg, -sa*sb*sg+ca*cg, -sa*cb,
+          -ca*sb*cg+sa*sg, ca*sb*sg+sa*cg, ca*cb};
+}
+// A joint axis is stated in the parent frame, because that is the frame CAD
+// reports a pivot in. MJCF wants it in the body's own frame, which at rest is the
+// parent rotated by rest_rotation_deg, so the axis is carried across rather than
+// copied: a body given a rest rotation and a parent-frame axis would otherwise
+// turn about a different line than the one measured off the assembly.
+static std::array<double,3> axis_in_body(const BodySpec& body){
+  const auto R=euler_matrix(body.rest_rotation_deg);
+  const auto& a=body.axis;
+  return {R[0]*a[0]+R[3]*a[1]+R[6]*a[2], R[1]*a[0]+R[4]*a[1]+R[7]*a[2], R[2]*a[0]+R[5]*a[1]+R[8]*a[2]};
+}
+// Rotor inertia of one V5 Smart Motor referred to its own output shaft. The
+// drivetrain's measured reflected_inertia_kg_m2 of 0.002 sits behind a 2:1
+// external reduction, and inertia reflects as the square of the ratio, so the
+// motor-side figure the profiles already imply is 0.002 / 4.
+constexpr double v5_rotor_inertia_kg_m2 = 5e-4;
+// Reflected rotor inertia at the joint: kg m^2 for a hinge, kg for a slide. The
+// leverage is motor radians per unit of joint travel, and inertia reflects as its
+// square, which is why a fine-pitch slide carries tens of kilograms of apparent
+// mass that no part of the robot weighs.
+double body_armature(const BodySpec& body){
+  if(body.reflected_inertia>0)return body.reflected_inertia;
+  if(body.joint=="fixed"||body.command.empty())return 0;
+  const double leverage=body.joint=="slide"?2*pi/body.output_per_motor_rev:1/body.output_per_motor_rev;
+  return body.motors*v5_rotor_inertia_kg_m2*leverage*leverage;
+}
+static std::string body_proxies(const std::vector<CollisionBox>& boxes,const std::string& name){
+  std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17);
+  for(size_t i=0;i<boxes.size();++i){const auto& b=boxes[i];
+    out<<"<geom name='"<<name<<"_collision"<<i<<"' type='box' pos='"<<b.position_m[0]<<' '<<b.position_m[1]<<' '<<b.position_m[2]
+      <<"' euler='0 0 "<<radians(b.heading_deg)<<"' size='"<<b.size_m[0]/2<<' '<<b.size_m[1]/2<<' '<<b.size_m[2]/2
+      <<"' contype='4' conaffinity='17' mass='0' group='3'/>";
+  }
+  return out.str();
+}
+// Emits every imported body whose parent is `parent`, and recurses. Depth is
+// bounded by the body count, and the parent chain has already been checked for
+// cycles, so this cannot run away.
+static std::string imported_bodies(const Config& c,const std::string& parent){
+  std::ostringstream x;x.imbue(std::locale::classic());x<<std::setprecision(17);
+  for(const auto& b:c.bodies){
+    if(b.parent!=parent)continue;
+    const bool slide=b.joint=="slide";
+    const double scale=slide?1:pi/180;  // Limits are metres for a slide and degrees for a hinge.
+    x<<"<body name='"<<b.name<<"' pos='"<<b.pivot_m[0]<<' '<<b.pivot_m[1]<<' '<<b.pivot_m[2]<<"' euler='"
+     <<radians(b.rest_rotation_deg[0])<<' '<<radians(b.rest_rotation_deg[1])<<' '<<radians(b.rest_rotation_deg[2])<<"'>";
+    if(b.joint!="fixed"){
+      const auto axis=axis_in_body(b);
+      // solreflimit matches the lift and wrist stops: a real end stop deflects, so
+      // the limit stays compliant, an order of magnitude stiffer than the default.
+      x<<"<joint name='"<<b.name<<"_joint' type='"<<(slide?"slide":"hinge")<<"' axis='"
+       <<axis[0]<<' '<<axis[1]<<' '<<axis[2]<<"' range='"<<b.min*scale<<' '<<b.max*scale
+       <<"' limited='true' damping='"<<b.damping<<"' armature='"<<body_armature(b)
+       <<"' solreflimit='.002 1'/>";
+    }
+    const auto& size=b.inertia_size_m;
+    x<<"<inertial pos='"<<b.com_offset_m[0]<<' '<<b.com_offset_m[1]<<' '<<b.com_offset_m[2]
+     <<"' mass='"<<b.mass_kg<<"' diaginertia='"
+     <<b.mass_kg*(size[1]*size[1]+size[2]*size[2])/12<<' '
+     <<b.mass_kg*(size[0]*size[0]+size[2]*size[2])/12<<' '
+     <<b.mass_kg*(size[0]*size[0]+size[1]*size[1])/12<<"'/>";
+    if(has_mesh(c,b.name))x<<mesh_geoms(c,b.name);
+    else x<<"<geom name='"<<b.name<<"_visual' type='box' pos='"<<b.com_offset_m[0]<<' '<<b.com_offset_m[1]<<' '
+      <<b.com_offset_m[2]<<"' size='"<<size[0]/2<<' '<<size[1]/2<<' '<<size[2]/2
+      <<"' rgba='.62 .64 .68 1' material='aluminum' contype='0' conaffinity='0' mass='0' group='1'/>";
+    x<<body_proxies(b.collision_boxes,b.name);
+    x<<imported_bodies(c,b.name);
+    x<<"</body>";
+  }
+  return x.str();
+}
 std::string make_model(const Config& c) {
   const bool cad_robot=has_mesh(c,"chassis");
   const auto robot=cad_robot?VisualParts{}:robot_visuals(c);
@@ -143,7 +221,8 @@ std::string make_model(const Config& c) {
   }
   const double yaw = radians(c.start_heading_deg);
   double chassis_rollers=0;for(const auto& r:c.rollers)if(r.parent=="chassis")chassis_rollers+=r.mass_kg;
-  const double mass = c.mass_kg - 4 * c.wheel_mass_kg - (c.lift.enabled?c.lift.carriage_mass_kg:0) - chassis_rollers;
+  double imported_mass=0;for(const auto& b:c.bodies)imported_mass+=b.mass_kg;
+  const double mass = c.mass_kg - 4 * c.wheel_mass_kg - (c.lift.enabled?c.lift.carriage_mass_kg:0) - chassis_rollers - imported_mass;
   x << "<body name='chassis' sleep='never' pos='" << c.start_x_m << ' ' << c.start_y_m << ' ' << c.start_z_m
     << "' quat='" << std::cos(yaw / 2) << " 0 0 " << std::sin(yaw / 2) << "'>";
   if(c.keep_upright){
@@ -187,6 +266,7 @@ std::string make_model(const Config& c) {
       << "' rgba='.3 .9 .3 .3' condim='1' contype='2' conaffinity='5'/></body>";
   }
   x<<flex_rollers(c,"chassis");
+  x<<imported_bodies(c,"chassis");
   // Cascade lift and claw hang off the chassis. Visual rails are render-only;
   // Explicit paired-rail proxies can replace the generic carriage contact box.
   if(c.lift.enabled){
@@ -221,8 +301,13 @@ std::string make_model(const Config& c) {
     const double mass=l.carriage_mass_kg-(c.claw.enabled?c.claw.mass_kg:0)-stage_mass*stages;
     const auto inertia_size=l.inertia_size_m==std::array<double,3>{}?l.size_m:l.inertia_size_m;
     x << "<body name='lift' pos='" << l.position_m[0] << ' ' << l.position_m[1] << ' ' << l.position_m[2] << "'>"
+      // solreflimit: MuJoCo's default 20 ms limit constraint is soft enough that a
+      // motor held against an end stop pushes measurably past it. Measured before
+      // this was tightened: the lift reached 642.7 mm against a configured 640 mm
+      // travel and -2.0 mm below zero. A real stop does deflect, so the stop stays
+      // compliant rather than rigid, just an order of magnitude stiffer.
       << "<joint name='lift_slide' type='slide' axis='0 0 1' range='0 " << l.travel_m
-      << "' damping='" << l.damping_n_s_m << "' limited='true'/>"
+      << "' damping='" << l.damping_n_s_m << "' limited='true' solreflimit='.002 1'/>"
       << "<inertial pos='"<<l.com_offset_m[0]<<' '<<l.com_offset_m[1]<<' '<<l.com_offset_m[2]<<"' mass='" << mass << "' diaginertia='"
       << mass*(inertia_size[1]*inertia_size[1]+inertia_size[2]*inertia_size[2])/12 << ' '
       << mass*(inertia_size[0]*inertia_size[0]+inertia_size[2]*inertia_size[2])/12 << ' '
@@ -253,8 +338,11 @@ std::string make_model(const Config& c) {
       double roller_mass=0;for(const auto& r:c.rollers)if(r.parent=="claw")roller_mass+=r.mass_kg;
       const double claw_mass=w.mass_kg-roller_mass;
       x << "<body name='claw' pos='" << w.position_m[0] << ' ' << w.position_m[1]+w.reach_extension_m << ' ' << w.position_m[2] << "'>"
+        // Same reason as lift_slide: the claw reached 11.55 deg against a configured
+        // 10 deg maximum and -91.43 deg against a -90 deg minimum before this.
+        // Downstream logic reads claw_angle_deg against those limits.
         << "<joint name='claw_hinge' type='hinge' axis='1 0 0' range='" << radians(w.min_angle_deg) << ' '
-        << radians(w.max_angle_deg) << "' damping='" << w.damping_nm_s << "' limited='true'/>"
+        << radians(w.max_angle_deg) << "' damping='" << w.damping_nm_s << "' limited='true' solreflimit='.002 1'/>"
         // Inertia of a plate of real thickness, so the triangle inequality holds strictly.
         << "<inertial pos='0 " << w.length_m/2 << " 0' mass='" << claw_mass << "' diaginertia='"
         << claw_mass*(w.length_m*w.length_m+claw_thickness*claw_thickness)/12 << ' '
@@ -283,6 +371,20 @@ std::string make_model(const Config& c) {
       x<<"<exclude body1='"<<r.name<<"' body2='"<<body<<"'/>";
     }
   }
+  // An imported body's own proxies are meant to catch the field and the game
+  // pieces, not the robot it is bolted to. MuJoCo's parent filter covers a body
+  // against its direct parent only, so a second-level arm segment would otherwise
+  // grind against the chassis box and the wheels it is sitting above.
+  for(const auto& b:c.bodies){
+    if(b.parent!="chassis")x<<"<exclude body1='chassis' body2='"<<b.name<<"'/>";
+    for(int i=0;i<4;++i)x<<"<exclude body1='wheel"<<i<<"' body2='"<<b.name<<"'/>";
+    if(c.lift.enabled)x<<"<exclude body1='lift' body2='"<<b.name<<"'/>";
+    if(c.claw.enabled)x<<"<exclude body1='claw' body2='"<<b.name<<"'/>";
+    // Sibling and grandparent segments of one mechanism overlap at their joints by
+    // construction; only the chain's own limits should stop it, never its proxies.
+    for(const auto& other:c.bodies)if(other.name<b.name)
+      x<<"<exclude body1='"<<other.name<<"' body2='"<<b.name<<"'/>";
+  }
   // Mechanism bodies are not the chassis' direct children, so MuJoCo's parent
   // filter does not cover them; without this the claw fights the chassis proxy.
   if(c.lift.enabled){
@@ -297,12 +399,29 @@ std::string make_model(const Config& c) {
     x << "<pair geom1='floor' geom2='support" << i << "' condim='1' solref='" << c.contact_time_s << " 1'/>";
   x << "</contact>";
   const bool chain=std::any_of(c.rollers.begin(),c.rollers.end(),[](const auto& r){return !r.linked_to.empty();});
-  if((c.lift.enabled&&c.lift.channels>1)||chain){
+  const auto nested=c.has_field?upright_cup_pin_pairs(c.field):std::vector<std::array<int,2>>{};
+  const auto reserved=c.has_field?match_load_cup_pin_pairs(c.field):std::vector<std::array<int,2>>{};
+  const bool linked=std::any_of(c.bodies.begin(),c.bodies.end(),[](const auto& b){return !b.linked_to.empty();});
+  if((c.lift.enabled&&c.lift.channels>1)||chain||linked||!nested.empty()||!reserved.empty()){
     x << "<equality>";
+    for(const auto& pair:nested)
+      x << "<weld name='nested_" << pair[0] << "_" << pair[1]
+        << "' body1='piece" << pair[0] << "' body2='piece" << pair[1] << "' solref='.005 1'/>";
+    // Reserve stock for a Loader's nested Cup+Pin load. These two bodies park off the
+    // field metres apart, so the relative pose is stated rather than inferred from
+    // where they start: activating a weld whose baked pose is metres out asks the
+    // solver to close that gap in one step and throws both bodies off the field.
+    for(const auto& pair:reserved)
+      x << "<weld name='nested_" << pair[0] << "_" << pair[1]
+        << "' body1='piece" << pair[0] << "' body2='piece" << pair[1]
+        << "' relpose='0 0 " << nested_pin_seat_m << " 1 0 0 0' active='false' solref='.005 1'/>";
     const int stages=c.lift.enabled?c.lift.channels-1:0;
     for(int i=1;i<=stages;++i)
       x << "<joint name='lift_stage" << i << "_link' joint1='lift_stage" << i << "_slide' joint2='lift_slide'"
         << " polycoef='0 " << static_cast<double>(i)/(stages+1) << " 0 0 0'/>";
+    for(const auto& b:c.bodies)if(!b.linked_to.empty())
+      x << "<joint name='" << b.name << "_link' joint1='" << b.name << "_joint' joint2='" << b.linked_to
+        << "_joint' polycoef='0 " << b.link_ratio << " 0 0 0'/>";
     for(const auto& r:c.rollers)if(!r.linked_to.empty())
       x << "<joint name='" << r.name << "_chain' joint1='" << r.name << "_hinge' joint2='" << r.linked_to
         << "_hinge' polycoef='0 " << r.chain_ratio << " 0 0 0' solref='.004 1'/>";

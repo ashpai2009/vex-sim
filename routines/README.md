@@ -1,0 +1,87 @@
+# Autonomous routines
+
+A routine is a JSON file listing the steps a driver would have written down. It is
+deterministic: nothing in a routine reads a clock or a random number, so the same
+routine on the same profile produces the same run every time.
+
+Run one headless:
+
+    ./build/vex-sim-headless robots/1516X/robot.json auton routines/skills-opener.json
+
+Or in the simulator, press **Y** to start the loaded routine and **Y** again to stop
+it. `./sim --auton routines/skills-opener.json` chooses which one is loaded.
+
+## Starting position and orientation
+
+A routine may state where the robot is set down, which is otherwise fixed by the
+profile:
+
+```json
+"start": { "x_m": 0.9, "y_m": -0.9, "heading_deg": 45 }
+```
+
+`x_m` and `y_m` are field metres from the centre of the field, and `heading_deg` is
+counter-clockwise from +X, the same convention as the profile's `start_heading_deg`.
+The pose is applied before the first step, both headless and on **Y** in the
+simulator, and the encoders, odometry and IMU are tared there the way a program that
+tares at the start of autonomous does. A pose that would put any part of the robot
+through the perimeter wall is refused with the clearance it needs, rather than
+quietly clamped. Leave the block out and the routine starts from the profile pose.
+`routines/start-pose.json` is a worked example.
+
+## Steps
+
+| action | `value` means | ends when |
+|---|---|---|
+| `drive` | metres, negative drives the intake end first | that distance is travelled, within `tolerance` (default 20 mm) |
+| `strafe` | metres sideways, which only the X-drive can do | that distance is travelled, within `tolerance` (default 20 mm) |
+| `turn` | degrees relative to the heading at the step's start | that heading is reached, within `tolerance` (default 2 deg) |
+| `lift` | target lift height in metres | the lift is within `tolerance` (default 10 mm) |
+| `claw` | target claw angle in degrees | the claw is within `tolerance` (default 3 deg) |
+| `intake` | command level, -1 to 1 | the step's `timeout_s` elapses — the duration is the point |
+| `load` | — | immediately, after requesting one match load |
+| `collect` | drive direction, -1 (default) for the intake end | the claw actually holds something — a physical fact, not a number |
+| `score` | — (a value is rejected) | the payload has been released over a Goal socket |
+| `wait` | — | the step's `timeout_s` elapses |
+
+Every step also takes `timeout_s` (default 3, max 30), `power` for drive and turn
+(default 0.5), and a free-text `note` that is carried into the report. Any key may be
+prefixed with `_` to leave a comment.
+
+`load` takes `loader` (0..3, or -1 for the nearest) and chooses one of the three things
+a Loader can dispense: a bare Pin by default, a bare Cup with `"cups": true`, or a Pin
+already seated in a Cup as one object with `"pair": true`. Setting both `cups` and
+`pair` is rejected rather than resolved. A nested load consumes one Pin and one Cup of
+that alliance's stock, and like any load it is refused while the chute is still
+occupied.
+
+## What `score` does, and where it stops
+
+`score` works out its own approach: it brings the claw parallel so the payload hangs
+vertically, lowers the carriage before closing in, drives to the nearest Goal whose
+socket is **empty**, waits until the robot has stopped moving, and only then reverses
+the intake, holding it reversed for 0.6 s so the rollers actually push the payload
+off rather than only releasing the grip.
+
+It lowers *before* aligning on purpose. Dropping the carriage swings the payload
+forward — measured at 47 mm over the last 58 mm of travel — so lowering after
+aligning throws the alignment away.
+
+It aims at an empty socket because a Pin dropped onto a Pin already seated in a Goal
+has to balance on that Pin's tip rather than fall into a funnel. Measured by
+releasing Pins from rest above a socket: an empty socket seats them from any offset
+out to 35–40 mm, an occupied one only out to 15 mm and only from within 30 mm of the
+rim, which this robot's carriage cannot reach — it bottoms out about 70 mm above a
+tall Goal's rim.
+
+`score` refuses to release when the sim reports `goal_release_blocked`: the payload
+is resting on the upper face of the claw plate, whose 63.5 mm opening is narrower
+than both an Override Pin's 80.3 mm mid flange and a Cup's 80.2 mm rim, so letting go
+leaves it on the plate however well the robot is lined up. Which face a Pin ends up
+on depends on which end of the robot collected it, so a routine that collects with
+`collect` (intake end first, the default) and then scores is the sequence to write.
+
+A step that hits its timeout without meeting its tolerance is reported as **timed
+out**, not as success: an autonomous that quietly skipped its intake is worse than
+one that says so. The routine's timeouts must add up to 60 s or less, because a VRC
+autonomous period is 15 s and a Skills run is 60 s.

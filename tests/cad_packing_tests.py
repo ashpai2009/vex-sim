@@ -63,6 +63,41 @@ def run():
         try:
             m.pack(source,root/'failed',3,(),root/'failed.json');raise AssertionError('failing manifest accepted')
         except ValueError as e:assert 'failing checks' in str(e)
+        # Inventory, colours, bounds and transforms have to survive the split. The
+        # packer rewrites which file a triangle lives in and nothing else; if it also
+        # moved a component or dropped a colour, every downstream placement would be
+        # wrong in a way that only shows up as a render that looks subtly off.
+        before = json.loads(source.read_text())
+        after = split
+        assert [c['id'] for c in before['components']] == [c['id'] for c in after['components']], \
+            'the component inventory is unchanged by packing'
+        assert [c['bounds_m'] for c in before['components']] == [c['bounds_m'] for c in after['components']], \
+            'component bounds are unchanged by packing'
+        assert all(before['components'][i].get('transform_mm') == after['components'][i].get('transform_mm')
+                   for i in range(len(before['components']))), 'component transforms are unchanged by packing'
+        assert {tuple(a['rgba']) for a in after['visual_meshes']} == \
+               {tuple(m['rgba']) for m in before['visual_meshes']}, 'source colours are carried through'
+        assert after['triangles'] == before['triangles'], 'no triangle is gained or lost'
+        assert after['packing']['body_manifest'] == 'bodies.json', 'the manifest used is recorded'
+
+        # An imported robot's manifest names its own bodies, so the fixed 1516X list
+        # must not apply to it; and a manifest still carrying assignments in doubt is
+        # refused, because meshes packed against a doubtful split are the expensive
+        # thing to redo.
+        imported={'schema_version':1,'mapper':'vexsim map-bodies.py v1','review':[],
+                  'bodies':[{'name':'chassis','components':[0]},{'name':'turret','components':[1]}]}
+        (root/'imported.json').write_text(json.dumps(imported))
+        arbitrary=m.pack(source,root/'imported',3,(),root/'imported.json')
+        assert {a['body'] for a in arbitrary['visual_meshes']}=={'chassis','turret'}, \
+            'an imported manifest names its own bodies'
+        turret=b''.join((root/'imported'/a['file']).read_bytes()[84:]
+                        for a in arbitrary['visual_meshes'] if a['body']=='turret')
+        assert turret==b''.join(records[2:]), 'an arbitrary body keeps its own triangles unchanged'
+        imported['review']=[{'id':1,'name':'Screw','body':'turret','why':'crosses the boundary'}]
+        (root/'doubt.json').write_text(json.dumps(imported))
+        try:
+            m.pack(source,root/'doubt',3,(),root/'doubt.json');raise AssertionError('manifest in doubt accepted')
+        except ValueError as e:assert 'marked for review' in str(e)
         (root/'shape.stl').write_bytes((root/'shape.stl').read_bytes()[:-1])
         try:
             m.pack(source,root/'truncated',3);raise AssertionError('truncated STL accepted')

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <iosfwd>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace vexsim {
@@ -12,6 +13,16 @@ constexpr double pi = 3.14159265358979323846;
 constexpr double radians(double degrees) { return degrees * pi / 180; }
 // Drive axes plus mechanism axes, all normalised to [-1,1] motor command.
 enum class WristPose { Keep, Perpendicular, Parallel, MatchLoading };
+// One named mechanism request for this control tick, as the bindings resolved
+// it. A jog carries a signed value and lasts only while the button is held; a
+// latched request names a pose in the joint's own units and persists after the
+// button is let go, which is how a preset behaves.
+struct ActionCommand {
+  std::string name;
+  double value{};
+  bool latch{};
+  double target{};
+};
 struct Command {
   double forward{}, strafe{}, turn{};
   double lift{};    // +1 raises the carriage.
@@ -20,6 +31,9 @@ struct Command {
   double gripper{}; // Claw gripper flexwheels, on their own button like the robot.
   double toggle_roller{};
   WristPose wrist_pose{WristPose::Keep}; // A latched position request, never a jog.
+  // Imported mechanisms, one entry per action the driver is asking for. Empty on
+  // a robot whose mechanisms are all built-in.
+  std::vector<ActionCommand> actions;
 };
 struct WheelState {
   double voltage_v{}, position_rad{}, speed_rad_s{}, torque_nm{}, load_n{}, force_n{}, slip_m_s{};
@@ -47,20 +61,53 @@ struct OdometryState {
   double x_m{}, y_m{}, heading_deg{}, vx_m_s{}, vy_m_s{};
   double error_m{};            // Distance from ground truth, for practice feedback.
 };
+// Where one imported joint actually is, in the units its profile states it in:
+// degrees for a hinge, metres for a slide. This is ground truth, not a sensor.
+struct JointState {
+  std::string name;
+  double position{}, speed{}, voltage{};
+  // Where the joint is being asked to go, and whether a driver input is asking for
+  // it right now. A pose that is held and a pose that is being driven look identical
+  // in position alone, and telling them apart is most of what a driver needs to see.
+  double target{}, min{}, max{};
+  bool driven{};
+};
 struct FieldState {
   double points_red{}, points_blue{}, points_total{};
   double nearest_goal_offset_m{-1}; // Held payload centre to the closest Goal axis.
   double nearest_goal_clearance_m{}; // Lowest payload point above the Goal top.
+  // The same offset as a robot-frame vector, so a program can close it: +forward
+  // is the way a positive forward command drives, +strafe the way a positive
+  // strafe command does. Zero when nothing is held.
+  double nearest_goal_forward_m{}, nearest_goal_strafe_m{};
   std::array<double,4> loader_height_m{}, toggle_angle_deg{};
   int scored{}, pieces{};
   int loaders{}, toggles{};
-  bool goal_aligned{};              // Tight enough for a reliable physical release.
-  bool goal_release_blocked{};      // A held Cup rests above the claw plate in the release direction.
+  // True when the nearest Goal already holds a piece, so the payload has to
+  // balance on that piece rather than drop into an empty socket. Measured by
+  // dropping Pins in: an empty socket seats from any offset out to 35 mm, an
+  // occupied one only out to 15 mm, which is the difference between a funnel and
+  // a Pin tip.
+  bool nearest_goal_occupied{};
+  // The nearest Goal whose socket is empty, in the same terms. This is where a
+  // held Pin can actually be dropped, which is not always the closest Goal: in the
+  // shipped practice layout every tall Goal starts with a Pin in it.
+  bool open_goal{};
+  double open_goal_offset_m{-1}, open_goal_forward_m{}, open_goal_strafe_m{}, open_goal_clearance_m{};
+  // Measured release window: within 35 mm of the socket axis, or 15 mm when the
+  // socket already holds a piece, with the payload clear of the rim and seated on
+  // a face of the claw plate it can actually leave from.
+  bool goal_aligned{};
+  // The payload rests on the upper face of the claw plate, whose 63.5 mm opening
+  // is narrower than both a Cup's 80.2 mm rim and a Pin's 80.3 mm mid flange, so
+  // letting go leaves it on the plate however well the robot is lined up.
+  bool goal_release_blocked{};
 };
 struct State {
   double time_s{}, x_m{}, y_m{}, z_m{}, heading_rad{}, vx_m_s{}, vy_m_s{}, yaw_rate_rad_s{};
   std::array<WheelState, 4> wheels{};
   MechanismState mechanisms{};
+  std::vector<JointState> joints;
   FieldState field{};
   ImuState imu{};
   OdometryState odometry{};
@@ -93,11 +140,23 @@ class Simulation {
   // Pieces currently inside each scoring zone, in field definition order.
   const std::vector<int>& zone_counts() const { return zone_counts_; }
   bool introduce_match_load(int loader, bool cup, bool flipped=false);
+  // Dispense a Pin already seated in a Cup as one object, which is the third thing a
+  // Loader can drop besides a bare Pin and a bare Cup. Consumes one Cup and one Pin
+  // of that alliance's reserve stock and returns false when the chute is occupied or
+  // no reserved pair is left.
+  bool introduce_match_pair(int loader, bool flipped=false);
+  int match_pair_stock(int loader) const;
   void toggle_loader(int loader);
   int match_stock(int loader, bool cup) const;
   int held_piece() const { return held_[0].index>=0?held_[0].index:held_[1].index; }
   int held_pin() const { return held_[0].index; }
   int held_cup() const { return held_[1].index; }
+  // Places the robot on the field, as a driver setting it down before a match
+  // does: position in field metres and heading in degrees, counter-clockwise from
+  // +X like `start_heading_deg`. Velocities are zeroed and the mechanisms keep
+  // their current state, so this is a placement and not a reset. Throws if the
+  // pose puts any part of the robot outside the perimeter.
+  void place_robot(double x_m, double y_m, double heading_deg);
  private:
   Config config_;
   std::unique_ptr<mjThreadPool, decltype(&mju_threadPoolDestroy)> thread_pool_{nullptr,mju_threadPoolDestroy};
@@ -114,6 +173,7 @@ class Simulation {
   OdometryState odometry_state_{};
   double odometry_heading_deg_{};
   void update_odometry();
+  bool chute_clear(int loader) const;
   std::uint32_t imu_random_{};
   ImuState imu_state_{};
   void update_imu();
@@ -123,6 +183,11 @@ class Simulation {
   std::vector<int> goal_body_;
   std::vector<double> goal_top_m_;
   std::vector<int> piece_body_, piece_qpos_, piece_dof_;
+  struct NestedPair { int cup, pin, equality; };
+  std::vector<NestedPair> nested_pairs_;
+  // Indices into nested_pairs_ that are reserved nested match-load stock rather
+  // than pairs standing on the field at the start.
+  std::vector<size_t> match_pairs_;
   std::vector<int> zone_counts_;
   struct HeldPiece {
     int index{-1};
@@ -143,6 +208,14 @@ class Simulation {
   void apply_grip(const Command& command);
   void update_score();
   void apply_mechanisms(const Command& command);
+  // Imported bodies, in profile order. A passive or fixed joint still appears in
+  // the index with no actuation, so telemetry reports every moving part.
+  struct ImportedJoint { int dof{-1}, qpos{-1}; size_t body{}; double leverage{1}, scale{1}; };
+  std::vector<ImportedJoint> imported_;
+  std::vector<double> imported_target_;   // SI: radians for a hinge, metres for a slide.
+  std::vector<double> imported_voltage_;
+  std::vector<bool> imported_driven_;
+  void apply_imported(const Command& command);
   std::array<int, 4> body_{}, geom_{}, dof_{}, qpos_{};
   std::array<WheelState, 4> wheels_{};
   std::array<double, 4> loads_{}, voltages_{};

@@ -1,20 +1,22 @@
 #include "vexsim/simulation.hpp"
+#include "vexsim/autonomous.hpp"
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <map>
 #include <iostream>
 #include <stdexcept>
 #include <vector>
 #include <algorithm>
 int main(int argc, char** argv) {
   try {
-    if (argc < 2 || argc > 5) throw std::runtime_error("Usage: vex-sim-headless PROFILE [forward|strafe|turn|coast|brake|idle|lift|claw|intake|pickup|mechanics-cycle|route|score-route] [seconds] [output.csv]");
+    if (argc < 2 || argc > 5) throw std::runtime_error("Usage: vex-sim-headless PROFILE [forward|strafe|turn|coast|brake|idle|lift|claw|intake|mechanisms|pickup|mechanics-cycle|route|score-route|field-audit|auton] [seconds|routine.json] [output.csv]");
     const std::string mode = argc > 2 ? argv[2] : "forward";
     // Scoring is headless; omit private render-only CAD meshes so this
     // physical regression also runs on clean checkouts of the tracked repo.
     auto config = vexsim::load_config(argv[1], mode=="score-route");
     if(config.cad_preview)throw std::runtime_error("CAD preview has no verified physics mapping; headless driving is disabled");
-    const double seconds = argc > 3 ? std::stod(argv[3]) : 2;
+    const double seconds = (argc > 3 && mode != "field-audit" && mode != "auton") ? std::stod(argv[3]) : 2;
     if (!std::isfinite(seconds) || seconds <= 0 || seconds > 3600) throw std::runtime_error("seconds must be in (0, 3600]");
     vexsim::Command command{};
     const bool cycle=mode=="mechanics-cycle";
@@ -24,13 +26,24 @@ int main(int argc, char** argv) {
     // taken on different revisions are comparable.
     const bool route = mode == "route";
     const bool score_route = mode == "score-route";
+    // A named inventory of everything the compiled model actually contains. It
+    // audits the model rather than the JSON, which is the only way to catch an
+    // element that loads somewhere other than where it was authored.
+    const bool audit = mode == "field-audit";
+    // auton runs a routine file instead of a scripted scenario, so the third
+    // argument is a path rather than a duration.
+    const bool auton = mode == "auton";
+    // The Skills preset is a different layout, so it needs auditing separately:
+    //   field-audit           the practice preset the profile ships with
+    //   field-audit skills    the same audit after the Skills transform
+    const bool audit_skills = audit && argc > 3 && std::string(argv[3]) == "skills";
     if (mode == "forward" || mode == "coast" || mode == "brake") command.forward = .65;
     else if (mode == "strafe") command.strafe = .65;
     else if (mode == "turn") command.turn = .5;
     else if (mode == "lift") command.lift = 1;
     else if (mode == "claw") command.claw = 1;
     else if (mode == "intake") command.intake = 1;
-    else if (mode != "idle" && !pickup && !route && !score_route) throw std::runtime_error("Unknown test mode: " + mode);
+    else if (mode != "idle" && mode != "mechanisms" && !pickup && !route && !score_route && !audit && !auton) throw std::runtime_error("Unknown test mode: " + mode);
     if ((mode == "lift" || mode == "claw" || pickup || route || score_route) && !config.lift.enabled)
       throw std::runtime_error("this profile has no mechanisms; add a mechanisms block first");
     if(config.has_field){
@@ -44,6 +57,64 @@ int main(int argc, char** argv) {
       for(const auto& name:config.provisional) std::cout << ' ' << name;
       std::cout << "\n";
     }
+    // Drive every imported mechanism to both ends of its measured travel. A profile
+    // can validate, load and render and still describe a joint that cannot move --
+    // a ratio out by a decade, an axis through the wrong hole, a proxy wedged in the
+    // chassis -- and this is the only check that tells those apart from a working
+    // import, because it asks the physics rather than the JSON.
+    if (mode == "mechanisms") {
+      if (config.bodies.empty())
+        throw std::runtime_error("this profile declares no `bodies`, so there are no imported mechanisms to exercise");
+      vexsim::Simulation sim(config);
+      int driven = 0, failed = 0;
+      for (const auto& body : config.bodies) {
+        if (body.joint == "fixed") { std::cout << "     " << body.name << ": fixed to " << body.parent << "\n"; continue; }
+        if (body.command.empty()) { std::cout << "     " << body.name << ": passive " << body.joint << " joint, nothing drives it\n"; continue; }
+        ++driven;
+        const double travel = body.max - body.min;
+        // How long this joint should need, taken from its own gearing rather than
+        // one budget for every mechanism: a 100 rpm turret through a 5:1 is thirty
+        // times slower than a 600 rpm spool, and a fixed timeout would report the
+        // slow one as jammed. Four times the free-speed traverse leaves room for
+        // gravity, friction and the acceleration at each end.
+        const double free_rate = body.cartridge_rpm / 60 * std::abs(body.output_per_motor_rev)
+                               * (body.joint == "slide" ? 1 : 360);
+        const double budget = std::min(30.0, std::max(seconds, 4 * travel / free_rate));
+        const int ticks = static_cast<int>(budget / config.timestep_s);
+        const auto position = [&] {
+          for (const auto& joint : sim.state().joints) if (joint.name == body.name) return joint.position;
+          throw std::runtime_error("imported joint vanished from telemetry: " + body.name);
+        };
+        double reached[2]{};
+        for (int end = 0; end < 2; ++end) {
+          vexsim::Command drive{};
+          drive.actions.push_back({body.command, end ? 1.0 : -1.0, false, 0});
+          for (int tick = 0; tick < ticks; ++tick) sim.step(drive);
+          reached[end] = position();
+        }
+        // Then let go. A mechanism that reaches the top and sags back down the
+        // moment the button is released is not holding, and a driver finds that out
+        // by dropping a game piece rather than by reading a profile.
+        for (int tick = 0; tick < static_cast<int>(1 / config.timestep_s); ++tick) sim.step({});
+        const double held = position();
+        // The stop itself is compliant, as a real one is, so a joint counts as
+        // arrived when it is within 5 percent of travel of the limit, not exactly on it.
+        const double tolerance = .05 * travel;
+        const bool low_ok = std::abs(reached[0] - body.min) <= tolerance;
+        const bool high_ok = std::abs(reached[1] - body.max) <= tolerance;
+        const bool hold_ok = !body.hold || std::abs(held - reached[1]) <= tolerance;
+        if (!low_ok || !high_ok || !hold_ok) ++failed;
+        const char* units = body.joint == "slide" ? "m" : "deg";
+        std::cout << (low_ok && high_ok && hold_ok ? "PASS " : "FAIL ") << body.name << ": reached "
+                  << reached[0] << " and " << reached[1] << ' ' << units << " against measured limits "
+                  << body.min << " .. " << body.max << " in " << budget << " s each way; held "
+                  << held << ' ' << units << " one second after release\n";
+      }
+      if (!driven) throw std::runtime_error("no body in this profile is driven; every mechanism is passive");
+      if (failed) throw std::runtime_error(std::to_string(failed) + " mechanism(s) could not reach their measured travel or hold it");
+      std::cout << driven << " mechanism(s) reached both ends of their measured travel and held\n";
+      return 0;
+    }
     if (route && !config.has_field) throw std::runtime_error("the route needs a field profile; it exercises the Loaders and Toggles");
     if(cycle){
       // Deliberately staged test scene: one existing loose Pin is set end-first
@@ -54,8 +125,10 @@ int main(int argc, char** argv) {
       it->position_m={config.start_x_m-.29*direction*std::sin(a),config.start_y_m+.29*direction*std::cos(a),0};
       it->roll_deg=90;it->heading_deg=config.start_heading_deg;
     }
-    if(score_route){
-      if(!config.has_field)throw std::runtime_error("score-route needs an Override field profile");
+    if(score_route||audit_skills){
+      if(!config.has_field)throw std::runtime_error("this mode needs an Override field profile");
+      // Before the model is built, or the audit would compare the Skills layout
+      // against a model compiled from the practice one.
       config.field=vexsim::override_skills_field(std::move(config.field));
     }
     const auto score_goal=std::find_if(config.field.structures.begin(),config.field.structures.end(),
@@ -64,6 +137,227 @@ int main(int argc, char** argv) {
       throw std::runtime_error("score-route needs Skills Goal goal_6");
     const std::array<double,3> score_goal_position=score_route?score_goal->position_m:std::array<double,3>{};
     vexsim::Simulation sim(config);
+    if (auton) {
+      if (argc < 4) throw std::runtime_error("auton needs a routine file: vex-sim-headless PROFILE auton routines/NAME.json");
+      const auto program = vexsim::load_auton(argv[3]);
+      std::cout << "AUTONOMOUS  " << program.name << "  (" << program.steps.size() << " steps)\n";
+      if (program.start.set)
+        std::cout << "  starting pose " << program.start.x_m << ", " << program.start.y_m
+                  << " m facing " << program.start.heading_deg << " deg\n";
+      else
+        std::cout << "  starting from the profile pose " << config.start_x_m << ", " << config.start_y_m
+                  << " m facing " << config.start_heading_deg << " deg\n";
+      const auto outcome = vexsim::run_auton(sim, program);
+      for (size_t i = 0; i < outcome.steps.size(); ++i) {
+        const auto& step = outcome.steps[i];
+        std::cout << "  " << (i+1) << ". " << (step.finished ? "done      " : "TIMED OUT ")
+                  << step.action << "  " << step.seconds << " s";
+        if (step.error > 0) std::cout << ", ended " << step.error << " from target";
+        if (!step.note.empty()) std::cout << "   " << step.note;
+        std::cout << "\n";
+      }
+      const auto state = sim.state();
+      std::cout << "routine finished at " << outcome.seconds << " s: " << outcome.completed
+                << " step(s) done, " << outcome.timed_out << " timed out\n"
+                << "  robot at " << state.x_m << ", " << state.y_m << " facing "
+                << state.heading_rad*180/3.14159265358979323846 << " deg; lift "
+                << state.mechanisms.lift_height_m << " m, claw " << state.mechanisms.claw_angle_deg << " deg\n"
+                << "  placements " << outcome.scored << ", red " << outcome.points_red
+                << ", blue " << outcome.points_blue << "\n";
+      return outcome.ok() ? 0 : 1;
+    }
+    if (audit) {
+      if (!config.has_field) throw std::runtime_error("field-audit needs a field profile");
+      const auto* m = sim.model();
+      auto* d = sim.data();
+      auto body_of = [&](const std::string& name){ return mj_name2id(m, mjOBJ_BODY, name.c_str()); };
+      auto world_position = [&](int body, int axis){ return body >= 0 ? d->xpos[3*body+axis] : 0.0; };
+      const double half = config.field_side_m/2, tile = config.field_side_m/6;
+      const double wall_face = half;   // model.cpp places the wall boxes outside the playing surface
+      std::cout << "FIELD AUDIT  " << config.field.game << "  profile " << config.name << "\n";
+      std::cout << "  playing surface " << config.field_side_m << " m across, wall inner face at +/-"
+                << wall_face << " m, wall height " << config.wall_height_m << " m, thickness "
+                << config.wall_thickness_m << " m\n";
+      std::cout << "  36 tiles of " << tile << " m; tile boundaries at";
+      for (int line = 0; line <= 6; ++line) std::cout << ' ' << -half + line*tile;
+      std::cout << "\n  corners at (+/-" << half << ", +/-" << half << ")\n";
+
+      // The audit is a gate, not just a listing: anything below that could only
+      // be an authoring or compilation error is collected and reported at the end
+      // with a non-zero exit, so it can run in the suite.
+      std::vector<std::string> problems;
+      // Tape is decorative and unnamed, so it is identified by what it is: thin
+      // boxes lying on the tiles at z = 1 mm. All of it has to be inside the wall
+      // face, and the middle diamond has to sit on the tile grid.
+      int tape_geoms = 0; double tape_reach = 0, tape_nearest = 1e9;
+      for (int g = 0; g < m->ngeom; ++g) {
+        if (m->geom_bodyid[g] != 0 || m->geom_type[g] != mjGEOM_BOX) continue;
+        if (std::abs(m->geom_pos[3*g+2]-.001) > 2e-4 || m->geom_size[3*g+2] > .001) continue;
+        ++tape_geoms;
+        const double reach = std::max(std::abs(m->geom_pos[3*g])+m->geom_size[3*g],
+                                     std::abs(m->geom_pos[3*g+1])+m->geom_size[3*g+1]);
+        tape_reach = std::max(tape_reach, reach);
+        tape_nearest = std::min(tape_nearest, std::hypot(m->geom_pos[3*g], m->geom_pos[3*g+1]));
+      }
+      std::cout << "TAPE  " << tape_geoms << " strips, furthest edge " << tape_reach
+                << " m against a " << wall_face << " m wall face, innermost strip centre "
+                << (tape_geoms ? tape_nearest : 0) << " m from the middle"
+                << "  (agreement with official drawings is blocked on C08.01)\n";
+      std::cout << "STRUCTURES (" << config.field.structures.size() << ")\n";
+      for (const auto& structure : config.field.structures) {
+        const int body = body_of(structure.name);
+        std::cout << "  " << structure.name << "  " << structure.shape
+                  << "  authored (" << structure.position_m[0] << ", " << structure.position_m[1]
+                  << ", " << structure.position_m[2] << ")  size (" << structure.size_m[0] << ", "
+                  << structure.size_m[1] << ", " << structure.size_m[2] << ")";
+        if (body >= 0) {
+          int collide = 0;
+          for (int g = m->body_geomadr[body]; g < m->body_geomadr[body]+m->body_geomnum[body]; ++g)
+            if (m->geom_contype[g] || m->geom_conaffinity[g]) ++collide;
+          std::cout << "  compiled (" << world_position(body,0) << ", " << world_position(body,1)
+                    << ", " << world_position(body,2) << ")  geoms " << m->body_geomnum[body]
+                    << " of which solid " << collide;
+        } else { std::cout << "  NO COMPILED BODY"; problems.push_back(structure.name+" has no compiled body"); }
+        std::cout << (structure.confirmed ? "" : "  [unconfirmed]") << "\n";
+      }
+
+      std::cout << "TOGGLES (" << config.field.toggles.size() << ")\n";
+      for (const auto& toggle : config.field.toggles) {
+        const int body = body_of(toggle.name);
+        const int joint = mj_name2id(m, mjOBJ_JOINT, (toggle.name+"_hinge").c_str());
+        // Blades sweep a circle of the bar's half diagonal, so the standoff has to
+        // beat that or the bar starts the match inside the perimeter.
+        const double sweep = std::hypot(toggle.size_m[1], toggle.size_m[2])/2;
+        double standoff = 1e9;
+        for (int axis = 0; axis < 2; ++axis) standoff = std::min(standoff, wall_face - std::abs(toggle.position_m[axis]));
+        std::cout << "  " << toggle.name << (toggle.rotary ? "  rotary" : "  hinged")
+                  << "  axis (" << toggle.axis[0] << ", " << toggle.axis[1] << ", " << toggle.axis[2] << ")"
+                  << "  at (" << toggle.position_m[0] << ", " << toggle.position_m[1] << ", " << toggle.position_m[2] << ")"
+                  << "  length " << toggle.size_m[0] << "  blade sweep " << sweep
+                  << "  wall standoff " << standoff << (standoff < sweep ? "  *** BLADES REACH THE WALL ***" : "")
+                  << "  mass " << toggle.mass_kg << "  damping " << toggle.damping_nm_s
+                  << "  start " << toggle.start_angle_deg << " deg"
+                  << (joint >= 0 && m->jnt_limited[joint] ? "  limited" : "  free-spinning")
+                  << (body >= 0 ? "" : "  NO COMPILED BODY")
+                  << (toggle.confirmed ? "" : "  [unconfirmed]") << "\n";
+        if (standoff < sweep) problems.push_back(toggle.name+" blades sweep into the perimeter wall");
+        if (body < 0) problems.push_back(toggle.name+" has no compiled body");
+      }
+
+      std::cout << "LOADERS\n";
+      int loader_index = 0;
+      for (const auto& structure : config.field.structures) {
+        if (structure.shape != "override_loader") continue;
+        const int body = body_of(structure.name);
+        const int joint = mj_name2id(m, mjOBJ_JOINT, (structure.name+"_slide").c_str());
+        // A Loader sits against one wall, so its clearance is measured against the
+        // nearer face, not along the diagonal.
+        const double clearance = wall_face - std::max(std::abs(structure.position_m[0]), std::abs(structure.position_m[1]));
+        std::cout << "  " << structure.name << "  at (" << structure.position_m[0] << ", "
+                  << structure.position_m[1] << ", " << structure.position_m[2] << ")"
+                  << "  chute base " << world_position(body,2) << " m, top " << structure.size_m[2] << " m"
+                  << "  nearer-wall clearance " << clearance << " m";
+        if (joint >= 0)
+          std::cout << "  travel " << m->jnt_range[2*joint] << " to " << m->jnt_range[2*joint+1] << " m";
+        else { std::cout << "  NO SLIDE JOINT"; problems.push_back(structure.name+" has no slide joint"); }
+        // Stock is indexed by Loader, not by position in the structure list.
+        std::cout << "  stock " << sim.match_stock(loader_index, false) << " Pins / "
+                  << sim.match_stock(loader_index, true) << " Cups\n";
+        ++loader_index;
+      }
+
+      std::cout << "PIECES\n";
+      std::map<std::string,int> on_field, reserves;
+      std::map<std::string,int> colours;
+      int free_joints = 0, missing = 0;
+      for (int j = 0; j < m->njnt; ++j) if (m->jnt_type[j] == mjJNT_FREE) ++free_joints;
+      for (size_t i = 0; i < config.field.pieces.size(); ++i) {
+        const auto& piece = config.field.pieces[i];
+        (piece.match_load ? reserves : on_field)[piece.type]++;
+        if (piece.type == "pin") colours[piece.bottom_color+"/"+piece.top_color]++;
+        if (body_of("piece"+std::to_string(i)) < 0) ++missing;
+      }
+      for (const auto& [type, count] : on_field)
+        std::cout << "  on field  " << type << "  " << count << "\n";
+      for (const auto& [type, count] : reserves)
+        std::cout << "  reserve   " << type << "  " << count << "\n";
+      for (const auto& [pattern, count] : colours)
+        std::cout << "  Pin halves " << pattern << "  " << count << "\n";
+      std::cout << "  total " << config.field.pieces.size() << " pieces, " << free_joints
+                << " free joints in the model, " << missing << " pieces with no body\n";
+      if (missing) problems.push_back(std::to_string(missing)+" piece(s) have no compiled body");
+      if (free_joints != static_cast<int>(config.field.pieces.size()))
+        problems.push_back("the model has "+std::to_string(free_joints)+" free joints for "
+          +std::to_string(config.field.pieces.size())+" pieces, so the layout and the model disagree");
+
+      // 180-degree rotational symmetry, which is how a VRC field is laid out.
+      auto partnered = [](const std::array<double,3>& at, const std::vector<std::array<double,3>>& all){
+        for (const auto& other : all)
+          if (std::hypot(other[0]+at[0], other[1]+at[1]) < 2e-3 && std::abs(other[2]-at[2]) < 2e-3) return true;
+        return false;
+      };
+      int unmatched_pieces = 0, unmatched_structures = 0;
+      std::vector<std::array<double,3>> piece_places, structure_places;
+      for (const auto& piece : config.field.pieces) if (!piece.match_load) piece_places.push_back(piece.position_m);
+      for (const auto& structure : config.field.structures) structure_places.push_back(structure.position_m);
+      for (const auto& at : piece_places) if (!partnered(at, piece_places)) ++unmatched_pieces;
+      for (const auto& at : structure_places) if (!partnered(at, structure_places)) ++unmatched_structures;
+      std::cout << "SYMMETRY  " << unmatched_pieces << " on-field pieces and " << unmatched_structures
+                << " structures without a 180-degree partner\n";
+      if (unmatched_pieces) problems.push_back(std::to_string(unmatched_pieces)+" on-field piece(s) have no 180-degree partner");
+      if (unmatched_structures) problems.push_back(std::to_string(unmatched_structures)+" structure(s) have no 180-degree partner");
+
+      // Interpenetration at load, which is how the seated-Pin and buried-Toggle
+      // errors were both found.
+      auto deepest = [&]{
+        double worst = 0; std::string pair;
+        for (int c = 0; c < d->ncon; ++c) {
+          if (d->contact[c].dist >= worst) continue;
+          worst = d->contact[c].dist;
+          const char* a = mj_id2name(m, mjOBJ_BODY, m->geom_bodyid[d->contact[c].geom[0]]);
+          const char* b = mj_id2name(m, mjOBJ_BODY, m->geom_bodyid[d->contact[c].geom[1]]);
+          pair = std::string(a?a:"?") + " <-> " + (b?b:"?");
+        }
+        return std::make_pair(worst, pair);
+      };
+      const auto spawn = deepest();
+      std::cout << "OVERLAP  deepest at load " << spawn.first << " m (" << spawn.second << ")\n";
+      // The Cup rows are laid out rim to rim, so touching neighbours read about
+      // 2 mm. Anything past that is an authoring error like the seated Pins were.
+      if (spawn.first < -.0025) problems.push_back("something overlaps at load by more than touching neighbours do");
+      if (tape_geoms && tape_reach > wall_face + 1e-6) problems.push_back("tape reaches past the perimeter wall");
+      const int settle_steps = static_cast<int>(std::llround(3.0/config.timestep_s));
+      double furthest_drift = 0, fastest = 0;
+      std::vector<double> start_height;
+      std::vector<int> piece_bodies;
+      for (size_t i = 0; i < config.field.pieces.size(); ++i) {
+        if (config.field.pieces[i].match_load) continue;
+        const int body = body_of("piece"+std::to_string(i));
+        if (body < 0) continue;
+        piece_bodies.push_back(body);
+        start_height.push_back(d->xpos[3*body+2]);
+      }
+      for (int step = 0; step < settle_steps; ++step) sim.step({});
+      for (size_t i = 0; i < piece_bodies.size(); ++i) {
+        furthest_drift = std::max(furthest_drift, std::abs(d->xpos[3*piece_bodies[i]+2]-start_height[i]));
+        const int dof = m->jnt_dofadr[m->body_jntadr[piece_bodies[i]]];
+        fastest = std::max(fastest, std::hypot(d->qvel[dof], d->qvel[dof+1]));
+      }
+      const auto settled = deepest();
+      std::cout << "SETTLING over 3 s  largest height change " << furthest_drift
+                << " m, fastest residual " << fastest << " m/s, deepest overlap " << settled.first << " m ("
+                << settled.second << ")\n";
+      if (furthest_drift > .01) problems.push_back("a starting piece drifts more than 10 mm while settling");
+      if (fastest > .01) problems.push_back("the starting field is still creeping after 3 s");
+      const auto unconfirmed = config.field.unconfirmed();
+      std::cout << "UNCONFIRMED  " << unconfirmed.size() << " element(s):";
+      for (const auto& name : unconfirmed) std::cout << ' ' << name;
+      std::cout << "\n";
+      if (problems.empty()) { std::cout << "FIELD AUDIT PASSED\n"; return 0; }
+      std::cout << "FIELD AUDIT FAILED\n";
+      for (const auto& problem : problems) std::cout << "  " << problem << "\n";
+      return 1;
+    }
     std::ofstream csv;
     if (argc > 4) { csv.open(argv[4]); if (!csv) throw std::runtime_error("Could not open CSV output"); vexsim::csv_header(csv); vexsim::csv_row(csv, sim.state()); }
     double grabbed_at = -1,carried_height=0,parallel_at=-1;bool presented_upright=false;int carried_pin=-1,pickup_phase=0;
@@ -138,6 +432,7 @@ int main(int argc, char** argv) {
       return out;
     };
     int target = -1;double score_heading=0,score_ejected=-1,score_goal_support=0;
+    bool score_raised=false;
     // The Toggle leg backs the rear rollers into the nearest Toggle. Driving a
     // fixed heading only measured whatever the robot happened to be pointing at,
     // and every Toggle read the same spurious angle before the wall standoff was
@@ -221,17 +516,54 @@ int main(int argc, char** argv) {
           else {
             drive.wrist_pose=vexsim::WristPose::Parallel;
             if(std::abs(now_state.mechanisms.claw_angle_deg)<3){
-              if(now_state.mechanisms.lift_height_m<.29)drive.lift=1;
+              // Raise clear of the Goal shell, then come back down to the rim
+              // before releasing. Ejecting from the top of the lift drops the Pin
+              // 240 mm onto the socket and it bounces off the rim as often as it
+              // seats; releasing near the rim is what makes it go in.
+              if(now_state.mechanisms.lift_height_m<.29&&!score_raised)drive.lift=1;
               else if(score_ejected<0){
+                score_raised=true;
                 const int body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(target)).c_str());
                 const auto* pin=sim.data()->xpos+3*body;
                 const auto& goal=score_goal_position;
                 const double dx=goal[0]-pin[0],dy=goal[1]-pin[1];
-                const double heading_error=std::remainder(score_heading-now_state.heading_rad,2*vexsim::pi);
-                drive.turn=std::clamp(2*heading_error,-.25,.25);
-                drive.strafe=std::clamp(1.5*(std::cos(now_state.heading_rad)*dx+std::sin(now_state.heading_rad)*dy),-.4,.4);
-                drive.forward=std::clamp(1.5*(-std::sin(now_state.heading_rad)*dx+std::cos(now_state.heading_rad)*dy),-.4,.4);
-                if(std::hypot(dx,dy)<.02 && now_state.field.goal_aligned &&
+                // Square up to the Goal face rather than holding the heading the
+                // Pin happened to be grabbed at. The casing is axis-aligned, so a
+                // face-on bumper stops 71.25 mm from the socket axis while a
+                // corner-on one stops 100.8 mm away, and the claw overhang is set
+                // for the face-on case.
+                const double to_goal=std::atan2(goal[1]-now_state.y_m,goal[0]-now_state.x_m);
+                const double square=std::round(to_goal/(vexsim::pi/2))*(vexsim::pi/2)-vexsim::pi/2;
+                const double heading_error=std::remainder(square-now_state.heading_rad,2*vexsim::pi);
+                drive.turn=std::clamp(2*heading_error,-.35,.35);
+                // Proportional effort alone stalls the last few centimetres: at a
+                // 30 mm offset a 1.5 gain asks for 0.045, which does not overcome
+                // the drivetrain's own friction, so the route used to grind to a
+                // halt just outside the alignment window and never release. Keep a
+                // floor under the effort while the offset is still open, the way
+                // the autonomous score step does.
+                const double range=std::hypot(dx,dy);
+                // Finish squaring before translating. Turning and closing in at the
+                // same time swings the payload off the socket as the heading moves.
+                const bool squared=std::abs(heading_error)<vexsim::pi/60;
+                if(squared){
+                  const double effort=std::clamp(range/.12,.28,1.0)*.4;
+                  drive.strafe=(std::cos(now_state.heading_rad)*dx+std::sin(now_state.heading_rad)*dy)/std::max(range,1e-6)*effort;
+                  drive.forward=(-std::sin(now_state.heading_rad)*dx+std::cos(now_state.heading_rad)*dy)/std::max(range,1e-6)*effort;
+                }
+                // Lowering swings the payload forward, so it happens before the
+                // last centimetres are closed rather than after.
+                // "Low enough" means the carriage has stopped coming down, not
+                // that it reached zero: carrying with the claw parallel the lift
+                // bottoms against its own hardware around 100 mm, which leaves the
+                // payload about 46 mm over a tall Goal's rim. Waiting for zero here
+                // deadlocked the route with the Pin held half a metre out.
+                const bool stalled=now-grabbed_at>1.0&&now_state.mechanisms.lift_speed_m_s>-.002;
+                const bool low_enough=now_state.field.nearest_goal_clearance_m<=.050||
+                  now_state.mechanisms.lift_height_m<=.003||(score_raised&&stalled);
+                if(squared&&!low_enough){drive.lift=-1;drive.forward=drive.strafe=0;}
+                else if(range<.02 && now_state.field.goal_aligned && squared && low_enough &&
+                  std::abs(now_state.yaw_rate_rad_s)<.05 &&
                   std::hypot(now_state.vx_m_s,now_state.vy_m_s)<.05){
                   drive.forward=drive.strafe=0;drive.intake=-1;score_ejected=now;}
               }

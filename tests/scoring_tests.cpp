@@ -50,7 +50,11 @@ int main(int argc,char**argv){try{
     }
     in.forward=in.strafe=0;for(int i=0;i<300;++i)sim.step(in);
     const auto* at=sim.data()->xpos+3*bottom;
-    std::cout<<"Goal "<<goal_height<<" payload "<<payload<<" release xy="<<at[0]<<","<<at[1]<<" z="<<at[2]<<"\n";
+    {const auto& f=sim.state().field;
+     std::cout<<"Goal "<<goal_height<<" payload "<<payload<<" release xy="<<at[0]<<","<<at[1]<<" z="<<at[2]
+       <<" offset="<<f.nearest_goal_offset_m<<" clearance="<<f.nearest_goal_clearance_m
+       <<" occupied="<<f.nearest_goal_occupied<<" blocked="<<f.goal_release_blocked
+       <<" aligned="<<f.goal_aligned<<" claw="<<sim.state().mechanisms.claw_angle_deg<<"\n";}
     require(sim.state().mechanisms.held==c.field.pieces.size(),"payload remains carried through Goal approach");
     require(std::hypot(at[0],at[1])<.008,"drivetrain can place payload over Goal opening");
     require(sim.state().field.goal_aligned&&sim.state().field.nearest_goal_offset_m<.008&&

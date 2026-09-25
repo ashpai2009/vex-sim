@@ -1,6 +1,7 @@
 #include "vexsim/simulation.hpp"
 #include "vexsim/frame_worker.hpp"
 #include "vexsim/chase_camera.hpp"
+#include "vexsim/autonomous.hpp"
 #include "vexsim/driver.hpp"
 #include "vexsim/v5_input.hpp"
 #include "vexsim/v5_usb.hpp"
@@ -56,7 +57,15 @@ struct App {
   bool low_latency{true}; // Step before preparing the displayed scene.
   bool native_resolution{}; // F5 renders the scene at the window's full pixel count.
   bool effects{}; // F3 restores expensive shadows/reflections without changing CAD or physics.
-  bool keyboard_only{}, load_cups{}, flipped_load{}, intake_forward{};
+  bool keyboard_only{}, flipped_load{}, intake_forward{};
+  // What the Loaders dispense: a bare Pin, a bare Cup, or a Pin already seated in a
+  // Cup as one object, which is the third thing a real Loader can drop.
+  enum class LoadType { Pin, Cup, Pair };
+  LoadType load_type{LoadType::Pin};
+  bool load_cups_selected() const { return load_type==LoadType::Cup; }
+  const char* load_type_name() const {
+    return load_type==LoadType::Pin?"PIN":load_type==LoadType::Cup?"CUP":"CUP+PIN";
+  }
   bool paused{}, ready_screen{}, single_step{}, reset_requested{}, third_person{true}, collision_shapes{};
   // Driver skills: the clock starts on the first driver input and stops the robot at zero.
   bool skills{}, skills_running{}, skills_done{}, show_help{}, show_telemetry{};
@@ -94,7 +103,20 @@ struct App {
   const char* view_name() const {
     return view==View::Follow?"FOLLOW":view==View::Driver?"DRIVER":view==View::Overhead?"OVERHEAD":"ORBIT";
   }
-  void driver_view(){third_person=false;view=View::Driver;camera=vexsim::driver_station_camera(sim.config().field_side_m);}
+  // The driver stands still and turns their head to follow the robot, so the eye
+  // stays at the station and only the aim moves. It used to be a fixed view of the
+  // field centre, which meant the robot left the frame as soon as it drove away.
+  vexsim::DriverStationCamera station{sim.config().field_side_m};
+  // A loaded autonomous routine, run with A. It drives through the same Command
+  // path a human does, so it cannot do anything a driver could not.
+  std::unique_ptr<vexsim::AutonProgram> auton_program;
+  std::unique_ptr<vexsim::AutonRunner> auton;
+  bool auton_finished{};
+  void driver_view(){
+    third_person=false;view=View::Driver;
+    station.recentre();station.aim(sim.state(),0);
+    camera=station.view();
+  }
   void toggle_drive_front(){
     intake_forward=!intake_forward;
     notice=intake_forward?"Drive front: intake":"Drive front: claw";
@@ -115,11 +137,13 @@ struct App {
       notice="Loader "+std::to_string(loader+1)+": Skills uses red Loaders only (RSC2)";
       notice_until=glfwGetTime()+3;return;
     }
-    const int stock=sim.match_stock(loader,load_cups);
-    const bool loaded=sim.introduce_match_load(loader,load_cups,flipped_load);
+    const bool pair=load_type==LoadType::Pair;
+    const int stock=pair?sim.match_pair_stock(loader):sim.match_stock(loader,load_cups_selected());
+    const bool loaded=pair?sim.introduce_match_pair(loader)
+                          :sim.introduce_match_load(loader,load_cups_selected(),flipped_load);
     notice="Loader "+std::to_string(loader+1)+": ";
-    if(loaded)notice+=load_cups?"Cup introduced":"Pin introduced";
-    else if(stock==0)notice+=load_cups?"Cup stock depleted":"Pin stock depleted";
+    if(loaded)notice+=std::string(load_type_name())+" introduced";
+    else if(stock==0)notice+=std::string(load_type_name())+" stock depleted";
     else notice+="blocked - clear the chute and bottom opening";
     notice_until=glfwGetTime()+3;
   }
@@ -137,7 +161,11 @@ struct App {
     }
     if(key==GLFW_KEY_RIGHT){this->key(GLFW_KEY_M);return;}
     if(key>=GLFW_KEY_5&&key<=GLFW_KEY_8){sim.toggle_loader(key-GLFW_KEY_5);return;}
-    if(key==GLFW_KEY_M){load_cups=!load_cups;return;}
+    if(key==GLFW_KEY_M){
+      load_type=load_type==LoadType::Pin?LoadType::Cup:
+                load_type==LoadType::Cup?LoadType::Pair:LoadType::Pin;
+      return;
+    }
     if(key==GLFW_KEY_COMMA){flipped_load=!flipped_load;return;}
     if(key==GLFW_KEY_F1){show_help=!show_help;show_telemetry=false;return;}
     if(key==GLFW_KEY_F4){show_telemetry=!show_telemetry;show_help=false;return;}
@@ -169,6 +197,30 @@ struct App {
     }
     if(key==GLFW_KEY_F){save_orbit();view=View::Follow;third_person=true;chase.recenter(sim.state());camera=chase.view();}
     if(key==GLFW_KEY_V){collision_shapes=!collision_shapes;options.geomgroup[3]=collision_shapes;}
+    if(key==GLFW_KEY_Y){
+      if(!auton_program){
+        notice="No autonomous routine loaded; start with --auton routines/NAME.json";
+        notice_until=glfwGetTime()+3;return;
+      }
+      if(auton){auton.reset();notice="Autonomous stopped";}
+      else {
+        // A routine with a start block is placed before its first step here too,
+        // so pressing Y gives the same run the headless mode does instead of one
+        // that silently begins from wherever the robot was left standing.
+        if(auton_program->start.set){
+          try{
+            sim.place_robot(auton_program->start.x_m,auton_program->start.y_m,
+                            auton_program->start.heading_deg);
+          }catch(const std::exception& e){
+            notice=std::string("Start pose rejected: ")+e.what();
+            notice_until=glfwGetTime()+5;return;
+          }
+        }
+        auton=std::make_unique<vexsim::AutonRunner>(*auton_program,sim.state());
+        auton_finished=false;notice="Autonomous running: "+auton_program->name;
+      }
+      notice_until=glfwGetTime()+3;
+    }
   }
   int pad{-1};                       // Active gamepad slot, or -1 for keyboard.
   GLFWgamepadstate previous_pad{};
@@ -217,6 +269,13 @@ struct App {
     if(pad>=0&&!glfwJoystickIsGamepad(pad)){pad=-1;previous_pad={};return neutral();}
     if(pad<0&&!keyboard_only)find_pad();
     std::array<double,3> axes=keyboard_axes(window);
+    // Imported mechanisms are driven by name, so what the resolver needs is the
+    // set of buttons actually down this tick rather than eight fixed slots.
+    std::vector<std::string> held_buttons;
+    std::vector<int> held_keys;
+    std::vector<std::pair<std::string,double>> action_axes;
+    for(const auto& binding:sim.config().controls.actions)
+      if(binding.key&&glfwGetKey(window,binding.key)==GLFW_PRESS)held_keys.push_back(binding.key);
     std::array<bool,8> buttons{};
     for(size_t i=0;i<buttons.size();++i) buttons[i]=glfwGetKey(window,sim.config().mechanism_keys[i])==GLFW_PRESS;
     if(pad>=0){
@@ -253,6 +312,12 @@ struct App {
           down(controls.grip),down(controls.release)};
         for(size_t i=0;i<buttons.size();i+=2)
           if(!buttons[i]&&!buttons[i+1]){buttons[i]=pad_buttons[i];buttons[i+1]=pad_buttons[i+1];}
+        for(const char* name:{"a","b","x","y","l1","r1","l2","r2","start","back","up","down","left","right"})
+          if(down(name))held_buttons.push_back(name);
+        for(const char* name:{"left_x","left_y","right_x","right_y","trigger_l","trigger_r"}){
+          const int index=gamepad_axis(name);
+          if(index>=0)action_axes.emplace_back(name,std::clamp<double>(state.axes[index],-1.,1.));
+        }
       } else {pad=-1;previous_pad={};}
     }
     if(v5 || (v5_usb&&v5_usb->device_present())) {
@@ -272,6 +337,12 @@ struct App {
         const std::array<bool,8> hardware{b.lift_up,b.lift_down,b.claw_up,b.claw_down,b.intake,b.eject,b.grip,b.release};
         for(size_t i=0;i<buttons.size();i+=2)
           if(!buttons[i]&&!buttons[i+1]){buttons[i]=hardware[i];buttons[i+1]=hardware[i+1];}
+        if(held_buttons.empty())
+          for(const char* name:{"a","b","x","y","l1","r1","l2","r2","start","back","up","down","left","right"})
+            if(vexsim::v5_button(v5_frame,name))held_buttons.push_back(name);
+        if(action_axes.empty())
+          for(const char* name:{"left_x","left_y","right_x","right_y"})
+            action_axes.emplace_back(name,vexsim::v5_axis(v5_frame,{name,false}));
       }
     }
     previous_v5=v5_frame;
@@ -281,6 +352,7 @@ struct App {
       buttons[4],buttons[5],buttons[6],buttons[7]});
     command.lift=m.lift;command.claw=m.claw;command.wrist_pose=m.wrist_pose;
     command.intake=m.intake;command.gripper=m.gripper;command.toggle_roller=m.toggle_roller;
+    command.actions=vexsim::resolve_actions(sim.config().controls,held_buttons,held_keys,action_axes);
     return command;
   }
 };
@@ -339,8 +411,9 @@ struct Resources {
 }
 int main(int argc,char** argv){
   try {
-    if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--smoke|--skills] [--driver-view] [--overlap-render] [--high-quality]");
+    if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--auton=routines/NAME.json] [--smoke|--skills] [--driver-view] [--overlap-render] [--high-quality]");
     std::string v5_port,audit_dir;
+    std::string auton_path;
     bool smoke_field=false,smoke=false,smoke_menu=false,skills_mode=false,high_quality=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false,native_resolution=false,large_window=false,uncapped=false,station_view=false,overlap_render=false;
     for(int i=2;i<argc;++i){const std::string arg=argv[i];
       if(arg=="--v5-port"){
@@ -365,6 +438,7 @@ int main(int argc,char** argv){
       else if(arg=="--driver-view")station_view=true;
       else if(arg=="--overlap-render")overlap_render=true;
       else if(arg=="--uncapped")uncapped=true;
+      else if(arg.rfind("--auton=",0)==0)auton_path=arg.substr(8);
       else throw std::runtime_error("Unknown option: "+arg);
     }
     auto config=vexsim::load_config(argv[1]);
@@ -409,6 +483,133 @@ int main(int argc,char** argv){
     }
     if(sim.config().cad_preview)std::cout<<"Static CAD preview; physics disabled. Left drag orbit, scroll zoom, F recenter, C field orbit, O cycle POV, Esc quit\n";
     else std::cout<<"Drive keys from profile; P/Space pause, N step, R reset, B coast/brake, O cycle POV, C orbit, F third-person/recenter, V support shapes, Esc quit\n";
+    if(!audit_dir.empty() && !sim.config().bodies.empty()) {
+      // Pose audit for an imported robot. The 1516X audit below drives its own lift
+      // and wrist by name; this one knows nothing about the mechanism and drives
+      // whatever the profile declared, to rest, halfway, both stops and a combined
+      // pose where neighbouring joints go opposite ways. Each pose is checked for
+      // settling, for every body still being somewhere sane, and for the bodies that
+      // should have moved having actually moved -- a body left welded to the chassis
+      // renders perfectly at rest and is wrong everywhere else.
+      if(sim.config().cad_preview)throw std::runtime_error("Pose audit needs a driveable profile, not a CAD preview");
+      std::filesystem::create_directories(audit_dir);
+      const auto& bodies=sim.config().bodies;
+      std::vector<int> ids;
+      for(const auto& body:bodies){
+        const int id=mj_name2id(sim.model(),mjOBJ_BODY,body.name.c_str());
+        if(id<0)throw std::runtime_error("imported body missing from the model: "+body.name);
+        ids.push_back(id);
+      }
+      const auto where=[&](size_t i){
+        const auto* p=sim.data()->xpos+3*ids[i];
+        return std::array<double,3>{p[0],p[1],p[2]};
+      };
+      const std::array<const char*,5> names{"rest","halfway","at-minimum","at-maximum","combined"};
+      std::vector<std::array<double,3>> rest_pose,max_pose;
+      std::vector<std::array<double,9>> rest_rotations,max_rotations;
+      const double floor_z=-.01;
+      for(size_t pose=0;pose<names.size();++pose){
+        vexsim::Command command;
+        for(size_t i=0;i<bodies.size();++i){
+          const auto& body=bodies[i];
+          if(body.command.empty())continue;
+          // A joint with hold off has no pose to ask for -- a roller spins, it does not
+          // sit at an angle -- so it is jogged and judged on having turned at all.
+          if(!body.hold){
+            command.actions.push_back({body.command,pose==2?-1.0:1.0,false,0});
+            continue;
+          }
+          const double target=pose==0?body.start
+                             :pose==1?(body.min+body.max)/2
+                             :pose==2?body.min
+                             :pose==3?body.max
+                             :(i%2?body.min:body.max);
+          command.actions.push_back({body.command,0,true,target});
+        }
+        // Long enough for the slowest joint in the profile to cross its whole travel
+        // at free speed, four times over, which is the same budget the headless
+        // mechanisms sweep uses.
+        double budget=2;
+        for(const auto& body:bodies){
+          if(body.command.empty())continue;
+          const double rate=body.cartridge_rpm/60*std::abs(body.output_per_motor_rev)*(body.joint=="slide"?1:360);
+          budget=std::max(budget,std::min(30.,4*(body.max-body.min)/rate));
+        }
+        for(int tick=0;tick<int(budget/sim.config().timestep_s);++tick)sim.step(command);
+        const auto state=sim.state();
+        for(size_t i=0;i<bodies.size();++i){
+          const auto& body=bodies[i];
+          const auto point=where(i);
+          for(double v:point)if(!std::isfinite(v))
+            throw std::runtime_error("pose "+std::string(names[pose])+": "+body.name+" has no finite position");
+          if(point[2]<floor_z)
+            throw std::runtime_error("pose "+std::string(names[pose])+": "+body.name+" is below the tiles");
+          if(std::hypot(point[0]-state.x_m,point[1]-state.y_m)>1.)
+            throw std::runtime_error("pose "+std::string(names[pose])+": "+body.name+" is more than a metre from the robot");
+          if(body.command.empty()||!body.hold)continue;
+          const double target=pose==0?body.start
+                             :pose==1?(body.min+body.max)/2
+                             :pose==2?body.min
+                             :pose==3?body.max
+                             :(i%2?body.min:body.max);
+          const double reached=state.joints[i].position;
+          const double tolerance=.05*(body.max-body.min);
+          if(std::abs(reached-target)>tolerance)
+            throw std::runtime_error("pose "+std::string(names[pose])+": "+body.name+" settled at "
+              +std::to_string(reached)+" against a requested "+std::to_string(target));
+        }
+        std::vector<std::array<double,3>> here;
+        std::vector<std::array<double,9>> orientations;
+        for(size_t i=0;i<bodies.size();++i){
+          here.push_back(where(i));
+          std::array<double,9> matrix{};
+          for(int k=0;k<9;++k)matrix[k]=sim.data()->xmat[9*ids[i]+k];
+          orientations.push_back(matrix);
+        }
+        if(pose==0){rest_pose=here;rest_rotations=orientations;}
+        if(pose==3){max_pose=here;max_rotations=orientations;}
+        a.third_person=false;a.camera.type=mjCAMERA_FREE;
+        a.camera.lookat[0]=state.x_m;a.camera.lookat[1]=state.y_m;a.camera.lookat[2]=.3;
+        a.camera.azimuth=35;a.camera.elevation=-17;a.camera.distance=1.65;
+        glfwPollEvents();
+        int width,height;glfwGetFramebufferSize(r.window,&width,&height);
+        r.scene.flags[mjRND_SHADOW]=0;r.scene.flags[mjRND_REFLECTION]=0;
+        mjv_updateScene(sim.model(),sim.render_data(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
+        mjr_render({0,0,width,height},&r.scene,&r.context);
+        const auto path=(std::filesystem::path(audit_dir)/(std::string(names[pose])+".ppm")).string();
+        save_frame(r.context,width,height,path.c_str());glfwSwapBuffers(r.window);
+        std::cout<<"PASS pose "<<names[pose]<<": ";
+        for(size_t i=0;i<bodies.size();++i)
+          std::cout<<bodies[i].name<<'='<<state.joints[i].position<<(bodies[i].joint=="slide"?"m ":"deg ");
+        std::cout<<path<<'\n';
+      }
+      // A driven body has to be in a different pose at its maximum than at rest.
+      // Position alone is not the test: a hinge's body origin sits on its own pivot
+      // and never translates, so a turret welded to the chassis would pass. A hinge
+      // is judged on its orientation and a slide on its position, which is what each
+      // one actually changes. This is the check that catches geometry the mapper
+      // assigned to a moving body but the model left on the frame.
+      for(size_t i=0;i<bodies.size();++i){
+        if(bodies[i].command.empty())continue;
+        double change=0;const char* units;
+        if(bodies[i].joint=="slide"){
+          change=1000*std::hypot(std::hypot(max_pose[i][0]-rest_pose[i][0],
+                                            max_pose[i][1]-rest_pose[i][1]),
+                                 max_pose[i][2]-rest_pose[i][2]);
+          units="mm of travel";
+          if(change<1)throw std::runtime_error("body "+bodies[i].name+" does not move between rest and its maximum");
+        }else{
+          // Angle between the two orientations, from the trace of R_rest^T R_max.
+          double trace=0;
+          for(int r=0;r<3;++r)for(int c=0;c<3;++c)trace+=rest_rotations[i][3*r+c]*max_rotations[i][3*r+c];
+          change=180/vexsim::pi*std::acos(std::clamp((trace-1)/2,-1.,1.));
+          units="degrees of rotation";
+          if(change<1)throw std::runtime_error("body "+bodies[i].name+" does not turn between rest and its maximum");
+        }
+        std::cout<<"     "<<bodies[i].name<<" changed by "<<change<<' '<<units<<" between rest and maximum\n";
+      }
+      return 0;
+    }
     if(!audit_dir.empty()) {
       if(!sim.config().lift.enabled||!sim.config().claw.enabled||sim.config().cad_preview)
         throw std::runtime_error("Pose audit requires an articulated robot");
@@ -446,6 +647,15 @@ int main(int argc,char** argv){
       return 0;
     }
     // Keep the accuracy status visible; the profile lists the unmeasured parameters.
+    if(!auton_path.empty()){
+      a.auton_program=std::make_unique<vexsim::AutonProgram>(vexsim::load_auton(auton_path));
+      std::cout<<"Autonomous routine loaded: "<<a.auton_program->name<<" ("
+               <<a.auton_program->steps.size()<<" steps). Press Y to run it.\n";
+      if(a.auton_program->start.set)
+        std::cout<<"  it places the robot at "<<a.auton_program->start.x_m<<", "
+                 <<a.auton_program->start.y_m<<" m facing "<<a.auton_program->start.heading_deg
+                 <<" deg when it starts.\n";
+    }
     if(smoke_field){a.orbit();a.camera.elevation=-75;a.camera.distance=sim.config().field_side_m*1.3;}
     a.skills=skills_mode;
     a.skills_remaining_s=sim.config().has_field?sim.config().field.skills_duration_s:60;
@@ -484,12 +694,25 @@ int main(int argc,char** argv){
       // frame's input was read to the moment the first physics step consumes it.
       // It is not Controller-to-photons, which needs external instrumentation.
       const auto input_at=std::chrono::steady_clock::now();
+      // A running routine takes over the command, so it goes through exactly the
+      // same path a driver's input does and cannot do anything a driver could not.
+      if(a.auton){
+        int auton_loader=-1;bool auton_cups=false;
+        command=a.auton->advance(sim.state(),std::clamp(elapsed,1e-4,.1),&auton_loader,&auton_cups);
+        if(auton_loader>=0)sim.introduce_match_load(auton_loader,auton_cups);
+        if(!a.auton->running()){
+          const auto& outcome=a.auton->result();
+          a.notice="Autonomous done: "+std::to_string(outcome.completed)+" step(s), "
+                  +std::to_string(outcome.timed_out)+" timed out";
+          a.notice_until=now+5;a.auton_finished=true;a.auton.reset();command={};
+        }
+      }
       if(smoke&&(!smoke_menu||!a.ready_screen))command=sim.state().time_s>.25?vexsim::Command{.4,.15,.05}:vexsim::Command{};
       if(a.ready_screen)command={};
       if(a.skills){
         const bool moving=std::abs(command.forward)>.02||std::abs(command.strafe)>.02||std::abs(command.turn)>.02
           ||std::abs(command.lift)>0||std::abs(command.claw)>0||std::abs(command.intake)>0
-          ||command.wrist_pose!=vexsim::WristPose::Keep;
+          ||command.wrist_pose!=vexsim::WristPose::Keep||!command.actions.empty();
         if(!a.skills_running&&!a.skills_done&&moving)a.skills_running=true;
         if(a.skills_running&&!a.paused){
           a.skills_remaining_s-=elapsed;
@@ -510,6 +733,7 @@ int main(int argc,char** argv){
       frame_physics=frame_render=frame_swap=frame_copy=frame_scene=0;
       auto prepare_scene=[&]{
         if(a.third_person){a.chase.update(s,elapsed);a.chase.avoid_obstructions(sim.model(),sim.render_data(),elapsed);a.camera=a.chase.view();}
+        else if(a.view==App::View::Driver){a.station.aim(s,elapsed);a.camera=a.station.view();}
         r.scene.flags[mjRND_SHADOW]=a.effects;r.scene.flags[mjRND_REFLECTION]=a.effects;
         if(width>0&&height>0){const double scene_start=glfwGetTime();
           mjv_updateScene(sim.model(),sim.render_data(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
@@ -620,11 +844,40 @@ int main(int argc,char** argv){
           card({ui_width-270,ui_height-200,252,182},robot_status,s.field.goal_aligned?
             std::array<float,3>{.15f,.83f,.58f}:std::array<float,3>{.80f,.27f,.96f});
         }
+        // An imported robot's mechanisms have no fixed place in the 1516X status
+        // card, so they get their own: one line per joint, in the units the profile
+        // measured them in, which is how a driver tells a jammed joint from a slow one.
+        if(!a.show_help&&!a.show_telemetry&&!s.joints.empty()){
+          // Six lines at most. A driver is looking at the field, not at this, so a
+          // robot with a dozen joints gets its six and a count of the rest rather
+          // than a panel down the whole side of the window.
+          const size_t shown=std::min<size_t>(s.joints.size(),6);
+          std::string panel="MECHANISM        NOW /   ASK  RANGE";
+          for(size_t i=0;i<shown;++i){
+            const auto& joint=s.joints[i];
+            const bool slide=sim.config().bodies[i].joint=="slide";
+            const double scale=slide?1/.0254:1;
+            char line[128];
+            // A driven joint is marked, because a joint holding a pose and a joint
+            // being driven to one read identically from position alone.
+            std::snprintf(line,sizeof(line),"\n%c%-10.10s %+6.1f /%+6.1f %s %.0f..%.0f",
+              joint.driven?'>':' ',joint.name.c_str(),joint.position*scale,joint.target*scale,
+              slide?"in":"dg",joint.min*scale,joint.max*scale);
+            panel+=line;
+          }
+          if(s.joints.size()>shown){
+            char more[48];
+            std::snprintf(more,sizeof(more),"\n  +%d more in [F4] DATA",int(s.joints.size()-shown));
+            panel+=more;
+          }
+          const int lines=int(shown)+(s.joints.size()>shown?1:0);
+          card({18,ui_height-150-lines*16,318,58+lines*16},panel.c_str(),{.42f,.72f,.98f});
+        }
         if(!a.show_help&&!a.show_telemetry&&!sim.config().cad_preview&&a.nearest_loader()>=0){
           const int loader=a.nearest_loader();char loading[360];
-          std::snprintf(loading,sizeof(loading),"NEAREST LOADER %d  /  %s\n%s  |  Height %.0f%%\nStock: %d Pins / %d Cups\n[Up] Add   [Left] Raise/lower\n[Right] Select Pin / Cup",
-            loader+1,loader<2?"RED":"BLUE",a.load_cups?"CUP":"PIN",s.field.loader_height_m[loader]/.2185*100,
-            sim.match_stock(loader,false),sim.match_stock(loader,true));
+          std::snprintf(loading,sizeof(loading),"NEAREST LOADER %d  /  %s\n%s  |  Height %.0f%%\nStock: %d Pins / %d Cups / %d pairs\n[Up] Add   [Left] Raise/lower\n[Right] Pin / Cup / Cup+Pin",
+            loader+1,loader<2?"RED":"BLUE",a.load_type_name(),s.field.loader_height_m[loader]/.2185*100,
+            sim.match_stock(loader,false),sim.match_stock(loader,true),sim.match_pair_stock(loader));
           card({ui_width-304,ui_height-344,286,128},loading,{.18f,.55f,.98f});
         }
         const bool focused=glfwGetWindowAttrib(r.window,GLFW_FOCUSED);
@@ -707,6 +960,44 @@ int main(int argc,char** argv){
             s.wheels[3].encoder_rpm,s.wheels[3].voltage_v,s.wheels[3].load_n,
             1/sim.config().timestep_s,1/sim.config().control_period_s,a.lag_s,visible_contacts,s.field.scored,s.field.pieces);
           card({18,104,std::min(ui_width-36,620),ui_height-218},details,{.19f,.82f,.72f});
+          // A second card rather than more lines in the first: MuJoCo's overlay
+          // truncates a long enough string without saying so, and the mechanism table
+          // was landing just past the cut.
+          const int side=18+std::min(ui_width-36,620)+12;
+          if(ui_width-side>300){
+            std::string extra;
+            if(!s.joints.empty()){
+              extra="MECHANISMS       now /  ask    range     V";
+              for(size_t i=0;i<s.joints.size();++i){
+                const auto& joint=s.joints[i];
+                const bool slide=sim.config().bodies[i].joint=="slide";
+                const double scale=slide?1/.0254:1;
+                char line[160];
+                std::snprintf(line,sizeof(line),"\n%c%-11.11s %+6.1f /%+6.1f %s %+4.0f..%-4.0f %+5.1f",
+                  joint.driven?'>':' ',joint.name.c_str(),joint.position*scale,joint.target*scale,
+                  slide?"in":"dg",joint.min*scale,joint.max*scale,joint.voltage);
+                extra+=line;
+              }
+            }
+            // Which numbers are not measured, named rather than summarised. The
+            // headless runner prints them at every run; a driver should not have to
+            // read a terminal to find out which of these readings are assumptions.
+            if(!sim.config().provisional.empty()){
+              char header[72];
+              std::snprintf(header,sizeof(header),"%sNOT MEASURED (%d)",
+                            extra.empty()?"":"\n\n",int(sim.config().provisional.size()));
+              extra+=header;
+              std::string line;
+              for(const auto& name:sim.config().provisional){
+                if(line.size()+name.size()>40){extra+="\n"+line;line.clear();}
+                line+=(line.empty()?"":" ")+name;
+              }
+              if(!line.empty())extra+="\n"+line;
+            }
+            if(!extra.empty())
+              card({side,104,std::min(ui_width-side-18,380),ui_height-218},extra.c_str(),
+                   {.96f,.69f,.13f});
+          }
         }
         if(a.paused&&!sim.config().cad_preview&&!a.show_help&&!a.show_telemetry){
           const auto panel=menu_panel_bounds(ui_width,ui_height);
@@ -865,12 +1156,16 @@ int main(int argc,char** argv){
           const int nearest=a.nearest_loader();
           if(nearest>=0){
           if(a.skills&&nearest>=2)throw std::runtime_error("nearest eligible Loader selection failure");
-          const bool cup_mode=a.load_cups;a.key(GLFW_KEY_RIGHT);
-          if(a.load_cups==cup_mode)throw std::runtime_error("Right did not switch Match Load type");
-          const int before_stock=sim.match_stock(nearest,a.load_cups);a.key(GLFW_KEY_UP);
-          if(sim.match_stock(nearest,a.load_cups)!=before_stock-1)throw std::runtime_error("Up did not introduce a finite Match Load");
+          // Right cycles Pin -> Cup -> Cup+Pin, so three presses come back round.
+          const auto first_mode=a.load_type;a.key(GLFW_KEY_RIGHT);
+          if(a.load_type==first_mode)throw std::runtime_error("Right did not switch Match Load type");
+          a.key(GLFW_KEY_RIGHT);a.key(GLFW_KEY_RIGHT);
+          if(a.load_type!=first_mode)throw std::runtime_error("Match Load type did not cycle back round in three presses");
+          a.key(GLFW_KEY_RIGHT);
+          const int before_stock=sim.match_stock(nearest,a.load_cups_selected());a.key(GLFW_KEY_UP);
+          if(sim.match_stock(nearest,a.load_cups_selected())!=before_stock-1)throw std::runtime_error("Up did not introduce a finite Match Load");
           a.key(GLFW_KEY_UP);
-          if(sim.match_stock(nearest,a.load_cups)!=before_stock-1)throw std::runtime_error("occupied chute accepted a duplicate Match Load");
+          if(sim.match_stock(nearest,a.load_cups_selected())!=before_stock-1)throw std::runtime_error("occupied chute accepted a duplicate Match Load");
           a.key(GLFW_KEY_LEFT);
           if(a.notice.empty()||a.notice_until<=glfwGetTime())throw std::runtime_error("Loader feedback smoke failure");
           }

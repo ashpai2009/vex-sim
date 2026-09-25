@@ -13,6 +13,7 @@
 #                      compare: ./sim bench --variant= --variant=--serial-physics
 #   ./sim hq           1516X with Retina resolution, multisampling and effects
 #   ./sim audit DIR    capture five motor-driven lift/wrist poses
+#   ./sim auton FILE   drive a saved autonomous routine, then report each step
 #   ./sim controller   check direct V5 Controller USB input
 #   ./sim build        build only, do not launch
 #
@@ -60,6 +61,11 @@ fi
 
 robot=robots/1516X/robot.json
 case "$mode" in
+  auton)
+    routine="${1:-routines/skills-opener.json}"
+    shift || true
+    exec ./build/vex-sim-headless "$robot" auton "$routine" "$@"
+    ;;
   controller) exec ./build/vex-controller-check "$@" ;;
   run)     exec ./build/vex-sim "$robot" "$@" ;;
   skills)  exec ./build/vex-sim "$robot" --skills "$@" ;;

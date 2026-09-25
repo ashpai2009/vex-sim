@@ -41,6 +41,30 @@ struct HeadingHold {
   double kp{.15}, ki{.01}, kd{.01};
   double max_output_counts{40}, tolerance_deg{.5}, settle_s{.15};
 };
+// One controller gesture mapped to one named action. Every button in `buttons`
+// must be held at once for the binding to fire, and when several bindings match
+// the one holding the most buttons wins. That is what makes a chord a gesture of
+// its own rather than a coincidence: a profile can bind L1 to "wrist down", L2 to
+// "wrist up" and L1+L2 to "wrist to match-load", and holding both runs only the
+// third. Without the longest-match rule the two single-button bindings would both
+// fire and cancel each other out, which is how a real chord silently does nothing.
+struct ActionBinding {
+  std::string action;             // The `command` name of a body in `bodies`.
+  std::vector<std::string> buttons;
+  // An analog axis instead of buttons: a trigger or a stick drives the joint
+  // proportionally rather than at full speed, which is how a fine intake or a
+  // slow-approach lift is actually driven. A binding is buttons or an axis, never
+  // both, because they answer the same action with two different intents.
+  std::string axis;               // left_x, left_y, right_x, right_y, trigger_l, trigger_r.
+  double deadband{.05};           // Fraction of travel below which the axis reads as zero.
+  int key{};                      // Optional keyboard fallback, one uppercase A-Z.
+  double value{1};                // Signed command while held; -1 runs the joint the other way.
+  // A latched binding asks for a pose and keeps it after the button is let go,
+  // which is how preset wrist positions behave. `target` is in the joint's own
+  // units: degrees for a hinge, metres for a slide.
+  bool latch{};
+  double target{};
+};
 struct Controls {
   std::string device{"auto"};     // auto, keyboard or gamepad.
   bool field_centric{true};
@@ -52,6 +76,10 @@ struct Controls {
   std::string lift_up{"r1"}, lift_down{"r2"}, claw_up{"l1"}, claw_down{"l2"};
   std::string intake{"y"}, eject{"b"}, grip{"y"}, release{"b"};
   bool wrist_presets{}, coupled_intakes{}; // 1516X: fixed poses and shared Y/B command.
+  // Generic bindings, one per action a `bodies` joint answers to. These coexist
+  // with the named lift/claw buttons above: an imported robot that has neither a
+  // lift nor a claw drives everything from here.
+  std::vector<ActionBinding> actions;
 };
 // A cascade lift driven by a spool: motor -> gear_ratio -> spool -> cable, with
 // the cascade multiplying cable travel. One linear gearing constant covers the
@@ -107,6 +135,55 @@ struct RollerConfig {
   std::string linked_to; // Another roller hinge; no extra motor is attached.
   double chain_ratio{1}; // Signed output/input angular ratio; provisional unless measured.
 };
+// One moving part of an imported robot, as a body hanging off its parent by a
+// single joint. The fixed lift/claw/roller structures above are the hand-built
+// 1516X mechanism and stay exactly as they are; `bodies` is how a robot the
+// simulator has never seen states its own mechanisms instead of being forced
+// into that shape. A four-bar, a turret, a two-stage arm and a tilting hopper
+// are all the same thing here: a parent, an axis, a pivot, measured limits and
+// a gear ratio to the motor that drives it.
+struct BodySpec {
+  std::string name;                 // Unique, and the name a visual mesh attaches to.
+  std::string parent{"chassis"};    // chassis, or another entry in `bodies`.
+  std::string joint{"hinge"};       // hinge, slide or fixed.
+  std::array<double,3> axis{1,0,0}; // Joint axis in the parent frame; normalised on load.
+  std::array<double,3> pivot_m{};   // Joint origin in the parent frame, at rest.
+  std::array<double,3> rest_rotation_deg{}; // Body orientation at rest, relative to the parent.
+  // Travel and starting pose in the joint's own units: degrees for a hinge,
+  // metres for a slide. A pivot axis recovered from CAD does not state how far
+  // the joint turns, so these are always measured, never derived.
+  double min{}, max{}, start{};
+  double mass_kg{};
+  std::array<double,3> com_offset_m{}, inertia_size_m{};
+  std::vector<CollisionBox> collision_boxes;
+  // Actuation. An empty command leaves the joint passive: it still moves, but
+  // nothing drives it, which is the honest representation of a linkage whose
+  // motor has not been identified yet.
+  std::string command;
+  int motors{1};
+  double cartridge_rpm{600};
+  // Joint output per motor revolution: revolutions for a hinge, metres for a
+  // slide. A 1:5 wrist reduction is 0.2; a 38 mm spool through a 1:1 is 0.2393.
+  double output_per_motor_rev{1};
+  double efficiency{.8}, damping{};
+  // Hold the pose the joint was left at, with gravity feedforward, as a V5
+  // program's hold does. Without it a geared arm sags the moment the button is
+  // released and the profile reads as a broken mechanism rather than an unheld one.
+  bool hold{true};
+  double hold_kp{}, hold_kd{};  // Zero uses a gain derived from the joint's own stall.
+  // Rigidly tie this joint to another body's joint at a fixed ratio, which is
+  // how a cascade stage, a chained roller or a linked four-bar side behaves.
+  std::string linked_to;
+  double link_ratio{1};
+  // Reflected inertia of the motor's own rotor at this joint, in kg m^2 for a
+  // hinge and kg for a slide. Zero derives it from the gearing, which is almost
+  // always what you want: a reduction multiplies rotor inertia by the square of
+  // the ratio, so a 20:1 arm carries far more of its motors' inertia than of its
+  // own link's. Leaving it out entirely is not an option -- an undamped geared
+  // joint driven at stall then gains hundreds of degrees per second in one
+  // timestep, bounces off both limits and reads as a mechanism that cannot move.
+  double reflected_inertia{};
+};
 // A V5 inertial sensor. Its reading is deliberately separate from ground truth:
 // noise and drift are what make odometry a hard problem worth practising against.
 struct ImuConfig {
@@ -151,6 +228,7 @@ struct Config {
   LiftConfig lift;
   ClawConfig claw;
   std::vector<RollerConfig> rollers;
+  std::vector<BodySpec> bodies;
   std::vector<MotorConfig> motors;
   // Drive motors per wheel and their wiring sign; defaults are one forward motor each.
   std::array<int,4> wheel_motors{1,1,1,1};

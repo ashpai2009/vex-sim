@@ -1,6 +1,9 @@
 #pragma once
 #include "vexsim/config.hpp"
 #include <array>
+#include <string>
+#include <utility>
+#include <vector>
 #include <cstddef>
 #include "vexsim/simulation.hpp"
 
@@ -9,6 +12,18 @@ struct MechanismButtons {
   bool lift_up{}, lift_down{}, claw_up{}, claw_down{}, intake{}, eject{}, grip{}, release{};
 };
 Command mechanism_command(const Controls& controls, const MechanismButtons& buttons);
+// Resolve held gamepad buttons and keyboard keys into one request per named
+// action. A binding fires when every button in its chord is held; a binding whose
+// buttons are a strict subset of another matching binding's is shadowed and does
+// not fire, so L1+L2 runs the chord alone and never the two single-button
+// bindings as well. Unrelated actions held at the same time are unaffected,
+// because shadowing compares button sets rather than counting buttons.
+// `axes` is whatever analog axes are currently readable, as name/value pairs in
+// [-1,1]; an axis a binding names and this list does not carry reads as zero.
+std::vector<ActionCommand> resolve_actions(const Controls& controls,
+                                           const std::vector<std::string>& held_buttons,
+                                           const std::vector<int>& held_keys,
+                                           const std::vector<std::pair<std::string,double>>& axes = {});
 // Joystick shaping, field-centric rotation and heading hold, kept in the core so
 // the desktop app, replays and future autonomous runners share one driver model.
 // A connected controller must never swallow an intentional keyboard command.

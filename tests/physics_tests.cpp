@@ -284,6 +284,90 @@ int main(int argc, char** argv) {
       const auto half=driver.shape(0,0,.5,state,.01),full=driver.shape(0,0,1,state,.01);
       require(half.turn<.3*full.turn&&half.turn>.1*full.turn,"turning offers fine control without a rate-limiter delay");
     });
+    test("the drivetrain matches its own motor specification", [&] {
+      // Every bound here is computed from the profile's declared hardware, not
+      // from a previous run, so this catches a gearing, radius or efficiency
+      // change that quietly alters how fast the practice robot is.
+      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      c.visual_meshes.clear();c.has_field=false;c.field={};c.field_side_m=30;
+      c.start_x_m=c.start_y_m=c.start_heading_deg=0;
+      // external_ratio is motor revs per wheel rev, so it divides the cartridge.
+      const double surface=c.free_speed_rpm/c.external_ratio/60*2*pi*c.wheel_radius_m;
+      // An X-drive's wheels sit at 45 degrees, so both pairs contribute to a
+      // straight run and the chassis bound is the wheel surface speed times sqrt(2).
+      const double bound=surface*std::sqrt(2.0);
+      auto terminal=[&](bool sideways){
+        Simulation sim(c);run(sim,{},.25);
+        double peak=0;
+        for(int i=0;i<6000;++i){
+          Command drive{};if(sideways)drive.strafe=1;else drive.forward=1;
+          sim.step(drive);
+          peak=std::max(peak,std::hypot(sim.state().vx_m_s,sim.state().vy_m_s));
+        }
+        return peak;
+      };
+      const double forward=terminal(false),strafe=terminal(true);
+      std::cout<<"  Drivetrain: no-load wheel surface "<<surface<<" m/s, X-drive bound "<<bound
+               <<" m/s, measured forward "<<forward<<" ("<<100*forward/bound<<" percent), strafe "<<strafe<<"\n";
+      require(forward<bound,"the robot cannot exceed its own no-load bound");
+      require(forward>.8*bound,"losses do not cost more than a fifth of the no-load speed");
+      require(std::abs(forward-strafe)<.01,"an X-drive with symmetric wheels drives and strafes at the same speed");
+      // At zero speed the motor is at stall, so the wheel torque should sit exactly
+      // on stall times the gearing and efficiency, with one drive motor per wheel.
+      int per_wheel=0;
+      for(const auto& motor:c.motors)if(motor.assignment=="wheel0")++per_wheel;
+      const double stall=c.stall_torque_nm*per_wheel*c.external_ratio*c.efficiency;
+      Simulation sim(c);double peak_torque=0;
+      for(int i=0;i<300;++i){Command drive{};drive.forward=1;sim.step(drive);
+        for(const auto& w:sim.state().wheels)peak_torque=std::max(peak_torque,std::abs(w.torque_nm));}
+      std::cout<<"  Peak wheel torque "<<peak_torque<<" N m against a stall bound of "<<stall<<" N m\n";
+      require(std::abs(peak_torque-stall)<1e-6,"starting torque saturates exactly at the stall bound");
+      // Combined translation and rotation has to saturate, not add past the bound.
+      Simulation combined(c);run(combined,{},.25);
+      double combined_peak=0,yaw_peak=0;
+      for(int i=0;i<4000;++i){combined.step({1,1,1});
+        const auto s=combined.state();
+        combined_peak=std::max(combined_peak,std::hypot(s.vx_m_s,s.vy_m_s));
+        yaw_peak=std::max(yaw_peak,std::abs(s.yaw_rate_rad_s));}
+      std::cout<<"  Full forward+strafe+turn together: "<<combined_peak<<" m/s and "<<yaw_peak<<" rad/s\n";
+      require(combined_peak<bound,"asking for everything at once cannot beat the no-load bound");
+      require(combined_peak<forward,"spending wheel speed on rotation costs translation");
+      require(yaw_peak>.5,"the robot still rotates while translating");
+    });
+    test("mechanisms stay inside their configured travel under full motor torque", [&] {
+      // The end stops used to be soft enough that a motor held against one pushed
+      // measurably past it: the claw reached 11.55 deg against a configured 10 deg
+      // maximum and -91.43 deg against -90, and the lift reached 642.7 mm against
+      // 640 mm of travel and -2.0 mm below zero. Downstream logic reads those
+      // numbers against the configured range, so the stops are an order of
+      // magnitude stiffer now. They are still compliant, because a real stop does
+      // deflect; the point of this test is that the deflection stays small and
+      // cannot grow again unnoticed.
+      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      c.visual_meshes.clear();c.has_field=false;c.field={};c.field_side_m=12;
+      require(c.lift.enabled&&c.claw.enabled,"the practice profile has both mechanisms");
+      double claw_high=-1e9,claw_low=1e9,lift_high=-1e9,lift_low=1e9;
+      for(int direction:{1,-1}){
+        Simulation sim(c);
+        for(int i=0;i<6000;++i){
+          Command drive{};drive.lift=direction;drive.claw=direction;sim.step(drive);
+          const auto m=sim.state().mechanisms;
+          claw_high=std::max(claw_high,m.claw_angle_deg);claw_low=std::min(claw_low,m.claw_angle_deg);
+          lift_high=std::max(lift_high,m.lift_height_m);lift_low=std::min(lift_low,m.lift_height_m);
+        }
+      }
+      const double over_claw=claw_high-c.claw.max_angle_deg,under_claw=c.claw.min_angle_deg-claw_low;
+      const double over_lift=lift_high-c.lift.travel_m,under_lift=-lift_low;
+      std::cout<<"  End-stop deflection: claw +"<<over_claw<<" deg / -"<<under_claw
+               <<" deg, lift +"<<over_lift*1e3<<" mm / -"<<under_lift*1e3<<" mm\n";
+      require(over_claw<.5&&under_claw<.5,"the claw stays within half a degree of its configured range");
+      require(over_lift<.002&&under_lift<.002,"the lift stays within 2 mm of its configured travel");
+      // A stop that never yields at all would be the other error, so check the
+      // mechanisms actually reach their limits rather than stopping short.
+      require(claw_high>c.claw.max_angle_deg-.5,"the claw reaches its maximum");
+      require(claw_low<c.claw.min_angle_deg+.5,"the claw reaches its minimum");
+      require(lift_high>c.lift.travel_m-.005,"the lift reaches full travel");
+    });
     test("timestep convergence at 500/1000/2000 Hz", [&] {
       std::array<State,3> states;
       for(size_t i=0;i<3;++i){auto c=base;c.timestep_s=base.timestep_s/std::pow(2.0,static_cast<double>(i));

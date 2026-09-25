@@ -160,6 +160,76 @@ int main(int argc, char** argv) {
       require(estimated > travelled+.1, "spinning wheels overestimate how far the robot went");
       require(s.odometry.error_m > .1, "the reported error grows with the slip");
     });
+    test("odometry error under turning, impact and an airborne wheel", [&] {
+      // Three ways a real run breaks dead reckoning, each measured separately so
+      // the size of each contribution is on the record rather than lumped into one
+      // route number. None of these is a failure: the point is that the estimate
+      // degrades and says so through error_m, instead of quietly staying perfect.
+      auto config = base;
+      config.odometry.enabled = true; config.odometry.update_hz = 100;
+      auto settle = [](Simulation& sim){ for (int i = 0; i < 250; ++i) sim.step({}); };
+      auto report = [&](const char* label, const State& s, double travelled){
+        // odometry.heading_deg is the V5 clockwise convention, so it is the
+        // negative of the counterclockwise ground-truth heading.
+        std::cout << "  " << label << ": travelled " << travelled << " m, estimate error "
+                  << s.odometry.error_m << " m, heading error "
+                  << std::remainder(s.odometry.heading_deg+s.heading_rad*180/pi,360.0) << " deg\n";
+      };
+      double turning_error = 0, impact_error = 0, airborne_error = 0;
+      {
+        // Pure rotation converts almost no wheel travel into displacement, so it
+        // is the case where a kinematics or heading-sign error shows up largest.
+        Simulation sim(config); settle(sim);
+        for (int i = 0; i < 1500; ++i) sim.step({0, 0, .8});
+        for (int i = 0; i < 250; ++i) sim.step({});
+        const auto s = sim.state();
+        const double travelled = std::hypot(s.x_m-config.start_x_m, s.y_m-config.start_y_m);
+        turning_error = s.odometry.error_m;
+        report("sustained turn", s, travelled);
+        require(std::abs(s.heading_rad) > 1, "the robot actually turned");
+        require(std::abs(std::remainder(s.odometry.heading_deg+s.heading_rad*180/pi,360.0)) < 15,
+                "the IMU keeps the estimated heading within 15 degrees through a sustained turn");
+        require(turning_error < .25, "turning in place does not run the position estimate away");
+      }
+      {
+        // An impact displaces the chassis without turning a wheel, so the whole
+        // displacement is invisible to dead reckoning and must land in error_m.
+        Simulation sim(config); settle(sim);
+        for (int i = 0; i < 400; ++i) sim.step({.4, 0, 0});
+        const double before = sim.state().odometry.error_m;
+        const int dof = sim.model()->jnt_dofadr[mj_name2id(sim.model(), mjOBJ_JOINT, "chassis_free")];
+        if (dof >= 0) { sim.render_data()->qvel[dof] += 1.2; sim.render_data()->qvel[dof+1] -= .8; }
+        for (int i = 0; i < 600; ++i) sim.step({});
+        const auto s = sim.state();
+        impact_error = s.odometry.error_m;
+        report("side impact", s, std::hypot(s.x_m-config.start_x_m, s.y_m-config.start_y_m));
+        require(impact_error > before, "an impact the wheels never saw shows up as estimate error");
+      }
+      {
+        // Wheels off the tiles altogether: the chassis is held 0.3 m up each step
+        // so nothing has traction, and the drive is commanded forward. Every wheel
+        // turn is then travel the robot never made, which is the worst case dead
+        // reckoning can face and the one a driver sees after being lifted.
+        Simulation sim(config); settle(sim);
+        const int chassis = mj_name2id(sim.model(), mjOBJ_JOINT, "chassis_free");
+        require(chassis >= 0, "the chassis has a free joint to hold up");
+        const int qadr = sim.model()->jnt_qposadr[chassis], dadr = sim.model()->jnt_dofadr[chassis];
+        for (int i = 0; i < 1000; ++i) {
+          sim.render_data()->qpos[qadr+2] = .30;
+          for (int axis = 0; axis < 3; ++axis) sim.render_data()->qvel[dadr+axis] = 0;
+          sim.step({.8, 0, 0});
+        }
+        const auto s = sim.state();
+        airborne_error = s.odometry.error_m;
+        const double travelled = std::hypot(s.x_m-config.start_x_m, s.y_m-config.start_y_m);
+        report("wheels off the tiles", s, travelled);
+        require(travelled < .05, "the held chassis really did not go anywhere");
+        require(airborne_error > .2, "freely spinning wheels report travel the robot never made");
+        require(std::isfinite(airborne_error), "the estimate stays finite while the wheels run away");
+      }
+      require(airborne_error > impact_error && impact_error > turning_error,
+              "lost traction hurts dead reckoning more than an impact, and an impact more than turning");
+    });
     test("reset returns every estimator to its startup reading", [&] {
       // Each sensor added since the last audit keeps state of its own, and a
       // reset that misses one silently carries a stale reading into the next

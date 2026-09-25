@@ -35,7 +35,7 @@ CMake 3.15 CTest must run inside `build`; an empty discovery from the repository
 Run the six scripts with the optional CAD venv (not required at native runtime):
 
 ```sh
-for check in tests/cad_conversion_tests.py tests/cad_optimization_tests.py tests/cad_packing_tests.py tests/assembly_mapping_tests.py tests/robot_profile_tests.py tests/articulation_tests.py; do
+for check in tests/cad_conversion_tests.py tests/cad_optimization_tests.py tests/cad_packing_tests.py tests/assembly_mapping_tests.py tests/mechanism_proposal_tests.py tests/import_pipeline_tests.py tests/transmission_tests.py tests/robot_profile_tests.py tests/articulation_tests.py; do
   .deps/cad-venv/bin/python "$check" || exit
 done
 ```

@@ -254,6 +254,43 @@ std::string field_assets(const Field& field) {
   for(const auto& toggle:field.toggles)if(toggle.rotary)return override_assets();
   return {};
 }
+std::vector<std::array<int,2>> upright_cup_pin_pairs(const Field& field) {
+  std::vector<std::array<int,2>> pairs;
+  if (field.game != "Override") return pairs;
+  for (size_t cup = 0; cup < field.pieces.size(); ++cup) {
+    const auto& c = field.pieces[cup];
+    if (c.match_load || c.type != "cup" || std::abs(std::sin(c.roll_deg*pi/180)) > .01) continue;
+    for (size_t pin = 0; pin < field.pieces.size(); ++pin) {
+      const auto& p = field.pieces[pin];
+      if (p.match_load || p.type != "pin" || std::abs(std::sin(p.roll_deg*pi/180)) > .01) continue;
+      if (std::hypot(c.position_m[0]-p.position_m[0], c.position_m[1]-p.position_m[1]) < .015 &&
+          p.position_m[2]-c.position_m[2] > .06 && p.position_m[2]-c.position_m[2] < .11)
+        pairs.push_back({static_cast<int>(cup), static_cast<int>(pin)});
+    }
+  }
+  return pairs;
+}
+std::vector<std::array<int,2>> match_load_cup_pin_pairs(const Field& field) {
+  std::vector<std::array<int,2>> pairs;
+  if (field.game != "Override") return pairs;
+  // One Cup to one Pin, in index order, within an alliance. A piece that is spoken
+  // for by a pair can still be dispensed on its own; what the pairing fixes is
+  // which two bodies a nested load is allowed to use, so the weld between them is
+  // known at model build rather than created at runtime.
+  std::vector<bool> taken(field.pieces.size(), false);
+  for (size_t cup = 0; cup < field.pieces.size(); ++cup) {
+    const auto& c = field.pieces[cup];
+    if (!c.match_load || c.type != "cup") continue;
+    for (size_t pin = 0; pin < field.pieces.size(); ++pin) {
+      const auto& p = field.pieces[pin];
+      if (!p.match_load || p.type != "pin" || taken[pin] || p.alliance != c.alliance) continue;
+      taken[pin] = true;
+      pairs.push_back({static_cast<int>(cup), static_cast<int>(pin)});
+      break;
+    }
+  }
+  return pairs;
+}
 std::string field_mjcf(const Field& field) {
   std::ostringstream x;
   x.imbue(std::locale::classic());

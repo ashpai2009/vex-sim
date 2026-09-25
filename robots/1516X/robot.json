@@ -274,8 +274,8 @@
           0.0427353
         ]
       },
-      "reach_extension_m": 0.07,
-      "_reach_extension_note": "Practice adjustment requested for easier Goal approach: the full wrist, shafts, rollers and grip are mounted 70 mm farther forward on visible supports. Source STEP and source articulation map remain unchanged. Measure the real loaded wrist mount and scoring reach before using this extension to predict the real robot. Fixed wrist motor, pinion, hinge supports and bearing hardware also shift on the mount; final rails and their lower sliders retain their source positions."
+      "reach_extension_m": 0.037,
+      "_reach_extension_note": "Practice adjustment that is NOT in the source CAD: the wrist, shafts, rollers and grip are mounted 37 mm farther forward on visible supports. The value is measured, not chosen. Driving square into a tall Goal until the bumper rests on the casing, the grip sits 32.9 mm PAST the socket axis with a 70 mm extension, and every extra 10 mm of extension pushes it 10 mm further past; 37 mm therefore lands the grip on the axis (-0.1 mm), so a Pin carried at the grip drops straight down onto the socket instead of beyond it. Short Goals have no raised base, so the bumper reaches 44 mm closer and the grip passes the axis 43 mm before the casing is touched - on those the driver stops short of the casing rather than driving all the way in. Measure the real loaded wrist mount before using this to predict the real robot. Fixed wrist motor, pinion, hinge supports and bearing hardware also shift on the mount; final rails and their lower sliders retain their source positions."
     }
   },
   "_collision": "Measured from the STEP export, not guessed. The intake throat is open: the two 1x1x9 angles that form it sit at x -0.0430 and +0.0430 in the robot frame, an 86.1 mm gap for an 80.3 mm Pin flange, and the corridor behind them is clear from the front bumper to the rear at z 0.005..0.140. A solid chassis box therefore made the intake physically impossible. The lower proxy is now two side rails leaving that throat open. The lift tower is two C-channel uprights at x +/-0.116, not a 300 mm cube: the old cube filled the entire volume the claw lifts a Pin through. The floor of the lowest box stays 18 mm above the wheel contact plane. See docs/BODY_MAPPING.md. Fixed tower proxies now match CAD rail pair 209/306 (about 14 x 25.4 x 393.7 mm), replacing overly deep 320 mm tower slabs. Lower frame contacts now use oriented CAD member envelopes; hollow sections, bolt holes and detailed housings remain simplified.",
@@ -936,7 +936,9 @@
     "coupled_intakes": true,
     "_turn_note": "Simulator positive yaw is counterclockwise. Right stick toward the right must turn clockwise; invert positive stick X for this coordinate convention."
   },
-  "camera": {"avoid_obstructions": false},
+  "camera": {
+    "avoid_obstructions": false
+  },
   "field_file": "field.json",
   "start_x_m": 0.0,
   "start_y_m": -1.2,
@@ -978,7 +980,14 @@
     "rollers.toggle_chain_polarity",
     "lift.stage_mass_kg",
     "lift.mass_distribution",
-    "claw.reach_extension_m"
+    "claw.reach_extension_m",
+    "piece.friction",
+    "piece.rolling_friction",
+    "piece.restitution",
+    "wheel_inertia",
+    "toggle.damping_nm_s",
+    "toggle.axis_standoff",
+    "goal.socket_seat"
   ],
   "_visuals": "All 776 robot components and 1,847,127 triangles are preserved. Explicit reviewed body assignments live in articulation.json; source STEP and generated meshes stay local. Rebuild via tools/articulate-1516x.py.",
   "visual_meshes": [
@@ -2525,6 +2534,40 @@
       "chain_ratio": 1
     },
     {
+      "name": "entry_left",
+      "parent": "chassis",
+      "command": "intake",
+      "position_m": [
+        -0.03,
+        -0.206,
+        0.1
+      ],
+      "radius_m": 0.035,
+      "width_m": 0.0254,
+      "mass_kg": 0.025,
+      "cartridge_rpm": 600,
+      "reversed": false,
+      "linked_to": "floor_left",
+      "chain_ratio": 1.0
+    },
+    {
+      "name": "entry_right",
+      "parent": "chassis",
+      "command": "intake",
+      "position_m": [
+        0.03,
+        -0.206,
+        0.1
+      ],
+      "radius_m": 0.035,
+      "width_m": 0.0254,
+      "mass_kg": 0.025,
+      "cartridge_rpm": 600,
+      "reversed": false,
+      "linked_to": "floor_left",
+      "chain_ratio": 1.0
+    },
+    {
       "name": "gripper_left",
       "cad_component": 428,
       "parent": "claw",
@@ -2659,5 +2702,6 @@
     "X"
   ],
   "_rollers_review": "Four 2-inch gray flexwheels belong to the wrist (upper shaft 125, lower shaft 22, support angles 98/361). Floor intake is the separate rear module: 24T sprockets 108/150, with the fixed vert-poly assemblies 52/129/165/324. The upper and lower claw shafts counter-rotate; the two wheels on each shaft share its rotation.",
-  "_collision_boxes_note": "CAD member envelopes replace two solid side slabs. Horizontal box axes follow source part transforms; hollow channel cross-sections, bolt holes and detailed motor housings remain simplified. Original source member dimensions are preserved; the separately configured wrist mount extension is not part of these chassis boxes."
+  "_collision_boxes_note": "CAD member envelopes replace two solid side slabs. Horizontal box axes follow source part transforms; hollow channel cross-sections, bolt holes and detailed motor housings remain simplified. Original source member dimensions are preserved; the separately configured wrist mount extension is not part of these chassis boxes.",
+  "_rollers_entry_note": "entry_left/entry_right are front intake flexwheels added at the owner's request and are NOT in the source CAD. A 70 mm pair on the throat centreline at the intake entry, chained 1:1 to the floor intake so they turn on the same port 8 motor. Placement changes nothing else: rear surface at y -0.2410 m stays inside the existing -0.2413 m rear envelope edge, so the robot's 0.4514 m length is unchanged, and they are clear of the floor rollers and the intake C-channel mounts. Their 50 g comes out of the chassis mass, so the declared 8.0 kg total is unchanged. MEASURED with the chassis pinned so the intake is the only force available: a side-lying Cup is drawn 0.1265 m toward the intake and an off-axis one 0.1261 m while being centred 36 mm; with the intake off nothing moves at all (0.000 m). An upright Cup is the weak case at 0.0265 m. The assist acts on Cups only: the Pin path already has an owner in the Pin feed and the claw approach window, and sweeping Pins moved them out from under both. Wheel size, position, chain ratio and the sweep force are estimates, not measurements of a built mechanism."
 }
