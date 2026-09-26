@@ -504,7 +504,7 @@ void Simulation::step(Command command) {
       !is_held(pair.cup) && !is_held(pair.pin)) {
     const auto* cup=data_->xmat+9*piece_body_[pair.cup];
     const auto* pin=data_->xmat+9*piece_body_[pair.pin];
-    if(std::abs(cup[8])<std::cos(radians(45)) || std::abs(pin[8])<std::cos(radians(45)))
+    if(std::abs(cup[8])<std::cos(radians(15)) || std::abs(pin[8])<std::cos(radians(15)))
       data_->eq_active[pair.equality]=0;
   }
   ++ticks_;++profile_.steps;

@@ -817,6 +817,49 @@ int main(int argc, char** argv) {
       require(top>.85&&top<1.02,"four modeled pairs fit a plausible middle-Goal stack height");
       std::cout<<"  Four-pair modeled stack top="<<top<<"m ("<<top/.0254<<"in); physical seating measurement pending\n";
     });
+    test("hard impact collapses a tall Pin and Cup stack", [&] {
+      std::ostringstream field;
+      field<<R"({"schema_version":1,"game":"Override","piece_types":{
+        "pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,"rolling_friction":0.01},
+        "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045,"rolling_friction":0.01}},
+        "structures":[{"name":"middle","shape":"override_goal","position_m":[0.8,0.8,0],"size_m":[0.1425,0.1425,0.2227]}],"pieces":[)";
+      for(int i=0;i<8;++i){if(i)field<<',';const bool cup=i%2;
+        const double center=.2227+.008+.0835*i+.003*(i+1);
+        field<<"{\"type\":\""<<(cup?"cup":"pin")<<"\",\"position_m\":[0.8,0.8,"<<center-(cup?.08225:.0825)<<"]}";
+      }
+      field<<"]}";Simulation sim(load_config(write_profile(field.str(),"")));
+      for(int i=0;i<2500;++i)sim.step({});
+      const int struck=mj_name2id(sim.model(),mjOBJ_JOINT,"piece1_free");
+      sim.data()->qvel[sim.model()->jnt_dofadr[struck]]=2.0;
+      double min_axis[8];std::fill(std::begin(min_axis),std::end(min_axis),1.0);
+      for(int tick=0;tick<2000;++tick){sim.step({});
+        for(int i=0;i<8;++i){const int body=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(i)).c_str());
+          min_axis[i]=std::min(min_axis[i],sim.data()->xmat[9*body+8]);}}
+      // A hard blow to the lower Cup must release both upper nested pairs and
+      // topple their members. The socket-supported base is allowed to remain.
+      for(int i=4;i<8;++i)require(min_axis[i]<.5,"upper Pin/Cup pieces topple after a hard base impact");
+      for(const char* name:{"nested_3_4","nested_5_6"}){
+        const int equality=mj_name2id(sim.model(),mjOBJ_EQUALITY,name);
+        require(equality>=0&&sim.data()->eq_active[equality]==0,"fallen nested pairs separate into physical objects");
+      }
+    });
+    test("top-height push topples a free upright Cup", [&] {
+      const std::string field=R"({"schema_version":1,"game":"Override","piece_types":{
+        "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045}},
+        "pieces":[{"type":"cup","position_m":[0.8,0.8,0]}]})";
+      const auto profile=write_profile(field,"");
+      for(double speed:{.15,.45}){Simulation sim(load_config(profile));
+        for(int tick=0;tick<400;++tick)sim.step({});
+        const int body=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+        const int joint=mj_name2id(sim.model(),mjOBJ_JOINT,"piece0_free");
+        auto* q=sim.render_data()->qvel+sim.model()->jnt_dofadr[joint];
+        q[0]+=speed;q[4]+=speed/.08225;
+        mj_forward(sim.model(),sim.render_data());
+        double lowest=1;
+        for(int tick=0;tick<1500;++tick){sim.step({});lowest=std::min(lowest,sim.data()->xmat[9*body+8]);}
+        require(speed<.2?lowest>.95:lowest<.5,"Cup stays put under a nudge and falls under a hard top-height push");
+      }
+    });
     test("Cup inertia reflects the hollow tapered walls and central web", [&] {
       const auto inertia=override_cup_inertia(.045);
       require(inertia[0]>0&&inertia[2]>0&&std::abs(inertia[0]-inertia[1])<1e-12,"Cup inertia remains symmetric and positive");
