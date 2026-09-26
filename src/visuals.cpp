@@ -93,7 +93,7 @@ std::string visual_materials(){
     "<material name='room_trim' rgba='.24 .28 .36 1' specular='.3' shininess='.2'/>"
     "<material name='room_red' rgba='.72 .055 .10 1' emission='.08' specular='.25'/>"
     "<material name='room_blue' rgba='.025 .29 .68 1' emission='.08' specular='.25'/>"
-    "<material name='concrete' rgba='.15 .17 .21 1' specular='.06'/>"
+    "<material name='concrete' rgba='.24 .245 .25 1' specular='.035' shininess='.06'/>"
     "<material name='light_panel' rgba='.87 .94 1 1' emission='.62' specular='.4'/>"
     "<material name='scoreboard' rgba='.025 .055 .085 1' emission='.32' specular='.5'/>";
 }
@@ -181,31 +181,10 @@ std::string field_visuals(const Config& c){
 }
 std::string practice_room_visuals(){
   Builder b;
-  // A compact competition-practice room establishes depth at low camera angles.
-  // Everything here is cosmetic and non-colliding.
-  b.box(0,0,-.065,7.9,7.9,.015,"concrete");
-  for(double sign:{-1.0,1.0}){
-    b.box(sign*8,0,2,.05,8,2,"room_wall");b.box(0,sign*8,2,8,.05,2,"room_wall");
-    b.box(sign*7.94,0,.13,.008,8,.08,"room_trim");b.box(0,sign*7.94,.13,8,.008,.08,"room_trim");
-    const char* alliance=sign<0?"room_red":"room_blue";
-    b.box(sign*7.935,0,1.12,.009,7.75,.045,alliance);
-    b.box(0,sign*7.935,1.12,7.75,.009,.045,alliance);
-  }
-  for(double along:{-5.5,-2.75,0.,2.75,5.5}){
-    b.box(along,7.925,2,.055,.018,2,"room_trim");
-    b.box(7.925,along,2,.018,.055,2,"room_trim");
-  }
-  for(double x:{-2.0,2.0})for(double y:{-2.0,2.0}){
-    b.box(x,y,3.75,.7,.22,.025,"polymer");b.box(x,y,3.72,.65,.19,.007,"light_panel");
-  }
-  // Far-wall scoreboard and alliance banners are room dressing, not game state.
-  b.box(0,7.91,2.65,1.2,.025,.48,"room_trim");
-  b.box(0,7.875,2.65,1.08,.008,.37,"scoreboard");
-  b.box(-1.65,7.88,2.65,.36,.009,.55,"room_red");
-  b.box(1.65,7.88,2.65,.36,.009,.55,"room_blue");
-  // Generic workbench outside the field; no invented Override structures.
-  b.box(0,4.3,.72,1.2,.4,.025,"aluminum");
-  for(double x:{-1.05,1.05})for(double y:{3.98,4.62})b.box(x,y,.35,.02,.02,.35,"polymer");
+  // The reference scene uses an open, neutral studio around the competition
+  // perimeter. This low stage catches a soft horizon without putting invented
+  // walls, signs or furniture behind the field. It is render-only.
+  b.box(0,0,-.083,12,12,.012,"concrete");
   return b.out.str();
 }
 void apply_surface_textures(mjModel* model){
