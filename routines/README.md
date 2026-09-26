@@ -11,6 +11,27 @@ Run one headless:
 Or in the simulator, press **Y** to start the loaded routine and **Y** again to stop
 it. `./sim --auton routines/skills-opener.json` chooses which one is loaded.
 
+## Built-in routine editor
+
+Run `./sim`, then press **F7** at the start screen or while driving. The editor
+pauses physics while you work. It opens the loaded `--auton` routine if there is
+one, otherwise your previous draft at `routines/draft-auton.json`, or a new
+one-step draft. Press **Y** in the editor to validate and run the draft through
+the same physical robot controls as a saved routine. Press **S** to validate and
+save it to `routines/draft-auton.json`; that file can also be run headless with
+`./sim auton routines/draft-auton.json` or opened in a text editor for finer
+changes such as the name and tolerance.
+
+Use **Up/Down** to select a step, **I** to insert, **Delete** to remove, and
+**Page Up/Page Down** to reorder. **[** and **]** cycle the step's action;
+**Left/Right** adjust its value in the units shown in the table below.
+**T/U** add or subtract 0.5 seconds from its timeout, **G/J** add or subtract
+10% power, **L** selects a
+Loader for a `load` step, and **C** cycles its Pin, Cup and Cup+Pin payload.
+**H** captures the robot's current pose as the routine's start; **K** clears it. **F7** or
+**Escape** closes the editor. A save or run with invalid values reports the
+validation error on screen, leaving the previous saved routine intact.
+
 ## Starting position and orientation
 
 A routine may state where the robot is set down, which is otherwise fixed by the

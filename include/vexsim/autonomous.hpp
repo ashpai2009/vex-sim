@@ -56,6 +56,10 @@ struct AutonResult {
 // the same contract load_config uses.
 AutonProgram load_auton(const std::filesystem::path& path);
 AutonProgram parse_auton(const std::string& text, const std::string& where);
+// Save an editor-built routine in the same schema used by --auton and headless.
+// Validation happens before touching the destination; a temporary file is then
+// renamed over it so an interrupted save cannot leave a half-written routine.
+void save_auton(const AutonProgram& program, const std::filesystem::path& path);
 // Runs the routine against a live simulation, stepping it at its own timestep.
 // Returns when every step is done or has timed out.
 AutonResult run_auton(Simulation& sim, const AutonProgram& program);

@@ -31,6 +31,23 @@ int main(int argc,char** argv){
       require(turning.steps[0].note=="face the Goal","the note is carried through");
     });
 
+    test("an editor-built routine saves and reloads without losing its controls",[&]{
+      const auto file=std::filesystem::temp_directory_path()/"vex-sim-auton-editor-roundtrip.json";
+      struct Remove{std::filesystem::path path;~Remove(){std::error_code ignored;std::filesystem::remove(path,ignored);}} cleanup{file};
+      auto program=parse_auton(R"({"schema_version":1,"name":"Draft autonomous",
+        "start":{"x_m":0.25,"y_m":-0.4,"heading_deg":90},
+        "steps":[{"action":"drive","value":0.4,"timeout_s":2.5,"power":0.6},
+                 {"action":"load","loader":2,"pair":true,"timeout_s":1,"note":"nested payload"},
+                 {"action":"score","timeout_s":8}]})","editor fixture");
+      save_auton(program,file);const auto loaded=load_auton(file);
+      require(loaded.name==program.name&&loaded.start.set&&loaded.start.heading_deg==90,"name and start pose survive saving");
+      require(loaded.steps.size()==3&&loaded.steps[0].value==.4&&loaded.steps[0].power==.6,"motion values survive saving");
+      require(loaded.steps[1].loader==2&&loaded.steps[1].pair&&loaded.steps[1].note=="nested payload","match load options survive saving");
+      auto invalid=program;invalid.steps[0].value=9;bool refused=false;
+      try{save_auton(invalid,file);}catch(const std::exception&){refused=true;}
+      require(refused&&load_auton(file).steps[0].value==.4,"invalid edit leaves the previous saved file intact");
+    });
+
     test("a bad routine is refused with the file and the reason",[&]{
       auto rejects=[&](const std::string& text,const std::string& expected){
         std::string error;
@@ -165,6 +182,23 @@ int main(int argc,char** argv){
       // Inside a 12 m fixture field the routine's own pose is fine, so the bound
       // that matters is the field's, not a constant in the parser.
       (void)run_auton(sim,program);
+    });
+
+    test("nearest Match Loader is usable by an autonomous load step",[&]{
+      const auto actual=std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json";
+      auto config=load_config(actual);config.visual_meshes.clear();
+      Simulation sim(config);
+      int nearest=-1,index=0;double distance=1e9;const auto state=sim.state();
+      for(const auto& structure:sim.config().field.structures)if(structure.shape=="override_loader"){
+        const double d=std::hypot(structure.position_m[0]-state.x_m,structure.position_m[1]-state.y_m);
+        if(d<distance){distance=d;nearest=index;}++index;
+      }
+      require(nearest>=0&&sim.match_stock(nearest,false)>0,"actual field has a stocked nearest Loader");
+      const int before=sim.match_stock(nearest,false);
+      const auto program=parse_auton(R"({"schema_version":1,"name":"nearest loader",
+        "steps":[{"action":"load","loader":-1,"timeout_s":1}]})","editor fixture");
+      (void)run_auton(sim,program);
+      require(sim.match_stock(nearest,false)==before-1,"nearest load consumes one Pin from the selected Loader");
     });
 
     test("score and collect are accepted, and score refuses a value",[&]{

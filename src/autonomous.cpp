@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -142,6 +143,32 @@ AutonProgram load_auton(const std::filesystem::path& path) {
   if(!stream)throw std::runtime_error("Autonomous routine '"+path.string()+"': could not open file");
   std::ostringstream text;text<<stream.rdbuf();
   return parse_auton(text.str(),path.string());
+}
+
+void save_auton(const AutonProgram& program, const std::filesystem::path& path) {
+  program.validate();
+  nlohmann::json output={{"schema_version",1},{"name",program.name}};
+  if(program.start.set)output["start"]={{"x_m",program.start.x_m},{"y_m",program.start.y_m},
+                                      {"heading_deg",program.start.heading_deg}};
+  output["steps"]=nlohmann::json::array();
+  for(const auto& step:program.steps){
+    nlohmann::json item={{"action",step.action},{"value",step.value},{"timeout_s",step.timeout_s},
+                         {"power",step.power}};
+    if(step.tolerance>0)item["tolerance"]=step.tolerance;
+    if(step.loader>=0)item["loader"]=step.loader;
+    if(step.cups)item["cups"]=true;
+    if(step.pair)item["pair"]=true;
+    if(!step.note.empty())item["note"]=step.note;
+    output["steps"].push_back(std::move(item));
+  }
+  if(path.empty())throw std::runtime_error("Autonomous routine: save path is empty");
+  if(!path.parent_path().empty())std::filesystem::create_directories(path.parent_path());
+  const auto pending=path.string()+".tmp";
+  try{
+    {std::ofstream stream(pending,std::ios::trunc);if(!stream)throw std::runtime_error("could not create temporary file");
+     stream<<output.dump(2)<<'\n';stream.close();if(!stream)throw std::runtime_error("could not finish temporary file");}
+    std::filesystem::rename(pending,path);
+  }catch(...){std::error_code ignored;std::filesystem::remove(pending,ignored);throw;}
 }
 
 AutonRunner::AutonRunner(const AutonProgram& program, const State& start) : program_(program) {
@@ -332,9 +359,18 @@ AutonResult run_auton(Simulation& sim, const AutonProgram& program) {
   double total=0;for(const auto& step:program.steps)total+=step.timeout_s;
   const auto limit=static_cast<std::uint64_t>(std::llround((total+1.0)/dt));
   for(std::uint64_t tick=0;tick<limit&&runner.running();++tick){
+    const bool loading=runner.program().steps[runner.step_index()].action=="load";
     int loader=-1;bool cups=false,pairs=false;
     const auto command=runner.advance(sim.state(),dt,&loader,&cups,&pairs);
-    if(loader>=0&&loader<4){
+    if(loading&&loader<0){
+      const auto state=sim.state();double nearest=std::numeric_limits<double>::infinity();int index=0;
+      for(const auto& structure:sim.config().field.structures)if(structure.shape=="override_loader"){
+        const double distance=std::hypot(structure.position_m[0]-state.x_m,structure.position_m[1]-state.y_m);
+        if(distance<nearest){nearest=distance;loader=index;}
+        ++index;
+      }
+    }
+    if(loading&&loader>=0&&loader<4){
       if(pairs)sim.introduce_match_pair(loader);
       else sim.introduce_match_load(loader,cups);
     }

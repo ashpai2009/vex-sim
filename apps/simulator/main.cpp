@@ -112,6 +112,82 @@ struct App {
   std::unique_ptr<vexsim::AutonProgram> auton_program;
   std::unique_ptr<vexsim::AutonRunner> auton;
   bool auton_finished{};
+  bool auton_editor_open{};
+  vexsim::AutonProgram auton_draft;
+  size_t auton_selected{};
+  std::filesystem::path auton_draft_file;
+  void edit_auton(int key){
+    auto say=[&](std::string message){notice=std::move(message);notice_until=glfwGetTime()+4;};
+    if(key==GLFW_KEY_F7||key==GLFW_KEY_ESCAPE){auton_editor_open=false;return;}
+    if(key==GLFW_KEY_UP){if(auton_selected>0)--auton_selected;return;}
+    if(key==GLFW_KEY_DOWN){if(auton_selected+1<auton_draft.steps.size())++auton_selected;return;}
+    if(key==GLFW_KEY_INSERT||key==GLFW_KEY_I){
+      if(auton_draft.steps.size()>=64){say("Draft is full: routines support at most 64 steps");return;}
+      auto at=auton_draft.steps.begin()+std::min(auton_selected+1,auton_draft.steps.size());
+      vexsim::AutonStep added;added.action="drive";added.value=.5;
+      const auto inserted=auton_draft.steps.insert(at,added);
+      auton_selected=static_cast<size_t>(std::distance(auton_draft.steps.begin(),inserted));
+      return;
+    }
+    if(key==GLFW_KEY_DELETE||key==GLFW_KEY_BACKSPACE){
+      if(auton_draft.steps.size()>1){auton_draft.steps.erase(auton_draft.steps.begin()+auton_selected);
+        auton_selected=std::min(auton_selected,auton_draft.steps.size()-1);}
+      else say("A routine needs at least one step");
+      return;
+    }
+    if(key==GLFW_KEY_PAGE_UP||key==GLFW_KEY_PAGE_DOWN){
+      const auto next=key==GLFW_KEY_PAGE_UP?int(auton_selected)-1:int(auton_selected)+1;
+      if(next>=0&&next<int(auton_draft.steps.size())){
+        std::swap(auton_draft.steps[auton_selected],auton_draft.steps[next]);auton_selected=next;}
+      return;
+    }
+    if(key==GLFW_KEY_H){const auto state=sim.state();auton_draft.start={true,state.x_m,state.y_m,state.heading_rad*180/vexsim::pi};
+      say("Start pose captured from the robot");return;}
+    if(key==GLFW_KEY_K){auton_draft.start={};say("Start pose cleared: use the robot profile start");return;}
+    if(key==GLFW_KEY_S||key==GLFW_KEY_Y){
+      try{
+        auton_draft.validate();
+        if(key==GLFW_KEY_S){vexsim::save_auton(auton_draft,auton_draft_file);
+          say("Saved "+auton_draft_file.string());}
+        else {auton_program=std::make_unique<vexsim::AutonProgram>(auton_draft);
+          auton_editor_open=false;begin_driving();this->key(GLFW_KEY_Y);}
+      }catch(const std::exception& e){say(std::string("Routine needs a fix: ")+e.what());}
+      return;
+    }
+    static const std::array<const char*,10> actions{"drive","strafe","turn","lift","claw","intake","load","collect","score","wait"};
+    auto& step=auton_draft.steps[auton_selected];
+    if(key==GLFW_KEY_LEFT_BRACKET||key==GLFW_KEY_RIGHT_BRACKET){
+      auto found=std::find_if(actions.begin(),actions.end(),[&](const char* action){return step.action==action;});
+      const int index=found==actions.end()?0:int(found-actions.begin());
+      const int next=(index+(key==GLFW_KEY_RIGHT_BRACKET?1:9))%int(actions.size());
+      const double timeout=step.timeout_s;step={};step.action=actions[next];step.timeout_s=timeout;
+      step.value=step.action=="drive"?.5:step.action=="strafe"?.3:step.action=="turn"?90:
+        step.action=="lift"?.3:step.action=="claw"?-90:step.action=="intake"?1:
+        step.action=="collect"?-1:0;
+      return;
+    }
+    if(key==GLFW_KEY_T||key==GLFW_KEY_U){step.timeout_s=std::clamp(step.timeout_s+(key==GLFW_KEY_T?.5:-.5),.5,30.);return;}
+    if(key==GLFW_KEY_G||key==GLFW_KEY_J){step.power=std::clamp(step.power+(key==GLFW_KEY_G?.1:-.1),.1,1.);return;}
+    if(key==GLFW_KEY_L&&step.action=="load"){step.loader=step.loader>=3?-1:step.loader+1;return;}
+    if(key==GLFW_KEY_C&&step.action=="load"){
+      if(step.pair){step.pair=false;step.cups=false;}
+      else if(step.cups){step.cups=false;step.pair=true;}
+      else step.cups=true;
+      return;
+    }
+    if(key==GLFW_KEY_LEFT||key==GLFW_KEY_RIGHT){
+      const int direction=key==GLFW_KEY_RIGHT?1:-1;
+      if(step.action=="load"||step.action=="score"||step.action=="wait")return;
+      if(step.action=="collect")step.value=direction;
+      else {
+        const double increment=step.action=="turn"||step.action=="claw"?5.:
+          step.action=="intake"?.25:step.action=="lift"?.025:.05;
+        step.value+=direction*increment;
+        if(step.action=="lift")step.value=std::clamp(step.value,0.,1.5);
+        if(step.action=="intake")step.value=std::clamp(step.value,-1.,1.);
+      }
+    }
+  }
   void driver_view(){
     third_person=false;view=View::Driver;
     station.recentre();station.aim(sim.state(),0);
@@ -149,6 +225,19 @@ struct App {
   }
   void begin_driving(){ready_screen=false;paused=false;accumulator=0;driver.reset(sim.state());}
   void key(int key) {
+    if(key==GLFW_KEY_F7&&!auton_editor_open){
+      if(auton){auton.reset();notice="Stopped previous autonomous run for editing";notice_until=glfwGetTime()+3;}
+      if(auton_program)auton_draft=*auton_program;
+      else if(std::filesystem::exists(auton_draft_file)){
+        try{auton_draft=vexsim::load_auton(auton_draft_file);}
+        catch(const std::exception& e){notice=e.what();notice_until=glfwGetTime()+5;
+          auton_draft={};auton_draft.name="Draft autonomous";
+          vexsim::AutonStep first;first.action="wait";first.timeout_s=.5;auton_draft.steps={first};}
+      }else {auton_draft={};auton_draft.name="Draft autonomous";
+        vexsim::AutonStep first;first.action="wait";first.timeout_s=.5;auton_draft.steps={first};}
+      auton_selected=0;auton_editor_open=true;paused=true;accumulator=0;return;
+    }
+    if(auton_editor_open){edit_auton(key);return;}
     if((key==GLFW_KEY_ENTER||key==GLFW_KEY_KP_ENTER)&&paused&&!sim.config().cad_preview){begin_driving();return;}
     if(ready_screen&&(key==GLFW_KEY_P||key==GLFW_KEY_SPACE)){begin_driving();return;}
     if(ready_screen&&((key>=GLFW_KEY_1&&key<=GLFW_KEY_8)||key==GLFW_KEY_UP||key==GLFW_KEY_LEFT||key==GLFW_KEY_RIGHT||key==GLFW_KEY_M||key==GLFW_KEY_COMMA||key==GLFW_KEY_R||key==GLFW_KEY_B))return;
@@ -259,6 +348,7 @@ struct App {
     return vexsim::Command{};
   }
   vexsim::Command input(GLFWwindow* window,double dt){
+    if(auton_editor_open)return neutral();
     const bool focused=glfwGetWindowAttrib(window,GLFW_FOCUSED)!=0;
     if(!focused){had_focus_=false;return neutral();}
     if(!had_focus_){had_focus_=true;return neutral();}
@@ -362,11 +452,11 @@ mjrRect menu_panel_bounds(int width,int height){
 }
 void key_callback(GLFWwindow* w,int key,int,int action,int){
   if(action!=GLFW_PRESS)return;
-  if(key==GLFW_KEY_ESCAPE)glfwSetWindowShouldClose(w,1);else app(w).key(key);
+  if(key==GLFW_KEY_ESCAPE&&!app(w).auton_editor_open)glfwSetWindowShouldClose(w,1);else app(w).key(key);
 }
 void menu_click_callback(GLFWwindow* window,int button,int action,int){
   if(button!=GLFW_MOUSE_BUTTON_LEFT||action!=GLFW_PRESS)return;
-  auto& a=app(window);if(!a.paused||a.show_help||a.show_telemetry||a.sim.config().cad_preview)return;
+  auto& a=app(window);if(!a.paused||a.show_help||a.show_telemetry||a.auton_editor_open||a.sim.config().cad_preview)return;
   int width,height;glfwGetWindowSize(window,&width,&height);
   double x,y;glfwGetCursorPos(window,&x,&y);y=height-y;
   const auto panel=menu_panel_bounds(width,height);
@@ -444,6 +534,7 @@ int main(int argc,char** argv){
     auto config=vexsim::load_config(argv[1]);
     if(skills_mode&&config.has_field)config.field=vexsim::override_skills_field(std::move(config.field));
     vexsim::Simulation sim(std::move(config));App a(sim,v5_port);Resources r;a.lighting=high_quality?2:1;a.low_latency=!overlap_render;if(station_view)a.driver_view();a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
+    a.auton_draft_file=std::filesystem::current_path()/"routines/draft-auton.json";
     a.ready_screen=(!smoke||smoke_menu)&&audit_dir.empty()&&!sim.config().cad_preview;
     if(a.ready_screen)a.paused=true;
     glfwSetErrorCallback([](int code,const char* message){std::cerr<<"GLFW "<<code<<": "<<message<<'\n';});
@@ -684,7 +775,7 @@ int main(int argc,char** argv){
     double physics_total=0,render_total=0,swap_total=0,copy_total=0,scene_total=0;int measured_frames=0;
     double frame_physics=0,frame_render=0,frame_swap=0,frame_copy=0,frame_scene=0;
     int last_scene_width=0,last_scene_height=0,last_width=0,last_height=0;
-    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false;std::array<bool,3> captured_help{};
+    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false;int smoke_editor_state=0;std::array<bool,3> captured_help{};
     while(!glfwWindowShouldClose(r.window)){
       const double now=glfwGetTime(),elapsed=now-previous;previous=now;glfwPollEvents();
       if(a.reset_requested){sim.reset();a.reset_requested=false;a.accumulator=0;a.lag_s=0;a.chase.recenter(sim.state());a.driver.reset(sim.state());}
@@ -696,10 +787,17 @@ int main(int argc,char** argv){
       const auto input_at=std::chrono::steady_clock::now();
       // A running routine takes over the command, so it goes through exactly the
       // same path a driver's input does and cannot do anything a driver could not.
-      if(a.auton){
-        int auton_loader=-1;bool auton_cups=false;
-        command=a.auton->advance(sim.state(),std::clamp(elapsed,1e-4,.1),&auton_loader,&auton_cups);
-        if(auton_loader>=0)sim.introduce_match_load(auton_loader,auton_cups);
+      if(a.auton&&!a.paused){
+        const bool loading=a.auton->running()&&a.auton->program().steps[a.auton->step_index()].action=="load";
+        int auton_loader=-1;bool auton_cups=false,auton_pair=false;
+        command=a.auton->advance(sim.state(),std::clamp(elapsed,1e-4,.1),&auton_loader,&auton_cups,&auton_pair);
+        if(loading){
+          if(auton_loader<0)auton_loader=a.nearest_loader();
+          if(auton_loader>=0){
+            if(auton_pair)sim.introduce_match_pair(auton_loader);
+            else sim.introduce_match_load(auton_loader,auton_cups);
+          }
+        }
         if(!a.auton->running()){
           const auto& outcome=a.auton->result();
           a.notice="Autonomous done: "+std::to_string(outcome.completed)+" step(s), "
@@ -813,6 +911,7 @@ int main(int argc,char** argv){
             {outer.left+inset,outer.bottom+4*height/ui_height,std::max(1,outer.width-inset-6),std::max(1,outer.height-8*height/ui_height)},
             text,nullptr,&r.context);
         };
+        if(!a.auton_editor_open){
         const char* view=a.third_person?"Follow":a.view==App::View::Driver?"Driver":a.view==App::View::Overhead?"Overhead":"Orbit";
         const char* source=a.input_source();
         // MuJoCo's bitmap overlay font contains ASCII glyphs only.
@@ -881,7 +980,7 @@ int main(int argc,char** argv){
           card({ui_width-304,ui_height-344,286,128},loading,{.18f,.55f,.98f});
         }
         const bool focused=glfwGetWindowAttrib(r.window,GLFW_FOCUSED);
-        std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [O] CAMERA: %s   [P] PAUSE   [R] RESET\n%s  |  %s  |  Practice placements %d%s%s",
+        std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [F7] AUTON EDITOR   [O] CAMERA: %s   [P] PAUSE\n%s  |  %s  |  Practice placements %d%s%s",
           a.view_name(),
           focused?"Click / drag to look around":"Click simulator window to drive",a.native_resolution?"Native scene resolution":a.lighting==2?"Studio reflections":a.lighting==1?"Studio shadows":"Fast lighting",s.field.scored,
           now<a.notice_until?"\n":"",now<a.notice_until?a.notice.c_str():"");
@@ -923,7 +1022,9 @@ int main(int argc,char** argv){
             "[P/Space] Pause   [N] Step   [R] Reset\n"
             "[B] Brake/coast   [F2] Auto/keyboard input\n"
             "[F3] Lighting: fast/studio/reflections   [F5] Resolution\n"
-            "[F4] Telemetry   [V] Collision shapes\n\n"
+            "[F4] Telemetry   [F7] Autonomous editor\n"
+            "[Y] Run or stop the loaded routine\n"
+            "[V] Collision shapes\n\n"
             "Placements are practice diagnostics.\n"
             "Real mass, friction and grip calibration pending.");
           if(std::string(help).size()>=500)throw std::runtime_error("Controls page exceeds the renderer text limit");
@@ -999,7 +1100,7 @@ int main(int argc,char** argv){
                    {.96f,.69f,.13f});
           }
         }
-        if(a.paused&&!sim.config().cad_preview&&!a.show_help&&!a.show_telemetry){
+        if(a.paused&&!sim.config().cad_preview&&!a.show_help&&!a.show_telemetry&&!a.auton_editor_open){
           const auto panel=menu_panel_bounds(ui_width,ui_height);
           mjr_rectangle({0,0,width,height},.008f,.012f,.022f,.55f);
           mjr_rectangle(ui_pixels(panel),.018f,.027f,.046f,.97f);
@@ -1029,6 +1130,34 @@ int main(int argc,char** argv){
             a.ready_screen?"ENTER / A   START DRIVING":"ENTER / A   RESUME DRIVING",
             {.13f,.64f,.51f},{.98f,.99f,.99f});
         }
+        }
+        if(a.auton_editor_open){
+          mjr_rectangle({0,0,width,height},.008f,.012f,.022f,.94f);
+          const int panel_width=std::min(ui_width-36,760);
+          std::string rows="AUTONOMOUS EDITOR  /  "+a.auton_draft.name+"\n";
+          const size_t first=a.auton_selected>3?a.auton_selected-3:0;
+          const size_t last=std::min(a.auton_draft.steps.size(),first+8);
+          for(size_t i=first;i<last;++i){const auto& step=a.auton_draft.steps[i];char line[100];
+            std::snprintf(line,sizeof(line),"\n%c %02d  %-8.8s  %+6.2f  %4.1fs  %3.0f%%",
+              i==a.auton_selected?'>':' ',int(i+1),step.action.c_str(),step.value,step.timeout_s,step.power*100);
+            rows+=line;
+          }
+          if(last<a.auton_draft.steps.size())rows+="\n... more steps below";
+          const int rows_height=58+int(last-first)*21+(last<a.auton_draft.steps.size()?20:0);
+          card({18,ui_height-18-rows_height,panel_width,rows_height},rows.c_str(),{.19f,.82f,.72f});
+          const auto& selected=a.auton_draft.steps[a.auton_selected];
+          char options[480];std::snprintf(options,sizeof(options),
+            "SELECTED %d / %d  |  %s\n"
+            "[Up/Down] Select  [PgUp/PgDn] Move  [I] Add  [Delete] Remove\n"
+            "Bracket keys: action  [Left/Right] value  [T/U] time  [G/J] power\n"
+            "[L] Loader: %s  [C] Payload: %s  [H/K] Set/clear start\n"
+            "[S] Save draft  [Y] Run draft  [F7/Esc] Close\n%s",
+            int(a.auton_selected+1),int(a.auton_draft.steps.size()),selected.action.c_str(),
+            selected.loader<0?"nearest":std::to_string(selected.loader+1).c_str(),
+            selected.pair?"Cup+Pin":selected.cups?"Cup":"Pin",
+            now<a.notice_until?a.notice.c_str():"Saved to routines/draft-auton.json");
+          card({18,30,panel_width,165},options,{.96f,.69f,.13f});
+        }
         frame_render=frame_scene+glfwGetTime()-render_start;render_total+=frame_render;++measured_frames;
         // Every smoke assertion below reads live simulation state or drives the
         // keyboard, so the physics task is joined before any of them run.
@@ -1038,6 +1167,11 @@ int main(int argc,char** argv){
           if(sim.ticks()!=0||!a.paused)throw std::runtime_error("ready screen advanced physics before Start");
           a.key(GLFW_KEY_ENTER);
           if(a.paused||a.ready_screen)throw std::runtime_error("Enter did not start the drive session");
+        }
+        if(smoke_menu&&!a.ready_screen&&smoke_editor_state<2){
+          if(smoke_editor_state==0){a.key(GLFW_KEY_F7);smoke_editor_state=1;}
+          else {save_frame(r.context,width,height,"/private/tmp/vex-sim-auton-editor.ppm");
+            a.key(GLFW_KEY_F7);a.key(GLFW_KEY_P);smoke_editor_state=2;}
         }
         if(smoke&&sim.config().cad_preview&&now-smoke_start>=2){
           save_frame(r.context,width,height,"/private/tmp/vex-sim-smoke.ppm");
@@ -1152,6 +1286,21 @@ int main(int argc,char** argv){
           if(!a.paused||!a.single_step)throw std::runtime_error("pause/step smoke failure");
           sim.step({});a.single_step=false;
           if(std::abs(sim.state().time_s-time-sim.config().timestep_s)>1e-9)throw std::runtime_error("step clock failure");
+          {
+            auto prior=std::move(a.auton_program);
+            a.auton_program=std::make_unique<vexsim::AutonProgram>();
+            a.auton_program->name="Smoke editor";
+            vexsim::AutonStep first;first.action="wait";first.timeout_s=.5;
+            a.auton_program->steps={first};
+            a.key(GLFW_KEY_F7);
+            if(!a.auton_editor_open||!a.paused)throw std::runtime_error("F7 did not open a paused routine editor");
+            a.key(GLFW_KEY_I);a.key(GLFW_KEY_RIGHT_BRACKET);a.key(GLFW_KEY_RIGHT);
+            if(a.auton_draft.steps.size()!=2||a.auton_draft.steps[1].action!="strafe"||a.auton_draft.steps[1].value<=.3)
+              throw std::runtime_error("autonomous editor did not add and edit a step");
+            a.key(GLFW_KEY_F7);
+            if(a.auton_editor_open)throw std::runtime_error("F7 did not close the routine editor");
+            a.auton_program=std::move(prior);
+          }
           const int nearest=a.nearest_loader();
           if(nearest>=0){
           if(a.skills&&nearest>=2)throw std::runtime_error("nearest eligible Loader selection failure");
