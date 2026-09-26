@@ -450,8 +450,8 @@ int main(int argc,char** argv){
     if(!glfwInit())throw std::runtime_error("GLFW initialization failed; run from a macOS desktop session");
     mjcb_time=glfwGetTime;
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,2);glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,1);
-    // Balanced mode keeps every CAD component, but avoids quadrupling pixels on Retina.
-    glfwWindowHint(GLFW_SAMPLES,high_quality?4:0);
+    // Balanced mode keeps the CAD and two-sample edge smoothing, without quadrupling pixels on Retina.
+    glfwWindowHint(GLFW_SAMPLES,high_quality?4:2);
     // Smoke and benchmark runs are automated checks, not something to watch. They
     // render offscreen so they never steal focus from whatever you are doing, and
     // still read back their framebuffer. --show-smoke opens the window to watch one.
