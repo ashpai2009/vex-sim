@@ -56,7 +56,7 @@ struct App {
   View view{View::Follow};
   bool low_latency{true}; // Step before preparing the displayed scene.
   bool native_resolution{}; // F5 renders the scene at the window's full pixel count.
-  bool effects{}; // F3 restores expensive shadows/reflections without changing CAD or physics.
+  bool effects{}; // F3 adds planar reflections; contact shadows stay visible in every preset.
   bool keyboard_only{}, flipped_load{}, intake_forward{};
   // What the Loaders dispense: a bare Pin, a bare Cup, or a Pin already seated in a
   // Cup as one object, which is the third thing a real Loader can drop.
@@ -734,7 +734,7 @@ int main(int argc,char** argv){
       auto prepare_scene=[&]{
         if(a.third_person){a.chase.update(s,elapsed);a.chase.avoid_obstructions(sim.model(),sim.render_data(),elapsed);a.camera=a.chase.view();}
         else if(a.view==App::View::Driver){a.station.aim(s,elapsed);a.camera=a.station.view();}
-        r.scene.flags[mjRND_SHADOW]=a.effects;r.scene.flags[mjRND_REFLECTION]=a.effects;
+        r.scene.flags[mjRND_SHADOW]=1;r.scene.flags[mjRND_REFLECTION]=a.effects;
         if(width>0&&height>0){const double scene_start=glfwGetTime();
           mjv_updateScene(sim.model(),sim.render_data(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
           frame_scene=glfwGetTime()-scene_start;scene_total+=frame_scene;}
@@ -883,7 +883,7 @@ int main(int argc,char** argv){
         const bool focused=glfwGetWindowAttrib(r.window,GLFW_FOCUSED);
         std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [O] CAMERA: %s   [P] PAUSE   [R] RESET\n%s  |  %s  |  Practice placements %d%s%s",
           a.view_name(),
-          focused?"Click / drag to look around":"Click simulator window to drive",a.native_resolution?"Native scene resolution":a.effects?"Detailed lighting":"Balanced graphics",s.field.scored,
+          focused?"Click / drag to look around":"Click simulator window to drive",a.native_resolution?"Native scene resolution":a.effects?"Studio reflections":"Studio shadows",s.field.scored,
           now<a.notice_until?"\n":"",now<a.notice_until?a.notice.c_str():"");
         card({18,18,ui_width-36,now<a.notice_until?82:56},footer,{.96f,.69f,.13f});
         if(a.show_help) {
@@ -922,7 +922,7 @@ int main(int argc,char** argv){
             "Mouse: drag to look, right-drag to pan, scroll zoom\n\n"
             "[P/Space] Pause   [N] Step   [R] Reset\n"
             "[B] Brake/coast   [F2] Auto/keyboard input\n"
-            "[F3] Lighting   [F5] Resolution   [F6] Response\n"
+            "[F3] Reflections   [F5] Resolution   [F6] Response\n"
             "[F4] Telemetry   [V] Collision shapes\n\n"
             "Placements are practice diagnostics.\n"
             "Real mass, friction and grip calibration pending.");
@@ -1081,10 +1081,10 @@ int main(int argc,char** argv){
                 if(a.view!=App::View::Overhead)throw std::runtime_error("effects check did not reach the overhead view");}
               for(bool on:{true,false}){
                 a.effects=on;
-                r.scene.flags[mjRND_SHADOW]=a.effects;r.scene.flags[mjRND_REFLECTION]=a.effects;
+                r.scene.flags[mjRND_SHADOW]=1;r.scene.flags[mjRND_REFLECTION]=a.effects;
                 mjv_updateScene(sim.model(),sim.render_data(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
                 if(r.scene.ngeom<=0)throw std::runtime_error("effects toggle emptied the scene");
-                if(r.scene.flags[mjRND_SHADOW]!=on||r.scene.flags[mjRND_REFLECTION]!=on)
+                if(r.scene.flags[mjRND_SHADOW]!=1||r.scene.flags[mjRND_REFLECTION]!=on)
                   throw std::runtime_error("scene did not take the shadow/reflection state");
               }
             }
