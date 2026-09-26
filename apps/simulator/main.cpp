@@ -56,7 +56,7 @@ struct App {
   View view{View::Follow};
   bool low_latency{true}; // Step before preparing the displayed scene.
   bool native_resolution{}; // F5 renders the scene at the window's full pixel count.
-  bool effects{}; // F3 adds planar reflections; contact shadows stay visible in every preset.
+  int lighting{1}; // F3 cycles fast, studio shadows, and studio reflections.
   bool keyboard_only{}, flipped_load{}, intake_forward{};
   // What the Loaders dispense: a bare Pin, a bare Cup, or a Pin already seated in a
   // Cup as one object, which is the third thing a real Loader can drop.
@@ -97,7 +97,7 @@ struct App {
     camera.type=mjCAMERA_FREE;
     if(orbit_framed)camera=orbit_saved;
     else {camera.lookat[0]=camera.lookat[1]=camera.lookat[2]=0;
-      camera.distance=sim.config().field_side_m*1.75;camera.azimuth=90;camera.elevation=-55;}
+      camera.distance=sim.config().field_side_m*1.4;camera.azimuth=90;camera.elevation=-42;}
     camera.type=mjCAMERA_FREE;third_person=false;view=View::Orbit;
   }
   const char* view_name() const {
@@ -170,7 +170,7 @@ struct App {
     if(key==GLFW_KEY_F1){show_help=!show_help;show_telemetry=false;return;}
     if(key==GLFW_KEY_F4){show_telemetry=!show_telemetry;show_help=false;return;}
     if(key==GLFW_KEY_TAB && show_help){help_page=(help_page+1)%3;return;}
-    if(key==GLFW_KEY_F3){effects=!effects;return;}
+    if(key==GLFW_KEY_F3){lighting=(lighting+1)%3;return;}
     if(key==GLFW_KEY_F6){low_latency=!low_latency;return;}
     if(key==GLFW_KEY_T){save_orbit();driver_view();return;}
     if(key==GLFW_KEY_F5){native_resolution=!native_resolution;return;}
@@ -443,7 +443,7 @@ int main(int argc,char** argv){
     }
     auto config=vexsim::load_config(argv[1]);
     if(skills_mode&&config.has_field)config.field=vexsim::override_skills_field(std::move(config.field));
-    vexsim::Simulation sim(std::move(config));App a(sim,v5_port);Resources r;a.effects=high_quality;a.low_latency=!overlap_render;if(station_view)a.driver_view();a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
+    vexsim::Simulation sim(std::move(config));App a(sim,v5_port);Resources r;a.lighting=high_quality?2:1;a.low_latency=!overlap_render;if(station_view)a.driver_view();a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
     a.ready_screen=(!smoke||smoke_menu)&&audit_dir.empty()&&!sim.config().cad_preview;
     if(a.ready_screen)a.paused=true;
     glfwSetErrorCallback([](int code,const char* message){std::cerr<<"GLFW "<<code<<": "<<message<<'\n';});
@@ -656,7 +656,7 @@ int main(int argc,char** argv){
                  <<a.auton_program->start.y_m<<" m facing "<<a.auton_program->start.heading_deg
                  <<" deg when it starts.\n";
     }
-    if(smoke_field){a.orbit();a.camera.elevation=-75;a.camera.distance=sim.config().field_side_m*1.3;}
+    if(smoke_field)a.orbit();
     a.skills=skills_mode;
     a.skills_remaining_s=sim.config().has_field?sim.config().field.skills_duration_s:60;
     if(skills_mode){
@@ -734,7 +734,7 @@ int main(int argc,char** argv){
       auto prepare_scene=[&]{
         if(a.third_person){a.chase.update(s,elapsed);a.chase.avoid_obstructions(sim.model(),sim.render_data(),elapsed);a.camera=a.chase.view();}
         else if(a.view==App::View::Driver){a.station.aim(s,elapsed);a.camera=a.station.view();}
-        r.scene.flags[mjRND_SHADOW]=1;r.scene.flags[mjRND_REFLECTION]=a.effects;
+        r.scene.flags[mjRND_SHADOW]=a.lighting>=1;r.scene.flags[mjRND_REFLECTION]=a.lighting==2;
         if(width>0&&height>0){const double scene_start=glfwGetTime();
           mjv_updateScene(sim.model(),sim.render_data(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
           frame_scene=glfwGetTime()-scene_start;scene_total+=frame_scene;}
@@ -805,7 +805,7 @@ int main(int argc,char** argv){
           bounds.width*width/ui_width,bounds.height*height/ui_height};};
         auto card=[&](mjrRect bounds,const char* text,std::array<float,3> accent={.12f,.66f,.94f}){
           const auto outer=ui_pixels(bounds);
-          mjr_rectangle(outer,.018f,.026f,.043f,.88f);
+          mjr_rectangle(outer,.12f,.135f,.145f,.80f);
           const int rail=std::max(3,4*width/ui_width);
           mjr_rectangle({outer.left,outer.bottom,rail,outer.height},accent[0],accent[1],accent[2],1);
           const int inset=std::max(8,12*width/ui_width);
@@ -883,9 +883,9 @@ int main(int argc,char** argv){
         const bool focused=glfwGetWindowAttrib(r.window,GLFW_FOCUSED);
         std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [O] CAMERA: %s   [P] PAUSE   [R] RESET\n%s  |  %s  |  Practice placements %d%s%s",
           a.view_name(),
-          focused?"Click / drag to look around":"Click simulator window to drive",a.native_resolution?"Native scene resolution":a.effects?"Studio reflections":"Studio shadows",s.field.scored,
+          focused?"Click / drag to look around":"Click simulator window to drive",a.native_resolution?"Native scene resolution":a.lighting==2?"Studio reflections":a.lighting==1?"Studio shadows":"Fast lighting",s.field.scored,
           now<a.notice_until?"\n":"",now<a.notice_until?a.notice.c_str():"");
-        card({18,18,ui_width-36,now<a.notice_until?82:56},footer,{.96f,.69f,.13f});
+        card({18,18,std::min(ui_width-36,820),now<a.notice_until?82:56},footer,{.96f,.69f,.13f});
         if(a.show_help) {
           if(smoke&&controls_open)a.help_page=std::min(2,int(s.time_s/2));
           const auto& drive=sim.config().drive_keys;const auto& keys=sim.config().mechanism_keys;
@@ -922,7 +922,7 @@ int main(int argc,char** argv){
             "Mouse: drag to look, right-drag to pan, scroll zoom\n\n"
             "[P/Space] Pause   [N] Step   [R] Reset\n"
             "[B] Brake/coast   [F2] Auto/keyboard input\n"
-            "[F3] Reflections   [F5] Resolution   [F6] Response\n"
+            "[F3] Lighting: fast/studio/reflections   [F5] Resolution\n"
             "[F4] Telemetry   [V] Collision shapes\n\n"
             "Placements are practice diagnostics.\n"
             "Real mass, friction and grip calibration pending.");
@@ -1068,31 +1068,30 @@ int main(int argc,char** argv){
           if(a.show_help==before_help)throw std::runtime_error("F1 help toggle failure");
           a.key(GLFW_KEY_F1);
           if(a.show_help!=before_help)throw std::runtime_error("F1 help did not close");
-          const bool before_effects=a.effects;a.key(GLFW_KEY_F3);
-          if(a.effects==before_effects)throw std::runtime_error("F3 effects toggle failure");
-          // Shadows and reflections have to survive being switched on and off in
-          // both of the views a driver actually practises from, and neither the
-          // toggle nor the re-render may touch the physics clock.
+          const int before_lighting=a.lighting;
+          a.key(GLFW_KEY_F3);
+          if(a.lighting!=(before_lighting+1)%3)throw std::runtime_error("F3 lighting cycle failure");
+          // Each visual tier must survive a scene rebuild in follow and overhead
+          // views, while leaving the physics clock completely untouched.
           {
-            const auto effects_ticks=sim.ticks();
+            const auto lighting_ticks=sim.ticks();
             a.key(GLFW_KEY_F);
             for(int view_case=0;view_case<2;++view_case){
-              if(view_case==1){a.key(GLFW_KEY_O);a.key(GLFW_KEY_O);   // Follow -> Driver -> Overhead
-                if(a.view!=App::View::Overhead)throw std::runtime_error("effects check did not reach the overhead view");}
-              for(bool on:{true,false}){
-                a.effects=on;
-                r.scene.flags[mjRND_SHADOW]=1;r.scene.flags[mjRND_REFLECTION]=a.effects;
+              if(view_case==1){a.key(GLFW_KEY_O);a.key(GLFW_KEY_O);
+                if(a.view!=App::View::Overhead)throw std::runtime_error("lighting check did not reach overhead view");}
+              for(int tier=0;tier<3;++tier){
+                a.lighting=tier;
+                r.scene.flags[mjRND_SHADOW]=tier>=1;r.scene.flags[mjRND_REFLECTION]=tier==2;
                 mjv_updateScene(sim.model(),sim.render_data(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
-                if(r.scene.ngeom<=0)throw std::runtime_error("effects toggle emptied the scene");
-                if(r.scene.flags[mjRND_SHADOW]!=1||r.scene.flags[mjRND_REFLECTION]!=on)
-                  throw std::runtime_error("scene did not take the shadow/reflection state");
+                if(r.scene.ngeom<=0)throw std::runtime_error("lighting cycle emptied the scene");
+                if(r.scene.flags[mjRND_SHADOW]!=(tier>=1)||r.scene.flags[mjRND_REFLECTION]!=(tier==2))
+                  throw std::runtime_error("scene did not take the lighting tier");
               }
             }
-            if(sim.ticks()!=effects_ticks)throw std::runtime_error("effects toggles changed the physics clock");
+            if(sim.ticks()!=lighting_ticks)throw std::runtime_error("lighting cycle changed the physics clock");
             a.key(GLFW_KEY_F);
           }
-          a.effects=before_effects;   // the sweep above already left it off
-          if(a.effects!=before_effects)throw std::runtime_error("effects state was not restored");
+          a.lighting=before_lighting;
           const bool before_resolution=a.native_resolution;a.key(GLFW_KEY_F5);
           if(a.native_resolution==before_resolution)throw std::runtime_error("F5 scene resolution toggle failure");
           a.key(GLFW_KEY_F5);

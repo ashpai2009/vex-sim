@@ -4,11 +4,11 @@ The user's current priority is a Minecraft-like third-person follow view and ult
 
 ## Implemented
 
-- Default low chase camera follows both position and heading; mouse orbit/zoom, F recenter, C free orbit, O overhead.
+- Default low chase camera follows both position and heading; mouse orbit/zoom, F recenter, C spectator orbit, O cycles views. The spectator preset frames the full field at a 42° downward angle; it does not replace the chase camera.
 - Profile-backed camera distance/elevation/target offsets/smoothing; short-angle yaw wrapping and exponential smoothing.
 - Open metal frame with through openings, hardware, four motors, electronics and cable routing.
 - Visibly rotating two-row roller-style omni wheels. Individual roller spin is cosmetic, not simulated.
-- Fine deterministic foam albedo, 36 tile seams, metal/acrylic perimeter, contact shadows and a neutral open studio backdrop.
+- Fine deterministic foam albedo, 36 tile seams, metal/acrylic perimeter, contact shadows and a neutral open studio backdrop. Balanced graphics use two-sample edge smoothing; F3 cycles fast/studio/reflections.
 - Chassis boxes combined into per-material triangle meshes, retaining geometric detail and flat normals with fewer draw calls.
 - Optional offline STEP conversion preserves placements, part names and source colors; inventories source geometry defects and records conversion settings/hashes. Static previews explicitly disable unmapped physics.
 - Local OBJ/binary STL visual assemblies on chassis/wheel/world bodies, explicit unit scale/alignment/colors and path containment.

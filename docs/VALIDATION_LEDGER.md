@@ -254,3 +254,25 @@ focused `field`, `scoring`, `score-route`, `claw-clearance`, `loader-controls`
 and `nested-pair` targets passed (6/6); after adding the rotated regression,
 `field` passed again. The full suite has not been repeated after those final
 small changes.
+
+
+## Reference-video visual pass — September 26
+
+The supplied `IMG_6179.mov` is a phone recording of a monitor, so color and
+contrast are approximate references. The compared scene has an open neutral gray
+studio, a full Override field from a raised spectator angle, muted gray tiles,
+bright red/blue/yellow game pieces, and translucent gray status cards. The prior
+simulator frame had a dark blue room, overhead workbench and almost-black HUD
+cards. The render-only room was replaced by an open gray stage and neutral gradient;
+contact shadows and two-sample edge smoothing now run in balanced graphics. The C
+spectator preset is closer and lower; the default robot-follow view is unchanged.
+No collision, mass, physics timestep, or game-piece placement changed.
+
+Captured normal 1200×800 driver and spectator framebuffers and a 760×560
+three-page help smoke. All visual smokes passed. Two quiet-host shadowed runs
+reported frame medians 16.50 and 16.62 ms, p95 18.90 and 19.12 ms; graphics
+submission/swap and physics both varied sharply during other runs on this host.
+These hidden-window samples are not a visible-play guarantee. F3 now cycles
+fast (no shadow/reflection), studio (shadows), and reflections; the studio tier
+is the default. Exact material texture, official CAD-based field surface detail,
+and visible-window latency are still open visual/performance work.
