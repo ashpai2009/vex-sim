@@ -234,3 +234,23 @@ Not measured on hardware: whether the real claw plate opening is a closed hole o
 slot open at one side. Every conclusion above assumes the closed 63.5 mm hole the
 source OBJ boundary gives. If it is a slot, the real release is "back away and the Pin
 slides out", which the model does not represent.
+
+
+## Floor Pin transfer follow-up — September 26
+
+The original `field` regression failed exactly two of 18 practical approaches:
+Floor Pin at -35 mm/+25° and +35 mm/-25°. The owner reports that the real robot
+usually collects this approach. In the simulated trace, each Pin became held near
+0.308 s but jammed around 48 mm height against diagonal chassis members while
+the lift reached 130 mm. Bounded floor-intake centring, yaw guidance and continued
+transfer during the claw handoff clear the physical passage. The same 18 starts
+now pass, as do both mirrored approaches after rotating the setup 90°. No solver
+warnings occurred in the rotated checks. This is a behavioural regression, not a
+measured rubber model.
+
+Full `./sim test` after the initial correction: 26/26 CTest targets passed
+(215.31 s). After the final body-frame, outtake and shaft-load refinements, the
+focused `field`, `scoring`, `score-route`, `claw-clearance`, `loader-controls`
+and `nested-pair` targets passed (6/6); after adding the rotated regression,
+`field` passed again. The full suite has not been repeated after those final
+small changes.

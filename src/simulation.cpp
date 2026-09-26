@@ -707,11 +707,13 @@ void Simulation::apply_grip(const Command& command) {
   // Pin feed is already seating. Two assists driving one body is how the carried
   // Pin diverged before, and it diverged here too until this was added.
   int feeding=-1;
-  if(std::abs(command.intake)>0 && floor_ready && held_[0].index<0) {
+  if(std::abs(command.intake)>0 && floor_ready) {
     int candidate=-1;double closest=1e9;
     for(size_t i=0;i<piece_body_.size();++i) {
       const auto* type=config_.field.find_type(config_.field.pieces[i].type);
-      if(!piece_active_[i] || type->shape!="override_pin" || !pin_aligned(piece_body_[i]) || !floor_corridor(piece_body_[i]))continue;
+      const bool handoff=held_[0].index==static_cast<int>(i);
+      if(held_[0].index>=0&&!handoff)continue;
+      if(!piece_active_[i] || type->shape!="override_pin" || (!handoff&&!pin_aligned(piece_body_[i])) || !floor_corridor(piece_body_[i]))continue;
       const auto* p=data_->xpos+3*piece_body_[i];const double range=std::hypot(p[0]-grip[0],p[1]-grip[1]);
       if(range<closest){closest=range;candidate=static_cast<int>(i);}
     }
@@ -733,8 +735,17 @@ void Simulation::apply_grip(const Command& command) {
         surface_rate=sign*data_->qvel[roller_dof_[r]]/free;lever=claw.feed_speed_m_s/free;break;
       }
       const double magnitude=claw.feed_force_n*std::clamp(surface_rate-transport/claw.feed_speed_m_s,-1.,1.);
-      if(source>=0)data_->qfrc_applied[roller_dof_[source]]-=sign*magnitude*lever;
       mjtNum force[3]{-claw.floor_intake_direction*chassis[1]*magnitude,-claw.floor_intake_direction*chassis[4]*magnitude,0};
+      // The opposed floor flexwheels also centre an angled Pin before it reaches
+      // the diagonal chassis braces. Use their existing pressure budget and
+      // damp lateral speed so a glancing entry does not cross to the far rail.
+      mjtNum mouth_delta[3];mju_sub3(mouth_delta,position,floor_mouth);
+      const double side=mouth_delta[0]*chassis[0]+mouth_delta[1]*chassis[3]+mouth_delta[2]*chassis[6];
+      const double lateral=(piece_velocity[3]-robot_velocity[3]-spin[0])*chassis[0]+
+                           (piece_velocity[4]-robot_velocity[4]-spin[1])*chassis[3];
+      const double centring=surface_rate>0?std::clamp(-side/.045-3*lateral/claw.feed_speed_m_s,-1.,1.)*
+        claw.feed_force_n*.35:0.;
+      force[0]+=chassis[0]*centring;force[1]+=chassis[3]*centring;
       // Intake pressure also supports the Pin above the bottom chassis rails.
       // A purely horizontal belt dragged its narrow tip into the rear channel
       // web. Estimate the compliant guide height from the intake shaft plane;
@@ -746,12 +757,28 @@ void Simulation::apply_grip(const Command& command) {
         const double vertical=piece_velocity[5]-robot_velocity[5]-spin[2];
         force[2]=std::clamp(model_->body_mass[piece_body_[candidate]]*
           (400*(guide_height-position[2])-40*vertical+9.81),0.,claw.feed_force_n/2);
-        const double norm=mju_norm3(force);
-        if(norm>claw.feed_force_n)mju_scl3(force,force,claw.feed_force_n/norm);
       }
+      const double norm=mju_norm3(force);
+      if(norm>claw.feed_force_n)mju_scl3(force,force,claw.feed_force_n/norm);
+      // The shaft feels the delivered longitudinal traction, after the shared
+      // pressure cap has apportioned it with centering and vertical guidance.
+      const double delivered=-claw.floor_intake_direction*(force[0]*chassis[1]+force[1]*chassis[4]);
+      if(source>=0)data_->qfrc_applied[roller_dof_[source]]-=sign*delivered*lever;
       mj_applyFT(model_.get(),data_.get(),force,nullptr,position,piece_body_[candidate],data_->qfrc_applied);
       for(auto& f:force)f=-f;
       mj_applyFT(model_.get(),data_.get(),force,nullptr,position,chassis_,data_->qfrc_applied);
+      // Paired rollers press on opposite sides of an end-first Pin. Their
+      // limited yaw couple straightens a glancing approach while both intake
+      // stages overlap; a gripper-held Pin can still be guided in this corridor.
+      const auto* axis=data_->xmat+9*piece_body_[candidate];
+      const double across=axis[2]*chassis[0]+axis[5]*chassis[3];
+      const double along=axis[2]*chassis[1]+axis[5]*chassis[4];
+      const double relative_yaw=piece_velocity[2]-robot_velocity[2];
+      mjtNum torque[3]{0,0,surface_rate>0?std::clamp(.25*across*along-.01*relative_yaw,
+        -claw.feed_force_n*.02,claw.feed_force_n*.02):0.};
+      mj_applyFT(model_.get(),data_.get(),nullptr,torque,position,piece_body_[candidate],data_->qfrc_applied);
+      torque[2]=-torque[2];
+      mj_applyFT(model_.get(),data_.get(),nullptr,torque,position,chassis_,data_->qfrc_applied);
     }
   }
   // Front intake flexwheels (entry_*). These are a deliberate addition that is

@@ -304,6 +304,30 @@ int main(int argc, char** argv) {
       }
       require(failures==0,"all offset/angle floor approaches capture and lift the piece; failures="+std::to_string(failures));
     });
+    test("1516X floor Pin handoff respects the robot frame after a quarter turn", [&] {
+      auto base=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      base.visual_meshes.clear();base.field.pieces.clear();base.field.structures.clear();base.field.toggles.clear();base.field.zones.clear();
+      base.start_x_m=base.start_y_m=0;base.start_heading_deg=90;
+      for(const auto& approach:std::array<std::array<double,2>,2>{{{{-.035,25}},{{.035,-25}}}}){
+        auto c=base;PieceInstance pin;pin.type="pin";pin.roll_deg=90;
+        // Rotate the whole previously tested approach 90 degrees about the
+        // chassis. A world-axis centering force would fail this same transfer.
+        pin.position_m={.29,approach[0],0};pin.heading_deg=approach[1]+90;
+        c.field.pieces.push_back(pin);Simulation sim(c);
+        double captured=-1;bool retained=false;
+        const int body=mj_name2id(sim.model(),mjOBJ_BODY,"piece0");
+        for(int i=0;i<1500;++i){Command cmd;
+          if(i>=125){cmd.intake=1;cmd.wrist_pose=WristPose::Perpendicular;
+            if(captured>=0&&sim.state().time_s-captured>.5&&sim.state().mechanisms.lift_height_m<.13)cmd.lift=1;}
+          sim.step(cmd);
+          const bool held=sim.held_pin()==0;
+          if(held&&captured<0)captured=sim.state().time_s;
+          retained=held&&sim.data()->xpos[3*body+2]>.14;
+        }
+        require(captured>=0&&captured<2&&retained,"rotated off-centre Pin must reach the raised claw");
+        for(int i=0;i<mjNWARNING;++i)require(!sim.data()->warning[i].number,"rotated pickup has no solver warnings");
+      }
+    });
     test("1516X rigid aperture carries and physically releases Cup payloads", [&] {
       const auto folder=std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X";
       nlohmann::json source;{std::ifstream f(folder/"robot.json");f>>source;}

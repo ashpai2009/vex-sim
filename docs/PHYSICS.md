@@ -174,3 +174,25 @@ so that no reader mistakes a simplification for a measurement.
 
 All seven are listed against `provisional` parameters in the robot profile and
 printed at the start of every headless run, so a run never presents them silently.
+
+
+## Off-centre floor Pin guidance — September 26
+
+A real-robot check from the owner confirms that an end-first Pin about 35 mm off centre
+and angled 25° toward the opposite side usually enters the 1516X floor intake. The
+previous simulation captured both mirrored approaches, then wedged the Pin against
+the diagonal chassis members during lift. The existing virtual flexwheel feed now
+shares its capped force among forward transport, lateral centring and vertical guide
+pressure. An opposed-roller yaw couple straightens a glancing Pin; equal and
+opposite force and torque act on the chassis. A Pin already marked held can keep
+receiving floor-roller guidance while it crosses the intake corridor. Outtake does
+not apply the inward centring or yaw couple. The model still uses rigid collision
+for the Pin and chassis, and the total feed force remains capped.
+
+The 35 mm/25° owner observation constrains behaviour, not the centring stiffness,
+damping or roller contact shape. Those remain provisional approximations of rubber
+compliance. The 18-case actual-profile floor sweep now passes all nine Pin and
+nine Cup starts. Two previously failing mirrored Pin starts also pass after the
+entire approach is rotated 90°, checking that guidance follows the chassis frame.
+These tests verify capture and lift retention without solver warnings; they do not
+measure pickup probability, real transfer time or exact contact forces.
