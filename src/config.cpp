@@ -604,6 +604,8 @@ void Config::validate() const {
     for(double value:mesh.position_m)if(!std::isfinite(value)||std::abs(value)>100)throw std::runtime_error("visual mesh position_m must be finite and within +/-100 m");
     for(double value:mesh.rotation_deg)if(!std::isfinite(value))throw std::runtime_error("visual mesh rotation_deg must be finite");
     for(double value:mesh.rgba)if(!std::isfinite(value)||value<0||value>1)throw std::runtime_error("visual mesh rgba must be within [0,1]");
+    if(mesh.material!="aluminum"&&mesh.material!="rubber"&&mesh.material!="polymer"&&mesh.material!="acrylic")
+      throw std::runtime_error("visual mesh material must be aluminum, rubber, polymer or acrylic");
     if(asset_root.empty())throw std::runtime_error("visual mesh asset_root must be the profile directory");
     const auto root=std::filesystem::canonical(asset_root);
     const auto candidate=std::filesystem::canonical(mesh.file);
@@ -959,6 +961,7 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
         if(entry.contains("position_m"))mesh.position_m=entry.at("position_m").get<std::array<double,3>>();
         if(entry.contains("rotation_deg"))mesh.rotation_deg=entry.at("rotation_deg").get<std::array<double,3>>();
         if(entry.contains("rgba"))mesh.rgba=entry.at("rgba").get<std::array<double,4>>();
+        if(entry.contains("material"))mesh.material=entry.at("material").get<std::string>();
         c.visual_meshes.push_back(std::move(mesh));
       }
     }

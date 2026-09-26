@@ -11,7 +11,7 @@ The user's current priority is a Minecraft-like third-person follow view and ult
 - Fine deterministic foam albedo, 36 tile seams, metal/acrylic perimeter, contact shadows and a neutral open studio backdrop. Balanced graphics use two-sample edge smoothing; F3 cycles fast/studio/reflections.
 - Chassis boxes combined into per-material triangle meshes, retaining geometric detail and flat normals with fewer draw calls.
 - Optional offline STEP conversion preserves placements, part names and source colors; inventories source geometry defects and records conversion settings/hashes. Static previews explicitly disable unmapped physics.
-- Local OBJ/binary STL visual assemblies on chassis/wheel/world bodies, explicit unit scale/alignment/colors and path containment.
+- Local OBJ/binary STL visual assemblies on chassis/wheel/world bodies, explicit unit scale/alignment/colors/surface materials and path containment. The 1516X profile now distinguishes identified rubber and plastic from aluminum in specular response; the CAD RGBA stays intact.
 
 The generated details are illustrative proportions, not official VEX part models. Visual objects use zero collision masks and mass; the earlier physics proxies/inertias remain unchanged. Geometry, grain and lighting are generated reproducibly, without redistributed official CAD.
 

@@ -22,10 +22,11 @@ int main(int argc,char** argv){
     };
     const auto obj=temp.root/"shape.obj";
     {std::ofstream out(obj);out<<"v 0 0 0\nv .03 0 0\nv 0 .03 0\nv 0 0 .03\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n";}
-    const auto valid=profile("{\"body\":\"chassis\",\"file\":\"shape.obj\",\"scale\":[1,1,1],\"position_m\":[0,0,0.05]}");
+    const auto valid=profile("{\"body\":\"chassis\",\"file\":\"shape.obj\",\"scale\":[1,1,1],\"position_m\":[0,0,0.05],\"material\":\"rubber\"}");
     auto c=load_config(valid);Simulation custom(c),baseline(load_config(argv[1]));
     const int geom=mj_name2id(custom.model(),mjOBJ_GEOM,"imported_geom0");
     require(geom>=0 && custom.model()->geom_contype[geom]==0 && custom.model()->geom_conaffinity[geom]==0,"imported mesh is render-only");
+    require(custom.model()->geom_matid[geom]==mj_name2id(custom.model(),mjOBJ_MATERIAL,"rubber"),"imported mesh uses its declared surface material");
     require(custom.model()->geom_bodyid[geom]==mj_name2id(custom.model(),mjOBJ_BODY,"chassis"),"OBJ attaches to requested body");
     for(int i=0;i<375;++i){const Command command=i<125?Command{}:Command{.4,.2,.1};custom.step(command);baseline.step(command);}
     require(std::abs(custom.state().x_m-baseline.state().x_m)<1e-10 && std::abs(custom.state().heading_rad-baseline.state().heading_rad)<1e-10,"visual import leaves physics unchanged");
@@ -61,6 +62,7 @@ int main(int argc,char** argv){
     rejects("{\"body\":\"chassis\",\"file\":\"/tmp/shape.obj\"}","relative path");
     rejects("{\"body\":\"chassis\",\"file\":\"shape.obj\",\"scale\":[0,1,1]}","scale");
     rejects("{\"body\":\"chassis\",\"file\":\"shape.obj\",\"rgba\":[1,1,1,2]}","rgba");
+    rejects("{\"body\":\"chassis\",\"file\":\"shape.obj\",\"material\":\"chrome\"}","material");
     rejects("{\"body\":\"unknown\",\"file\":\"shape.obj\"}","body");
     {std::ofstream out(temp.root/"shape.step");out<<"STEP export placeholder";}
     rejects("{\"body\":\"chassis\",\"file\":\"shape.step\"}","export STEP offline");

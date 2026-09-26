@@ -28,16 +28,17 @@ Add `visual_meshes` to a robot profile. Files must be beneath that profile's dir
     "scale": [0.001, 0.001, 0.001],
     "position_m": [0, 0, 0],
     "rotation_deg": [0, 0, 0],
-    "rgba": [0.65, 0.67, 0.70, 1]
+    "rgba": [0.65, 0.67, 0.70, 1],
+    "material": "aluminum"
   }
 ]
 ```
 
 Scale 0.001 is appropriate only if the export's vertex coordinates are millimeters; use 1 for meters. Alignment offsets are meters and rotations are XYZ Euler degrees. Body conventions are +X right, +Y forward, +Z up. Body names are `chassis`, `wheel0` (FL), `wheel1` (FR), `wheel2` (RL), `wheel3` (RR), and `field` (world frame). Multiple mesh entries on a body support separately colored assemblies. `tools/map-assembly.py` and `tools/make-robot-profile.py` generate these entries from a reviewed body manifest; see [body mapping](BODY_MAPPING.md). A body with imported meshes replaces its generic visuals. Chassis CAD should exclude wheel parts if wheels must visibly rotate; import those on their corresponding wheel bodies. This is an explicit manifest, not automatic joint inference.
 
-OBJ material libraries/external textures are not imported; color comes from `rgba`. Binary STL is supported by the native MuJoCo loader; export ASCII STL as binary before loading. Maximum 96 mesh entries, 64 MiB per file, 128 MiB total. Imports are read into a MuJoCo virtual filesystem under generated safe names. Parser errors report the original source mapping.
+OBJ material libraries/external textures are not imported; color comes from `rgba`. The optional `material` selects render-only lighting response: `aluminum` (default), `rubber`, `polymer`, or `acrylic`. It does not set mass, friction or collision response. The 1516X profile explicitly tags its identified rubber and polymer mesh groups; other imported CAD defaults to aluminum until reviewed. Binary STL is supported by the native MuJoCo loader; export ASCII STL as binary before loading. Maximum 96 mesh entries, 64 MiB per file, 128 MiB total. Imports are read into a MuJoCo virtual filesystem under generated safe names. Parser errors report the original source mapping.
 
-Imported field geometry replaces generic field visuals while retaining the practice room. It does **not** create goal/loader/toggle collision bodies or scoring. The original floor/perimeter physics proxies remain active. Robot visuals likewise do not change its inertia, COM, collisions, motor configuration or mechanisms. Press V to compare collision proxies with visual detail before trusting practice results.
+Imported field geometry replaces generic field visuals while retaining the neutral studio ground. It does **not** create goal/loader/toggle collision bodies or scoring. The original floor/perimeter physics proxies remain active. Robot visuals likewise do not change its inertia, COM, collisions, motor configuration or mechanisms. Press V to compare collision proxies with visual detail before trusting practice results.
 
 Visual geometry is detailed but non-colliding. Collision geometry is a small collection of primitives or verified convex hulls. One rigid assembly is one physics body; do not simulate every fastener. Raw CAD does not identify functioning mechanisms automatically.
 

@@ -207,6 +207,7 @@ struct VisualMesh {
   std::filesystem::path file;
   std::array<double,3> scale{1,1,1}, position_m{}, rotation_deg{};
   std::array<double,4> rgba{.65,.67,.70,1};
+  std::string material{"aluminum"}; // Render-only surface response; preserves source RGBA.
 };
 struct Config {
   bool cad_preview{}; // Static visual inspection; stepping is disabled.

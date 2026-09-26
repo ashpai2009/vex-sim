@@ -34,7 +34,7 @@ static std::string mesh_geoms(const Config& c,const std::string& body){
   for(size_t i=0;i<c.visual_meshes.size();++i){const auto& m=c.visual_meshes[i];if(m.body!=body)continue;
     out<<"<geom name='imported_geom"<<i<<"' type='mesh' mesh='imported"<<i<<"' pos='"<<m.position_m[0]<<' '<<m.position_m[1]<<' '<<m.position_m[2]
       <<"' euler='"<<radians(m.rotation_deg[0])<<' '<<radians(m.rotation_deg[1])<<' '<<radians(m.rotation_deg[2])<<"' rgba='"
-      <<m.rgba[0]<<' '<<m.rgba[1]<<' '<<m.rgba[2]<<' '<<m.rgba[3]<<"' material='aluminum' contype='0' conaffinity='0' mass='0' group='2'/>";
+      <<m.rgba[0]<<' '<<m.rgba[1]<<' '<<m.rgba[2]<<' '<<m.rgba[3]<<"' material='"<<m.material<<"' contype='0' conaffinity='0' mass='0' group='2'/>";
   }
   return out.str();
 }

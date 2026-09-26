@@ -276,3 +276,19 @@ These hidden-window samples are not a visible-play guarantee. F3 now cycles
 fast (no shadow/reflection), studio (shadows), and reflections; the studio tier
 is the default. Exact material texture, official CAD-based field surface detail,
 and visible-window latency are still open visual/performance work.
+
+
+## CAD surface response — September 26
+
+All imported 1516X meshes formerly used the aluminum material, regardless of
+source color. The visual mesh schema now accepts an explicit render-only
+`material` (aluminum, rubber, polymer, acrylic). The reviewed 1516X pack tags
+32 saturated/dark plastic groups and 10 evident wheel or mechanism roller rubber
+groups; unclassified groups retain aluminum. Source CAD color, geometry, body
+attachment and collision masks are unchanged. These assignments are visual
+judgments from the CAD palette/body group, not verified manufacturer material
+records. The visual-asset regression checks that a declared rubber mesh gets its
+material, remains non-colliding, and leaves the simulated drive trajectory
+identical to the no-CAD fixture. `visual-assets` and `config` passed (2/2).
+The five motor-driven 1516X pose audits passed from lowered through full lift and
+match-load wrist; lowered and raised-parallel framebuffers were inspected.

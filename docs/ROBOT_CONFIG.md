@@ -56,7 +56,7 @@ Optional `field_file` names a field definition beneath the profile directory; se
 
 Optional `camera` settings are `distance_m` (default 1.15), `elevation_deg` (-20), `target_height_m` (0.07 above chassis origin), `lookahead_m` (0.12 forward), and `smoothing_s` (0.08). Each key may be omitted independently. Distance is 0.4..8 m; elevation -65..-5 deg; smoothing (0,2] s; offsets [0,2] m.
 
-Optional `visual_meshes` is an array of up to 96 local OBJ/binary STL assemblies. Each declares `body` and profile-relative `file`; `scale`, `position_m`, `rotation_deg`, and `rgba` have defaults. See [CAD_IMPORT.md](CAD_IMPORT.md) for exact semantics, limits and examples. Scale/alignment affects appearance only.
+Optional `visual_meshes` is an array of up to 96 local OBJ/binary STL assemblies. Each declares `body` and profile-relative `file`; `scale`, `position_m`, `rotation_deg`, `rgba`, and render-only `material` have defaults. See [CAD_IMPORT.md](CAD_IMPORT.md) for exact semantics, limits and examples. Scale/alignment affects appearance only.
 
 Treat reflected inertia and slip scales as physical/calibration parameters. An arbitrary tiny inertia paired with stiff traction can make explicit contact forces unstable even when the profile is syntactically valid. Run the tests and timestep comparison for changed profiles. Parser validation does not prove numerical stability or measured realism.
 
