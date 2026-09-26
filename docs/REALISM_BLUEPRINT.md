@@ -22,7 +22,7 @@ The native app uses MuJoCo with a fixed 2 ms physics step and 10 ms control peri
 
 A September 2026 offscreen smoke on this Mac moved the actual-CAD profile and rendered at about 160 FPS, with a 5.84 ms median frame and 8.83 ms p95. That is one hidden, balanced-quality run; visible fullscreen performance and Controller-to-photon delay require separate measurement. The reference clip is a phone recording of a screen, so it cannot provide an apples-to-apples frame-time or image-quality measurement.
 
-The 8 kg robot mass, piece masses, rubber pressure, friction, lift deployment ratio, wrist rest offset, sensor noise/delay, and several field contact values are still estimates. The current field test has two reproducible angled floor-Pin approach failures. An exterior-face Cup can be held above the claw plate but not physically dropped into a Goal from that pose. These should remain visible gaps until a measured or geometric correction passes the relevant tests.
+The 8 kg robot mass, piece masses, rubber pressure, friction, lift deployment ratio, wrist rest offset, sensor noise/delay, and several field contact values are still estimates. The two angled floor-Pin approach failures were corrected on September 26 with bounded floor-roller guidance and a rotated regression; the rubber interaction is still unmeasured. An exterior-face Cup can be held above the claw plate but not physically dropped into a Goal from that pose. This remains a visible gap until a measured or geometric correction passes the relevant tests.
 
 ## Visual fidelity
 
@@ -86,7 +86,7 @@ Work in small, reviewable subtasks, with a commit and push after each completed 
 ## Order of work
 
 1. **Establish a comparable baseline.** Save app screenshots and frame/physics timings; use the reference video for visual framing only. Inventory every known estimated parameter and failing acceptance test.
-2. **Fix broken interactions first.** Resolve the two angled floor-Pin failures and complete physically valid Cup/pair pickup, Loader delivery and scoring routes without bypassing geometry.
+2. **Fix broken interactions first.** Keep the now-passing angled floor-Pin regression, then complete physically valid Cup/pair pickup, Loader delivery and scoring routes without bypassing geometry.
 3. **Measure and fit robot motion.** Mass/COM, drivetrain acceleration/braking/slip, lift/wrist loaded response, shaft ratios and Controller latency. Validate on different runs.
 4. **Measure and fit game-piece contact.** Piece mass/inertia, friction, bounce, tipping, nesting, roller pressure and Goal placement. Validate crowded as well as isolated cases.
 5. **Refine field CAD, materials and lighting.** Add detail only with source-backed geometry and a measured frame-time budget; audit all animated poses.
