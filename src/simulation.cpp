@@ -996,10 +996,11 @@ void Simulation::apply_grip(const Command& command) {
       }
       mjtNum inverse[4];mju_negQuat(inverse,data_->xquat+4*claw_body_);
       mju_mulQuat(held.relative_quat.data(),inverse,data_->xquat+4*piece_body_[candidate]);
-      if(wrist_rollers && ((type->shape=="override_pin"&&floor_ready)||(type->shape=="override_cup"&&cup_floor_ready)) && data_->xpos[3*piece_body_[candidate]+2]<.12){
-        // Opposed upper/lower flexwheels align the end-first Pin with the
-        // opening. Preserve which colored end faces out; apply only capped
-        // compliant torque, never rotate the free body's pose directly.
+      if(wrist_rollers && claw.aperture_radius_m>0 &&
+         (type->shape=="override_pin"||type->shape=="override_cup")){
+        // Opposed flexwheels align a captured Pin or Cup with the wrist, whether
+        // it arrived from the floor or a Goal. Preserve its end polarity; the
+        // capped compliant torque below turns the free body into place.
         const auto* pin=data_->xmat+9*piece_body_[candidate];
         const double polarity=pin[2]*wrist[2]+pin[5]*wrist[5]+pin[8]*wrist[8];
         mjtNum axis[3]{0,0,polarity>=0?1.:-1.};mju_quatZ2Vec(held.relative_quat.data(),axis);

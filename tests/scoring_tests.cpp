@@ -43,6 +43,14 @@ int main(int argc,char**argv){try{
     for(int i=0;i<1000;++i){in.lift=sim.state().mechanisms.lift_height_m<lift_height?1:0;sim.step(in);}
     in.lift=0;in.wrist_pose=WristPose::Parallel;
     for(int i=0;i<800;++i)sim.step(in);
+    const int claw_body=mj_name2id(sim.model(),mjOBJ_BODY,"claw");
+    const auto* wrist_axis=sim.data()->xmat+9*claw_body;
+    for(size_t piece=0;piece<c.field.pieces.size();++piece){
+      const int carried=mj_name2id(sim.model(),mjOBJ_BODY,("piece"+std::to_string(piece)).c_str());
+      const auto* axis=sim.data()->xmat+9*carried;
+      const double aligned=std::abs(axis[2]*wrist_axis[2]+axis[5]*wrist_axis[5]+axis[8]*wrist_axis[8]);
+      require(aligned>.995,"held Pin and Cup settle straight along the claw axis before scoring");
+    }
     const int bottom=mj_name2id(sim.model(),mjOBJ_BODY,payload==2?"piece1":"piece0");
     for(int i=0;i<3500;++i){
       const auto* at=sim.data()->xpos+3*bottom;
