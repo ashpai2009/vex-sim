@@ -149,6 +149,8 @@ struct App {
     if(key==GLFW_KEY_S||key==GLFW_KEY_Y){
       try{
         auton_draft.validate();
+        vexsim::AutonRunner checked(auton_draft,sim.state(),&sim.config());
+        (void)checked;
         if(key==GLFW_KEY_S){vexsim::save_auton(auton_draft,auton_draft_file);
           say("Saved "+auton_draft_file.string());}
         else {auton_program=std::make_unique<vexsim::AutonProgram>(auton_draft);
@@ -156,16 +158,29 @@ struct App {
       }catch(const std::exception& e){say(std::string("Routine needs a fix: ")+e.what());}
       return;
     }
-    static const std::array<const char*,10> actions{"drive","strafe","turn","lift","claw","intake","load","collect","score","wait"};
+    struct Choice {std::string action,joint;double value;};
+    std::vector<Choice> actions{{"drive","",.5},{"strafe","",.3},{"turn","",90}};
+    if(sim.config().lift.enabled)actions.push_back({"lift","",.3});
+    if(sim.config().claw.enabled)actions.push_back({"claw","",-90});
+    if(!sim.config().rollers.empty())actions.push_back({"intake","",1});
+    if(sim.config().has_field&&sim.config().field.game=="Override"){
+      actions.push_back({"load","",0});
+      if(sim.config().claw.enabled){actions.push_back({"collect","",-1});actions.push_back({"score","",0});}
+    }
+    for(const auto& body:sim.config().bodies)if(!body.command.empty()){
+      if(body.hold||body.actuator=="pneumatic")actions.push_back({"joint",body.command,body.start});
+      if(body.actuator=="motor")actions.push_back({"motor",body.command,1});
+    }
+    actions.push_back({"wait","",0});
     auto& step=auton_draft.steps[auton_selected];
     if(key==GLFW_KEY_LEFT_BRACKET||key==GLFW_KEY_RIGHT_BRACKET){
-      auto found=std::find_if(actions.begin(),actions.end(),[&](const char* action){return step.action==action;});
+      auto found=std::find_if(actions.begin(),actions.end(),[&](const Choice& choice){
+        return step.action==choice.action&&step.joint==choice.joint;});
       const int index=found==actions.end()?0:int(found-actions.begin());
-      const int next=(index+(key==GLFW_KEY_RIGHT_BRACKET?1:9))%int(actions.size());
-      const double timeout=step.timeout_s;step={};step.action=actions[next];step.timeout_s=timeout;
-      step.value=step.action=="drive"?.5:step.action=="strafe"?.3:step.action=="turn"?90:
-        step.action=="lift"?.3:step.action=="claw"?-90:step.action=="intake"?1:
-        step.action=="collect"?-1:0;
+      const int size=int(actions.size());
+      const int next=(index+(key==GLFW_KEY_RIGHT_BRACKET?1:size-1))%size;
+      const double timeout=step.timeout_s;step={};step.action=actions[next].action;
+      step.joint=actions[next].joint;step.value=actions[next].value;step.timeout_s=timeout;
       return;
     }
     if(key==GLFW_KEY_T||key==GLFW_KEY_U){step.timeout_s=std::clamp(step.timeout_s+(key==GLFW_KEY_T?.5:-.5),.5,30.);return;}
@@ -182,11 +197,19 @@ struct App {
       if(step.action=="load"||step.action=="score"||step.action=="wait")return;
       if(step.action=="collect")step.value=direction;
       else {
+        const auto body=std::find_if(sim.config().bodies.begin(),sim.config().bodies.end(),
+          [&](const vexsim::BodySpec& item){return item.command==step.joint;});
         const double increment=step.action=="turn"||step.action=="claw"?5.:
-          step.action=="intake"?.25:step.action=="lift"?.025:.05;
+          step.action=="motor"||step.action=="intake"?.25:
+          step.action=="joint"&&body!=sim.config().bodies.end()&&body->joint=="hinge"?5.:
+          step.action=="joint"||step.action=="lift"?.025:.05;
         step.value+=direction*increment;
         if(step.action=="lift")step.value=std::clamp(step.value,0.,1.5);
-        if(step.action=="intake")step.value=std::clamp(step.value,-1.,1.);
+        if(step.action=="intake"||step.action=="motor")step.value=std::clamp(step.value,-1.,1.);
+        if(step.action=="joint"&&body!=sim.config().bodies.end()){
+          step.value=std::clamp(step.value,body->min,body->max);
+          if(body->actuator=="pneumatic")step.value=direction>0?body->max:body->min;
+        }
       }
     }
   }
@@ -310,6 +333,13 @@ struct App {
       }
       if(auton){auton.reset();notice="Autonomous stopped";}
       else {
+        try{
+          vexsim::AutonRunner checked(*auton_program,sim.state(),&sim.config());
+          (void)checked;
+        }catch(const std::exception& e){
+          notice=std::string("Routine does not fit this robot: ")+e.what();
+          notice_until=glfwGetTime()+5;return;
+        }
         // A routine with a start block is placed before its first step here too,
         // so pressing Y gives the same run the headless mode does instead of one
         // that silently begins from wherever the robot was left standing.
@@ -322,8 +352,13 @@ struct App {
             notice_until=glfwGetTime()+5;return;
           }
         }
-        auton=std::make_unique<vexsim::AutonRunner>(*auton_program,sim.state());
-        auton_finished=false;notice="Autonomous running: "+auton_program->name;
+        try{
+          auton=std::make_unique<vexsim::AutonRunner>(*auton_program,sim.state(),&sim.config());
+          auton_finished=false;notice="Autonomous running: "+auton_program->name;
+        }catch(const std::exception& e){
+          notice=std::string("Routine does not fit this robot: ")+e.what();
+          notice_until=glfwGetTime()+5;return;
+        }
       }
       notice_until=glfwGetTime()+3;
     }
@@ -1255,22 +1290,24 @@ int main(int argc,char** argv){
           std::string rows="AUTONOMOUS EDITOR  /  "+a.auton_draft.name+"\n";
           const size_t first=a.auton_selected>3?a.auton_selected-3:0;
           const size_t last=std::min(a.auton_draft.steps.size(),first+8);
-          for(size_t i=first;i<last;++i){const auto& step=a.auton_draft.steps[i];char line[100];
-            std::snprintf(line,sizeof(line),"\n%c %02d  %-8.8s  %+6.2f  %4.1fs  %3.0f%%",
-              i==a.auton_selected?'>':' ',int(i+1),step.action.c_str(),step.value,step.timeout_s,step.power*100);
+          for(size_t i=first;i<last;++i){const auto& step=a.auton_draft.steps[i];char line[120];
+            const std::string action=step.joint.empty()?step.action:step.action+" "+step.joint;
+            std::snprintf(line,sizeof(line),"\n%c %02d  %-22.22s  %+6.2f  %4.1fs  %3.0f%%",
+              i==a.auton_selected?'>':' ',int(i+1),action.c_str(),step.value,step.timeout_s,step.power*100);
             rows+=line;
           }
           if(last<a.auton_draft.steps.size())rows+="\n... more steps below";
           const int rows_height=58+int(last-first)*21+(last<a.auton_draft.steps.size()?20:0);
           card({18,ui_height-18-rows_height,panel_width,rows_height},rows.c_str(),{.19f,.82f,.72f});
           const auto& selected=a.auton_draft.steps[a.auton_selected];
+          const std::string selected_action=selected.joint.empty()?selected.action:selected.action+" "+selected.joint;
           char options[480];std::snprintf(options,sizeof(options),
             "SELECTED %d / %d  |  %s\n"
             "[Up/Down] Select  [PgUp/PgDn] Move  [I] Add  [Delete] Remove\n"
             "Bracket keys: action  [Left/Right] value  [T/U] time  [G/J] power\n"
             "[L] Loader: %s  [C] Payload: %s  [H/K] Set/clear start\n"
             "[S] Save draft  [Y] Run draft  [F7/Esc] Close\n%s",
-            int(a.auton_selected+1),int(a.auton_draft.steps.size()),selected.action.c_str(),
+            int(a.auton_selected+1),int(a.auton_draft.steps.size()),selected_action.c_str(),
             selected.loader<0?"nearest":std::to_string(selected.loader+1).c_str(),
             selected.pair?"Cup+Pin":selected.cups?"Cup":"Pin",
             now<a.notice_until?a.notice.c_str():"Saved to routines/draft-auton.json");
@@ -1430,6 +1467,20 @@ int main(int argc,char** argv){
             a.key(GLFW_KEY_I);a.key(GLFW_KEY_RIGHT_BRACKET);a.key(GLFW_KEY_RIGHT);
             if(a.auton_draft.steps.size()!=2||a.auton_draft.steps[1].action!="strafe"||a.auton_draft.steps[1].value<=.3)
               throw std::runtime_error("autonomous editor did not add and edit a step");
+            if(!sim.config().bodies.empty()){
+              const auto found=std::find_if(sim.config().bodies.begin(),sim.config().bodies.end(),
+                [](const vexsim::BodySpec& body){return !body.command.empty()&&(body.hold||body.actuator=="pneumatic");});
+              if(found!=sim.config().bodies.end()){
+                for(int press=0;press<2*int(sim.config().bodies.size())+12&&
+                    !(a.auton_draft.steps[1].action=="joint"&&a.auton_draft.steps[1].joint==found->command);++press)
+                  a.key(GLFW_KEY_RIGHT_BRACKET);
+                if(a.auton_draft.steps[1].action!="joint"||a.auton_draft.steps[1].joint!=found->command)
+                  throw std::runtime_error("imported joint is missing from the autonomous editor");
+                a.key(GLFW_KEY_RIGHT);
+                vexsim::AutonRunner checked(a.auton_draft,sim.state(),&sim.config());
+                (void)checked;
+              }
+            }
             a.key(GLFW_KEY_F7);
             if(a.auton_editor_open)throw std::runtime_error("F7 did not close the routine editor");
             a.auton_program=std::move(prior);

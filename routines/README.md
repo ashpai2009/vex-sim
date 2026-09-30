@@ -28,6 +28,10 @@ Use **Up/Down** to select a step, **I** to insert, **Delete** to remove, and
 **T/U** add or subtract 0.5 seconds from its timeout, **G/J** add or subtract
 10% power, **L** selects a
 Loader for a `load` step, and **C** cycles its Pin, Cup and Cup+Pin payload.
+On an imported robot, the bracket keys also list each driven body's `joint`
+pose and `motor` effort under its configured command name. **Left/Right** move
+hinge targets by 5 degrees, slide targets by 25 mm, and motor effort by 25%;
+pneumatic targets switch between the two end stops.
 **H** captures the robot's current pose as the routine's start; **K** clears it. **F7** or
 **Escape** closes the editor. A save or run with invalid values reports the
 validation error on screen, leaving the previous saved routine intact.
