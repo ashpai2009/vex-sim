@@ -5,7 +5,7 @@
 
 int main(int argc,char** argv){
   try{
-    if(argc!=3)throw std::runtime_error("expected profile and compiled plug-in");
+    if(argc!=5)throw std::runtime_error("expected profile and three compiled plug-ins");
     auto profile=vexsim::load_config(argv[1]);
     vexsim::Simulation sim(profile);
     vexsim::ExternalAuton plugin(argv[2],sim.config());
@@ -25,6 +25,15 @@ int main(int argc,char** argv){
     plugin.reset(sim.state());
     if(!plugin.advance(sim.state(),ticks*sim.config().timestep_s))
       throw std::runtime_error("plug-in did not restart at its new pose");
+    bool rejected=false;
+    try{vexsim::ExternalAuton old(argv[3],sim.config());(void)old;}
+    catch(const std::exception&){rejected=true;}
+    if(!rejected)throw std::runtime_error("plug-in built for an old ABI was accepted");
+    vexsim::ExternalAuton invalid(argv[4],sim.config());invalid.reset(sim.state());
+    rejected=false;
+    try{(void)invalid.advance(sim.state(),ticks*sim.config().timestep_s);}
+    catch(const std::exception&){rejected=true;}
+    if(!rejected)throw std::runtime_error("out-of-range motor effort was accepted");
     std::cout<<"PASS: compiled team C++ library drove the simulated robot and reset cleanly\n";
     return 0;
   }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}

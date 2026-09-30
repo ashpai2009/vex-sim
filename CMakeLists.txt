@@ -103,10 +103,16 @@ if(BUILD_TESTING)
   target_include_directories(sample-auton-plugin PRIVATE include)
   add_library(arm-auton-plugin MODULE tests/fixtures/arm_auton_plugin.cpp)
   target_include_directories(arm-auton-plugin PRIVATE include)
+  add_library(old-abi-auton-plugin MODULE tests/fixtures/invalid_auton_plugin.cpp)
+  target_include_directories(old-abi-auton-plugin PRIVATE include)
+  target_compile_definitions(old-abi-auton-plugin PRIVATE VEXSIM_TEST_OLD_ABI)
+  add_library(invalid-command-auton-plugin MODULE tests/fixtures/invalid_auton_plugin.cpp)
+  target_include_directories(invalid-command-auton-plugin PRIVATE include)
   add_executable(external-auton-tests tests/external_auton_tests.cpp)
   target_link_libraries(external-auton-tests PRIVATE vexsim_core)
   add_test(NAME external-auton COMMAND external-auton-tests
-    "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json" "$<TARGET_FILE:sample-auton-plugin>")
+    "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json" "$<TARGET_FILE:sample-auton-plugin>"
+    "$<TARGET_FILE:old-abi-auton-plugin>" "$<TARGET_FILE:invalid-command-auton-plugin>")
   add_test(NAME auton-plugin-headless COMMAND vex-sim-headless
     "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json" auton-plugin "$<TARGET_FILE:sample-auton-plugin>" 5)
   add_test(NAME auton-plugin-mechanism COMMAND vex-sim-headless
