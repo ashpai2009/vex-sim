@@ -1070,10 +1070,14 @@ int main(int argc,char** argv){
           card({ui_width-304,ui_height-344,286,128},loading,{.18f,.55f,.98f});
         }
         const bool focused=glfwGetWindowAttrib(r.window,GLFW_FOCUSED);
+        const std::string placements=sim.config().has_field?
+          std::string(a.session_mode==App::SessionMode::Skills?"Skills":
+                      a.session_mode==App::SessionMode::Auton?"Auton":"Free practice")+
+            " placements "+std::to_string(s.field.scored):"No field loaded";
         std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [F7] AUTON EDITOR   [O] CAMERA: %s   [P] PAUSE\n%s  |  %s  |  %s%s%s",
           a.view_name(),
           focused?"Click / drag to look around":"Click simulator window to drive",a.native_resolution?"Native scene resolution":a.lighting==2?"Studio reflections":a.lighting==1?"Studio shadows":"Fast lighting",
-          (sim.config().has_field?(std::string("Practice placements ")+std::to_string(s.field.scored)):"No field loaded").c_str(),
+          placements.c_str(),
           now<a.notice_until?"\n":"",now<a.notice_until?a.notice.c_str():"");
         card({18,18,std::min(ui_width-36,820),now<a.notice_until?82:56},footer,{.96f,.69f,.13f});
         if(a.show_help) {
@@ -1152,7 +1156,7 @@ int main(int argc,char** argv){
             "Drag to look, right-drag to pan, scroll to zoom\n\n"
             "[P/Space] Pause  [N] Step  [R] Reset\n"
             "[B] Brake/coast  [F2] Input source\n"
-            "[F3] Lighting  [F5] Resolution\n"
+            "[F3] Lighting: fast mode improves speed  [F5] Resolution\n"
             "[F4] Telemetry  [F7] Autonomous editor\n"
             "[Y] Run or stop a loaded routine  [V] Colliders\n\n"
             "Joint masses and contact values may be estimates.");
