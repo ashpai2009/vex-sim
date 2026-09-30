@@ -352,7 +352,13 @@ struct App {
   void confirm_start(){
     try{
       const auto pose=selected_start();
+      const auto previous=sim.state();
       sim.place_robot(pose.x_m,pose.y_m,pose.heading_deg);
+      const auto conflict=sim.start_contact_violation();
+      if(!conflict.empty()){
+        sim.place_robot(previous.x_m,previous.y_m,previous.heading_rad*180/vexsim::pi);
+        throw std::runtime_error("robot touches "+conflict+"; choose another wall point or heading");
+      }
       if(session_mode==SessionMode::Auton){
         key(GLFW_KEY_F7);
         auton_draft.start={true,pose.x_m,pose.y_m,pose.heading_deg};

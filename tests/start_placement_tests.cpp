@@ -54,6 +54,17 @@ int main(int argc,char** argv){
       if(c.has_field&&c.field.game=="Override"){
         require(allowed_skills_quadrant(c,StartQuadrant::Southwest),"red Skills start was refused");
         require(!allowed_skills_quadrant(c,StartQuadrant::Northeast),"opposite Skills start was accepted");
+        const auto clear=place_on_start_wall(c,StartQuadrant::Southwest,StartWall::South,.5,0);
+        sim.place_robot(clear.x_m,clear.y_m,clear.heading_deg);
+        require(sim.start_contact_violation().empty(),"default red wall start touches a field object");
+        bool found_blocked=false;
+        for(int step=0;step<=40;++step){
+          const auto near_loader=place_on_start_wall(c,StartQuadrant::Southwest,
+                                                     StartWall::West,step/40.,0);
+          sim.place_robot(near_loader.x_m,near_loader.y_m,near_loader.heading_deg);
+          if(!sim.start_contact_violation().empty()){found_blocked=true;break;}
+        }
+        require(found_blocked,"field contact audit missed every blocked wall start");
       }
     }
     std::cout<<"PASS: projected footprint touches each chosen wall, stays in its quadrant and places in physics\n";

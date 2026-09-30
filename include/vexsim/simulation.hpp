@@ -158,6 +158,10 @@ class Simulation {
   // their current state, so this is a placement and not a reset. Throws if the
   // pose puts any part of the robot outside the perimeter.
   void place_robot(double x_m, double y_m, double heading_deg);
+  // Names the first field object physically touching the robot at its current
+  // pose. Floor and perimeter contact are legal; Goals, Loaders, Toggles and
+  // Scoring Objects are not legal start contacts under Override SG1.
+  std::string start_contact_violation() const;
  private:
   Config config_;
   std::unique_ptr<mjThreadPool, decltype(&mju_threadPoolDestroy)> thread_pool_{nullptr,mju_threadPoolDestroy};

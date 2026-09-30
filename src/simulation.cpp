@@ -337,6 +337,25 @@ void Simulation::place_robot(double x_m, double y_m, double heading_deg) {
   mj_forward(model_.get(),data_.get());
   tare_encoders();
 }
+std::string Simulation::start_contact_violation() const {
+  const auto robot_body=[&](int id){
+    while(id>0){if(id==chassis_)return true;id=model_->body_parentid[id];}
+    return false;
+  };
+  for(int i=0;i<data_->ncon;++i){
+    const auto& contact=data_->contact[i];
+    if(contact.dist>0)continue;
+    const int body1=model_->geom_bodyid[contact.geom1];
+    const int body2=model_->geom_bodyid[contact.geom2];
+    const bool first=robot_body(body1),second=robot_body(body2);
+    if(first==second)continue;
+    const int other=first?body2:body1;
+    if(other==0)continue; // the tile floor and perimeter are world geoms.
+    const char* name=mj_id2name(model_.get(),mjOBJ_BODY,other);
+    return name?name:"unnamed field object";
+  }
+  return {};
+}
 void Simulation::reset() {
   mj_resetData(model_.get(), data_.get());
   ticks_ = 0; wheels_.assign(wheels_.size(), {}); std::fill(loads_.begin(), loads_.end(), 0.); std::fill(voltages_.begin(), voltages_.end(), 0.); brake_ = config_.brake; mechanisms_ = {}; lift_target_m_ = 0; profile_ = {};
