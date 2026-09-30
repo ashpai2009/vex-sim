@@ -103,6 +103,31 @@ int main(int argc,char** argv){
       require(rejected,"a shared hinge/slide command has ambiguous pose units");
     });
 
+    test("routines reject built-in controls absent from the selected robot",[&]{
+      const auto here=std::filesystem::path(argv[1]).parent_path().parent_path().parent_path();
+      auto imported=load_config(here/"tests/profiles/arm.json");
+      State state;
+      auto refuses=[&](const Config& config,const std::string& step,const std::string& reason){
+        const auto program=parse_auton("{\"schema_version\":1,\"name\":\"profile check\",\"steps\":["+step+"]}","capability fixture");
+        std::string message;
+        try{AutonRunner runner(program,state,&config);(void)runner;}
+        catch(const std::exception& e){message=e.what();}
+        require(message.find(reason)!=std::string::npos,"expected '"+reason+"' but got '"+message+"'");
+      };
+      refuses(imported,R"({"action":"lift","value":0.1})","built-in lift");
+      refuses(imported,R"({"action":"claw","value":0})","built-in claw");
+      refuses(imported,R"({"action":"intake","value":1})","built-in intake");
+      refuses(imported,R"({"action":"collect"})","built-in claw pickup");
+      refuses(imported,R"({"action":"score"})","built-in claw and a field");
+      refuses(imported,R"({"action":"load"})","Override Match Loaders");
+      imported.drivetrain_type="tank";
+      refuses(imported,R"({"action":"strafe","value":0.2})","cannot strafe a tank");
+      const auto actual=std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json";
+      const auto competition=load_config(actual,true);
+      refuses(competition,R"({"action":"lift","value":1.0})","exceeds this lift's measured travel");
+      refuses(competition,R"({"action":"claw","value":90})","exceeds this claw's measured travel");
+    });
+
     test("a bad routine is refused with the file and the reason",[&]{
       auto rejects=[&](const std::string& text,const std::string& expected){
         std::string error;

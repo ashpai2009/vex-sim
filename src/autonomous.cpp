@@ -184,6 +184,34 @@ AutonRunner::AutonRunner(const AutonProgram& program, const State& start, const 
   body_indices_.resize(program_.steps.size());
   for(size_t i=0;i<program_.steps.size();++i){
     const auto& step=program_.steps[i];
+    if(profile_){
+      const auto where="step "+std::to_string(i+1)+" ("+step.action+")";
+      if(step.action=="strafe"&&profile_->drivetrain_type=="tank"&&std::abs(step.value)>step.tolerance)
+        throw std::runtime_error(where+" cannot strafe a tank drivetrain");
+      if(step.action=="lift"){
+        if(!profile_->lift.enabled)throw std::runtime_error(where+
+          " needs the built-in lift; an imported lift uses action 'joint' and its command name");
+        if(step.value>profile_->lift.travel_m)throw std::runtime_error(where+" exceeds this lift's measured travel");
+      }
+      if(step.action=="claw"){
+        if(!profile_->claw.enabled)throw std::runtime_error(where+
+          " needs the built-in claw; an imported wrist uses action 'joint' and its command name");
+        if(step.value<profile_->claw.min_angle_deg||step.value>profile_->claw.max_angle_deg)
+          throw std::runtime_error(where+" exceeds this claw's measured travel");
+      }
+      if(step.action=="intake"&&profile_->rollers.empty())throw std::runtime_error(where+
+        " needs the built-in intake; an imported roller uses action 'motor' and its command name");
+      if(step.action=="collect"&&!profile_->claw.enabled)throw std::runtime_error(where+
+        " needs the built-in claw pickup; imported rollers use contact and a timed motor step");
+      if(step.action=="score"&&(!profile_->claw.enabled||!profile_->has_field))
+        throw std::runtime_error(where+" needs the built-in claw and a field with Goals");
+      if(step.action=="load"){
+        const auto loader=std::find_if(profile_->field.structures.begin(),profile_->field.structures.end(),
+          [](const auto& structure){return structure.shape=="override_loader";});
+        if(!profile_->has_field||loader==profile_->field.structures.end())
+          throw std::runtime_error(where+" needs a field with Override Match Loaders");
+      }
+    }
     if(step.action!="joint"&&step.action!="motor")continue;
     if(!profile_)throw std::runtime_error("step "+std::to_string(i+1)+" needs a robot profile for '"+step.joint+"'");
     std::string unit;

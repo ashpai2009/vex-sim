@@ -87,6 +87,10 @@ silently drive a different mechanism with a guessed name.
 If several matching bodies share one command (for example, mirrored arms), a
 pose step waits for **all** of them. They must use the same joint units; one
 degree target cannot also describe a sliding body's travel in metres.
+Built-in `lift`, `claw`, `intake`, `collect`, `score` and `load` steps require
+those mechanisms or field features in the selected profile. A tank robot also
+rejects nonzero `strafe` steps. A routine made for another robot reports this
+before it starts driving, instead of waiting through commands that cannot work.
 
 `load` takes `loader` (0..3, or -1 for the nearest) and chooses one of the three things
 a Loader can dispense: a bare Pin by default, a bare Cup with `"cups": true`, or a Pin
