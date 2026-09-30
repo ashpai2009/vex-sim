@@ -214,6 +214,9 @@ int main(int argc, char** argv) {
                    <<" deg; "<<s.field.scored<<" pieces scored\n";
           return 0;
         }
+        const auto load=plugin.load_request();
+        if(load.kind==3)sim.introduce_match_pair(load.loader);
+        else if(load.kind)sim.introduce_match_load(load.loader,load.kind==2);
         for(int tick=0;tick<ticks;++tick)sim.step(*command);
       }
       throw std::runtime_error("autonomous plug-in exceeded its "+std::to_string(limit)+" s limit");

@@ -7,7 +7,7 @@
 // and return normalized controls. Nothing in this header requires PROS/VEXcode.
 #include <stdint.h>
 
-#define VEXSIM_AUTON_ABI_VERSION 1
+#define VEXSIM_AUTON_ABI_VERSION 2
 #define VEXSIM_AUTON_MAX_WHEELS 8
 #define VEXSIM_AUTON_MAX_JOINTS 32
 #define VEXSIM_AUTON_MAX_ACTIONS 32
@@ -48,6 +48,9 @@ typedef struct vexsim_auton_command {
   int32_t wrist_pose;  // 0 keep, 1 perpendicular, 2 parallel, 3 match-load
   uint32_t action_count;
   vexsim_auton_action actions[VEXSIM_AUTON_MAX_ACTIONS];
+  // One requested Match Load this update: 0 none, 1 Pin, 2 Cup, 3 nested pair.
+  // With a load request, loader is the configured Override Loader index 0..3.
+  int32_t load_kind, load_loader;
 } vexsim_auton_command;
 
 #ifdef __cplusplus

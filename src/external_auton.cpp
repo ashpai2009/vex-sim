@@ -59,6 +59,7 @@ void ExternalAuton::reset(const State& state){
   const auto frame=sensor_frame(state);
   if(reset_(&frame)!=0)throw std::runtime_error("autonomous plug-in reset failed");
   running_=true;
+  load_request_={};
 }
 std::optional<Command> ExternalAuton::advance(const State& state,double dt_s){
   if(!running_)return std::nullopt;
@@ -66,13 +67,19 @@ std::optional<Command> ExternalAuton::advance(const State& state,double dt_s){
   const auto frame=sensor_frame(state);
   vexsim_auton_command out{};
   const int status=step_(&frame,dt_s,&out);
-  if(status==0){running_=false;return std::nullopt;}
+  if(status==0){running_=false;load_request_={};return std::nullopt;}
   if(status!=1)throw std::runtime_error("autonomous plug-in step failed with code "+std::to_string(status));
   effort(out.forward,"forward");effort(out.strafe,"strafe");effort(out.turn,"turn");
   effort(out.lift,"lift");effort(out.claw,"claw");effort(out.intake,"intake");
   effort(out.gripper,"gripper");effort(out.toggle_roller,"toggle roller");
   if(out.wrist_pose<0||out.wrist_pose>3)throw std::runtime_error("autonomous plug-in returned invalid wrist pose");
   if(out.action_count>VEXSIM_AUTON_MAX_ACTIONS)throw std::runtime_error("autonomous plug-in returned too many actions");
+  if(out.load_kind<0||out.load_kind>3||
+     (out.load_kind!=0&&(out.load_loader<0||out.load_loader>3)))
+    throw std::runtime_error("autonomous plug-in returned invalid Match Load request");
+  if(out.load_kind!=0&&!profile_.has_field)
+    throw std::runtime_error("autonomous plug-in requested a Match Load without a field");
+  load_request_={out.load_kind,out.load_loader};
   Command command{};
   command.forward=out.forward;command.strafe=out.strafe;command.turn=out.turn;
   command.lift=out.lift;command.claw=out.claw;command.intake=out.intake;

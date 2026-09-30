@@ -1120,7 +1120,12 @@ int main(int argc,char** argv){
           const double dt=std::clamp(sim_time-a.plugin_last_time_s,1e-4,.1);
           a.plugin_last_time_s=sim_time;
           const auto next=a.external_auton->advance(sim.state(),dt);
-          if(next)command=*next;
+          if(next){
+            command=*next;
+            const auto load=a.external_auton->load_request();
+            if(load.kind==3)sim.introduce_match_pair(load.loader);
+            else if(load.kind)sim.introduce_match_load(load.loader,load.kind==2);
+          }
           else{a.plugin_running=false;plugin_finished=true;command={};a.notice="Autonomous plug-in finished";
                a.notice_until=now+5;}
         }catch(const std::exception& e){
