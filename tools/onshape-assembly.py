@@ -199,7 +199,7 @@ def load_gltf(directory):
     """(document, binary buffers) from an exported .glb, or a .gltf with its buffers."""
     import base64
     directory = Path(directory)
-    glb = next(iter(sorted(directory.glob('*.glb'))), None)
+    glb = next(iter(sorted(directory.rglob('*.glb'))), None)
     if glb is not None:
         data = glb.read_bytes()
         if data[:4] != b'glTF':
@@ -215,7 +215,7 @@ def load_gltf(directory):
             at += 8 + length
         buffers = [binary] + [b''] * (len(document.get('buffers', [])) - 1)
         return document, buffers
-    gltf = next(iter(sorted(directory.glob('*.gltf'))), None)
+    gltf = next(iter(sorted(directory.rglob('*.gltf'))), None)
     if gltf is None:
         raise ValueError('no .glb or .gltf file in the export folder')
     document = json.loads(gltf.read_text())
@@ -225,7 +225,13 @@ def load_gltf(directory):
         if uri.startswith('data:'):
             buffers.append(base64.b64decode(uri.split(',', 1)[1]))
         else:
-            buffers.append((directory / Path(uri).name).read_bytes())
+            from urllib.parse import unquote, urlparse
+            decoded = unquote(uri)
+            location = urlparse(decoded)
+            path = Path(decoded)
+            if location.scheme or path.is_absolute() or '..' in path.parts:
+                raise ValueError(f'unsafe external glTF buffer reference: {uri}')
+            buffers.append((gltf.parent / path).read_bytes())
     return document, buffers
 
 

@@ -31,8 +31,10 @@ import datetime
 import hashlib
 import io
 import json
+import shutil
 import re
 import sys
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -101,20 +103,54 @@ def needs_variables(feature_lists):
 
 
 def save_export(data, directory):
-    """The glTF export arrives as .glb, .gltf or a zip of either; keep it as it came."""
-    directory.mkdir(parents=True, exist_ok=True)
-    for old in directory.iterdir():
-        old.unlink()
-    if data[:4] == b'glTF':
-        (directory / 'assembly.glb').write_bytes(data)
-    elif data[:2] == b'PK':
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            for name in archive.namelist():
-                if name.endswith('/'):
-                    continue
-                (directory / Path(name).name).write_bytes(archive.read(name))
-    else:
-        (directory / 'assembly.gltf').write_bytes(data)
+    """Stage a complete export before replacing the last usable offline snapshot."""
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    staged = Path(tempfile.mkdtemp(prefix='.onshape-export-', dir=directory.parent))
+    backup = directory.with_name(directory.name + '.previous')
+    try:
+        if data[:4] == b'glTF':
+            (staged / 'assembly.glb').write_bytes(data)
+        elif data[:2] == b'PK':
+            try:
+                with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                    seen = set()
+                    for member in archive.infolist():
+                        if member.is_dir():
+                            continue
+                        path = Path(member.filename)
+                        if path.is_absolute() or '..' in path.parts or path in seen:
+                            raise OnshapeError(f'unsafe or duplicate file in Onshape export: {member.filename}')
+                        seen.add(path)
+                        output = staged / path
+                        output.parent.mkdir(parents=True, exist_ok=True)
+                        output.write_bytes(archive.read(member))
+            except zipfile.BadZipFile as error:
+                raise OnshapeError(f'Onshape returned a damaged export archive: {error}')
+        else:
+            try:
+                document = json.loads(data)
+                if document.get('asset', {}).get('version') != '2.0':
+                    raise ValueError('missing glTF 2.0 asset header')
+            except (ValueError, TypeError) as error:
+                raise OnshapeError(f'Onshape returned an unrecognized geometry export: {error}')
+            (staged / 'assembly.gltf').write_bytes(data)
+        if not any(p.suffix.lower() in ('.glb', '.gltf') for p in staged.rglob('*') if p.is_file()):
+            raise OnshapeError('Onshape export archive has no glTF geometry')
+        if backup.exists():
+            raise OnshapeError(f'prior export backup still exists at {backup}; preserve or remove it first')
+        if directory.exists():
+            directory.rename(backup)
+        try:
+            staged.rename(directory)
+        except OSError:
+            if backup.exists():
+                backup.rename(directory)
+            raise
+        if backup.exists():
+            shutil.rmtree(backup)
+    finally:
+        if staged.exists():
+            shutil.rmtree(staged)
 
 
 def reusable_snapshot(record, target, configuration, geometry, out):
@@ -129,7 +165,8 @@ def reusable_snapshot(record, target, configuration, geometry, out):
         return False
     if geometry == 'gltf':
         export = out / 'export'
-        return export.is_dir() and any(p.is_file() for p in export.iterdir())
+        return export.is_dir() and any(p.suffix.lower() in ('.glb', '.gltf')
+                                       for p in export.rglob('*') if p.is_file())
     parts = out / 'parts'
     return parts.is_dir() and len(list(parts.glob('*.stl'))) >= record.get('distinct_parts', 1)
 

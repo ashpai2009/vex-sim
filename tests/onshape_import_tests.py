@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -189,6 +190,36 @@ def program_project(work):
     check(len(explicit) == 2 and len({str(relative) for _, relative in explicit}) == 2,
           'two explicitly supplied main.cpp files cannot overwrite each other')
     check(len(source([main], work)) == 3, 'a file named twice is parsed only once')
+
+
+def export_archive(work):
+    fetch = load_tool('fetch-onshape')
+    assembly = load_tool('onshape-assembly')
+    output = work / 'export'
+    document = {'asset': {'version': '2.0'}, 'buffers': [{'uri': 'data/mesh.bin', 'byteLength': 4}]}
+    archive_data = io.BytesIO()
+    with zipfile.ZipFile(archive_data, 'w') as archive:
+        archive.writestr('model/robot.gltf', json.dumps(document))
+        archive.writestr('model/data/mesh.bin', b'ABCD')
+    fetch.save_export(archive_data.getvalue(), output)
+    loaded, buffers = assembly.load_gltf(output)
+    check(loaded['asset']['version'] == '2.0' and buffers == [b'ABCD'],
+          'a nested glTF archive keeps its relative binary buffer paths')
+    try:
+        fetch.save_export(b'not geometry', output)
+        check(False, 'a damaged replacement cannot erase the last complete CAD export')
+    except fetch.OnshapeError:
+        check((output / 'model' / 'robot.gltf').exists(),
+              'a damaged replacement cannot erase the last complete CAD export')
+    bad = io.BytesIO()
+    with zipfile.ZipFile(bad, 'w') as archive:
+        archive.writestr('../outside.glb', b'glTF')
+    try:
+        fetch.save_export(bad.getvalue(), output)
+        check(False, 'an export archive cannot write outside the snapshot folder')
+    except fetch.OnshapeError:
+        check(not (work / 'outside.glb').exists(),
+              'an export archive cannot write outside the snapshot folder')
 
 
 class FakeOnshape:
@@ -364,6 +395,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='vexsim-onshape-client-') as client_dir:
         client_security(Path(client_dir))
         program_project(Path(client_dir) / 'project')
+        export_archive(Path(client_dir) / 'geometry')
     program_parser()
     work = Path(tempfile.mkdtemp(prefix='vexsim-onshape-'))
     try:

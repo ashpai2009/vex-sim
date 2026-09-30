@@ -76,6 +76,10 @@ assembly (the import checks every moving mate lands on its parts), `--per-part` 
 back to one mesh call per distinct part -- hundreds for a VEX robot, so only on request.
 
 Everything fetched is kept in `robots/myteam/onshape/`.
+Keep a backup of that folder if you want to rebuild from the same CAD state years
+later without using the API. It is ignored by Git because assemblies may be large or
+private. A failed or damaged glTF download leaves the previous complete export in
+place; nested glTF archives keep their buffer paths.
 
 ## What the CAD needs (the checklist for whoever is building it)
 
