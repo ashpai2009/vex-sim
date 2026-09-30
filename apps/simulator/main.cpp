@@ -185,9 +185,23 @@ struct App {
     for(const auto& body:sim.config().bodies)if(!body.command.empty()){
       const auto already=[&](const char* action){return std::any_of(actions.begin(),actions.end(),
         [&](const Choice& choice){return choice.action==action&&choice.joint==body.command;});};
-      if((body.hold||body.actuator=="pneumatic")&&!already("joint"))
-        actions.push_back({"joint",body.command,body.start});
-      if(body.actuator=="motor"&&!already("motor"))actions.push_back({"motor",body.command,1});
+      if(already("joint")||already("motor"))continue;
+      bool pose=true,motor=true;double low=body.min,high=body.max;
+      const vexsim::BodySpec* pneumatic=nullptr;
+      for(const auto& peer:sim.config().bodies)if(peer.command==body.command){
+        low=std::max(low,peer.min);high=std::min(high,peer.max);
+        if(peer.joint!=body.joint||(!peer.hold&&peer.actuator!="pneumatic"))pose=false;
+        if(peer.actuator!="motor")motor=false;
+        if(peer.actuator=="pneumatic"){
+          if(pneumatic&&(peer.min!=pneumatic->min||peer.max!=pneumatic->max))pose=false;
+          pneumatic=&peer;
+        }
+      }
+      if(low>high)pose=false;
+      if(pneumatic&&(pneumatic->min<low||pneumatic->max>high))pose=false;
+      if(pose)actions.push_back({"joint",body.command,
+        pneumatic?pneumatic->min:std::clamp(body.start,low,high)});
+      if(motor)actions.push_back({"motor",body.command,1});
     }
     actions.push_back({"wait","",0});
     auto& step=auton_draft.steps[auton_selected];
@@ -202,7 +216,13 @@ struct App {
       return;
     }
     if(key==GLFW_KEY_T||key==GLFW_KEY_U){step.timeout_s=std::clamp(step.timeout_s+(key==GLFW_KEY_T?.5:-.5),.5,30.);return;}
-    if(key==GLFW_KEY_G||key==GLFW_KEY_J){step.power=std::clamp(step.power+(key==GLFW_KEY_G?.1:-.1),.1,1.);return;}
+    if(key==GLFW_KEY_G||key==GLFW_KEY_J){
+      if(step.action=="drive"||step.action=="strafe"||step.action=="turn"||
+         step.action=="collect"||step.action=="score")
+        step.power=std::clamp(step.power+(key==GLFW_KEY_G?.1:-.1),.1,1.);
+      else say("This action uses its target value, not the Power setting");
+      return;
+    }
     if(key==GLFW_KEY_L&&step.action=="load"){step.loader=step.loader>=3?-1:step.loader+1;return;}
     if(key==GLFW_KEY_C&&step.action=="load"){
       if(step.pair){step.pair=false;step.cups=false;}
@@ -225,8 +245,14 @@ struct App {
         if(step.action=="lift")step.value=std::clamp(step.value,0.,1.5);
         if(step.action=="intake"||step.action=="motor")step.value=std::clamp(step.value,-1.,1.);
         if(step.action=="joint"&&body!=sim.config().bodies.end()){
-          step.value=std::clamp(step.value,body->min,body->max);
-          if(body->actuator=="pneumatic")step.value=direction>0?body->max:body->min;
+          double low=body->min,high=body->max;
+          const vexsim::BodySpec* pneumatic=nullptr;
+          for(const auto& peer:sim.config().bodies)if(peer.command==step.joint){
+            low=std::max(low,peer.min);high=std::min(high,peer.max);
+            if(peer.actuator=="pneumatic")pneumatic=&peer;
+          }
+          step.value=pneumatic?(direction>0?pneumatic->max:pneumatic->min):
+            std::clamp(step.value,low,high);
         }
       }
     }
@@ -1507,7 +1533,12 @@ int main(int argc,char** argv){
                   a.key(GLFW_KEY_RIGHT_BRACKET);
                 if(a.auton_draft.steps[1].action!="joint"||a.auton_draft.steps[1].joint!=found->command)
                   throw std::runtime_error("imported joint is missing from the autonomous editor");
-                a.key(GLFW_KEY_RIGHT);
+                for(int press=0;press<80;++press)a.key(GLFW_KEY_RIGHT);
+                double shared_max=found->max;
+                for(const auto& peer:sim.config().bodies)if(peer.command==found->command)
+                  shared_max=std::min(shared_max,peer.max);
+                if(a.auton_draft.steps[1].value>shared_max+1e-9)
+                  throw std::runtime_error("autonomous editor offered a target outside a paired joint's travel");
                 vexsim::AutonRunner checked(a.auton_draft,sim.state(),&sim.config());
                 (void)checked;
               }
