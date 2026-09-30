@@ -6,8 +6,15 @@
 namespace vexsim {
 namespace {
 constexpr double pi = 3.14159265358979323846;
-bool west(StartQuadrant q) { return q==StartQuadrant::Northwest||q==StartQuadrant::Southwest; }
-bool north(StartQuadrant q) { return q==StartQuadrant::Northwest||q==StartQuadrant::Northeast; }
+StartWall quadrant_wall(StartQuadrant q) {
+  switch(q){
+    case StartQuadrant::R1:return StartWall::West;
+    case StartQuadrant::R2:return StartWall::South;
+    case StartQuadrant::B1:return StartWall::East;
+    case StartQuadrant::B2:return StartWall::North;
+  }
+  throw std::runtime_error("unknown start quadrant");
+}
 }
 StartFootprint start_footprint(const Config& c, double heading_deg) {
   if(!std::isfinite(heading_deg))throw std::runtime_error("start heading must be finite");
@@ -46,29 +53,35 @@ WallStartPose place_on_start_wall(const Config& c, StartQuadrant q, StartWall wa
                                   double fraction, double heading_deg) {
   if(!std::isfinite(fraction)||fraction<0||fraction>1)
     throw std::runtime_error("wall start position must be between 0 and 1");
-  if((wall==StartWall::West&&!west(q))||(wall==StartWall::East&&west(q))||
-     (wall==StartWall::North&&!north(q))||(wall==StartWall::South&&north(q)))
+  if(wall!=quadrant_wall(q))
     throw std::runtime_error("selected wall is outside the chosen quadrant");
   const auto f=start_footprint(c,heading_deg);
   const double half=c.field_side_m/2;
-  const double x_low=(west(q)?-half:0)-f.min_x,x_high=(west(q)?0:half)-f.max_x;
-  const double y_low=(north(q)?0:-half)-f.min_y,y_high=(north(q)?half:0)-f.max_y;
-  if(x_low>x_high+1e-9||y_low>y_high+1e-9)
-    throw std::runtime_error("robot footprint does not fit inside this quadrant");
   WallStartPose p;
   p.quadrant=q;p.wall=wall;p.heading_deg=heading_deg;
-  p.x_m=x_low+(x_high-x_low)*fraction;
-  p.y_m=y_low+(y_high-y_low)*fraction;
-  if(wall==StartWall::West)p.x_m=x_low;
-  if(wall==StartWall::East)p.x_m=x_high;
-  if(wall==StartWall::South)p.y_m=y_low;
-  if(wall==StartWall::North)p.y_m=y_high;
+  double low,high;
+  if(wall==StartWall::West||wall==StartWall::East){
+    p.x_m=wall==StartWall::West?-half-f.min_x:half-f.max_x;
+    // West is x <= -|y|, east is x >= |y|. Check the entire projected
+    // footprint, not just its centre, against both diagonal borders.
+    const double reach=wall==StartWall::West?-(p.x_m+f.max_x):p.x_m+f.min_x;
+    low=-reach-f.min_y;high=reach-f.max_y;
+  }else{
+    p.y_m=wall==StartWall::South?-half-f.min_y:half-f.max_y;
+    // South is y <= -|x|, north is y >= |x|.
+    const double reach=wall==StartWall::South?-(p.y_m+f.max_y):p.y_m+f.min_y;
+    low=-reach-f.min_x;high=reach-f.max_x;
+  }
+  if(low>high+1e-9)
+    throw std::runtime_error("robot footprint does not fit inside this quadrant");
+  if(wall==StartWall::West||wall==StartWall::East)p.y_m=low+(high-low)*fraction;
+  else p.x_m=low+(high-low)*fraction;
   return p;
 }
 bool allowed_skills_quadrant(const Config& c, StartQuadrant q) {
   if(!c.has_field||c.field.game!="Override")return true;
-  // Override RSC2 starts beside the selected Alliance Station. The tracked
-  // Override layout places the red station southwest and blue northeast.
-  return q==(c.field.skills_alliance=="blue"?StartQuadrant::Northeast:StartQuadrant::Southwest);
+  // Override RSC2 starts beside the selected Alliance Station: red on the
+  // physical west wall, blue on the physical east wall.
+  return q==(c.field.skills_alliance=="blue"?StartQuadrant::B1:StartQuadrant::R1);
 }
 }

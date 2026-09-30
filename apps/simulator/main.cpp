@@ -75,8 +75,8 @@ struct App {
   SessionMode session_mode{SessionMode::Practice};
   enum class SetupStage { Mode, Quadrant, Position, Heading };
   SetupStage setup_stage{SetupStage::Mode};
-  vexsim::StartQuadrant start_quadrant{vexsim::StartQuadrant::Southwest};
-  vexsim::StartWall start_wall{vexsim::StartWall::South};
+  vexsim::StartQuadrant start_quadrant{vexsim::StartQuadrant::R1};
+  vexsim::StartWall start_wall{vexsim::StartWall::West};
   double start_fraction{.5},start_heading_deg{};
   // Driver skills: the clock starts on the first driver input and stops the robot at zero.
   bool skills{}, skills_running{}, skills_done{}, show_help{}, show_telemetry{};
@@ -332,10 +332,13 @@ struct App {
       notice_until=glfwGetTime()+4;return;
     }
     start_quadrant=quadrant;
-    start_wall=(quadrant==vexsim::StartQuadrant::Northwest||
-                quadrant==vexsim::StartQuadrant::Northeast)?vexsim::StartWall::North:vexsim::StartWall::South;
-    start_fraction=.5;
-    start_heading_deg=start_wall==vexsim::StartWall::North?180:0;
+    start_wall=quadrant==vexsim::StartQuadrant::R1?vexsim::StartWall::West:
+      quadrant==vexsim::StartQuadrant::R2?vexsim::StartWall::South:
+      quadrant==vexsim::StartQuadrant::B1?vexsim::StartWall::East:vexsim::StartWall::North;
+    start_fraction=.1;
+    start_heading_deg=start_wall==vexsim::StartWall::West?-90:
+      start_wall==vexsim::StartWall::East?90:
+      start_wall==vexsim::StartWall::North?180:0;
     setup_stage=SetupStage::Position;
   }
   void choose_wall_position(vexsim::StartWall wall,double fraction){
@@ -381,7 +384,8 @@ struct App {
     if(ready_screen){
       if(setup_stage==SetupStage::Mode){choose_mode(session_mode);return;}
       if(setup_stage==SetupStage::Quadrant){
-        choose_quadrant(session_mode==SessionMode::Skills?vexsim::StartQuadrant::Southwest:start_quadrant);return;
+        choose_quadrant(session_mode==SessionMode::Skills?
+          (sim.config().field.skills_alliance=="blue"?vexsim::StartQuadrant::B1:vexsim::StartQuadrant::R1):start_quadrant);return;
       }
       if(setup_stage==SetupStage::Position){setup_stage=SetupStage::Heading;return;}
       confirm_start();return;
@@ -408,22 +412,13 @@ struct App {
         begin_selected();return;
       }
       if(setup_stage==SetupStage::Quadrant&&key>=GLFW_KEY_1&&key<=GLFW_KEY_4){
-        choose_quadrant(std::array<vexsim::StartQuadrant,4>{vexsim::StartQuadrant::Northwest,
-          vexsim::StartQuadrant::Northeast,vexsim::StartQuadrant::Southwest,
-          vexsim::StartQuadrant::Southeast}[key-GLFW_KEY_1]);return;
+        choose_quadrant(std::array<vexsim::StartQuadrant,4>{vexsim::StartQuadrant::R1,
+          vexsim::StartQuadrant::R2,vexsim::StartQuadrant::B1,
+          vexsim::StartQuadrant::B2}[key-GLFW_KEY_1]);return;
       }
       if(setup_stage==SetupStage::Position){
         if(key==GLFW_KEY_LEFT||key==GLFW_KEY_RIGHT)
           start_fraction=std::clamp(start_fraction+(key==GLFW_KEY_RIGHT?.05:-.05),0.,1.);
-        if(key==GLFW_KEY_UP||key==GLFW_KEY_DOWN){
-          const bool north=start_quadrant==vexsim::StartQuadrant::Northwest||
-                           start_quadrant==vexsim::StartQuadrant::Northeast;
-          const bool west=start_quadrant==vexsim::StartQuadrant::Northwest||
-                          start_quadrant==vexsim::StartQuadrant::Southwest;
-          start_wall=(start_wall==vexsim::StartWall::North||start_wall==vexsim::StartWall::South)?
-            (west?vexsim::StartWall::West:vexsim::StartWall::East):
-            (north?vexsim::StartWall::North:vexsim::StartWall::South);
-        }
         return;
       }
       if(setup_stage==SetupStage::Heading){
@@ -698,26 +693,24 @@ void menu_click_callback(GLFWwindow* window,int button,int action,int){
     const double u=std::clamp((x-map.left)/map.width,0.,1.);
     const double v=std::clamp((y-map.bottom)/map.height,0.,1.);
     if(a.setup_stage==App::SetupStage::Quadrant){
-      a.choose_quadrant(v>=.5?(u<.5?vexsim::StartQuadrant::Northwest:vexsim::StartQuadrant::Northeast):
-                              (u<.5?vexsim::StartQuadrant::Southwest:vexsim::StartQuadrant::Southeast));
+      const double dx=u-.5,dy=v-.5;
+      if(std::abs(dx)+std::abs(dy)<.16){
+        a.notice="Midfield is between the four start quadrants";
+        a.notice_until=glfwGetTime()+3;return;
+      }
+      a.choose_quadrant(std::abs(dx)>std::abs(dy)?
+        (dx>0?vexsim::StartQuadrant::R2:vexsim::StartQuadrant::B2):
+        (dy>0?vexsim::StartQuadrant::B1:vexsim::StartQuadrant::R1));
     }else if(a.setup_stage==App::SetupStage::Position){
-      const bool west=a.start_quadrant==vexsim::StartQuadrant::Northwest||
-                      a.start_quadrant==vexsim::StartQuadrant::Southwest;
-      const bool north=a.start_quadrant==vexsim::StartQuadrant::Northwest||
-                       a.start_quadrant==vexsim::StartQuadrant::Northeast;
-      // Clicking anywhere in the chosen quadrant snaps to its nearer outer wall.
-      if(std::abs(u-(west?0.:1.))<std::abs(v-(north?1.:0.)))
-        a.choose_wall_position(west?vexsim::StartWall::West:vexsim::StartWall::East,
-                               std::clamp(north?2*v-1:2*v,0.,1.));
-      else a.choose_wall_position(north?vexsim::StartWall::North:vexsim::StartWall::South,
-                                  std::clamp(west?2*u:2*u-1,0.,1.));
+      const bool horizontal=a.start_wall==vexsim::StartWall::West||a.start_wall==vexsim::StartWall::East;
+      a.choose_wall_position(a.start_wall,std::clamp(horizontal?1-u:v,0.,1.));
     }else if(a.setup_stage==App::SetupStage::Heading){
       const auto pose=a.selected_start();
       const double half=a.sim.config().field_side_m/2;
-      const double robot_x=map.left+(pose.x_m/half+1)*map.width/2;
-      const double robot_y=map.bottom+(pose.y_m/half+1)*map.height/2;
+      const double robot_x=map.left+(-pose.y_m/half+1)*map.width/2;
+      const double robot_y=map.bottom+(pose.x_m/half+1)*map.height/2;
       if(std::hypot(x-robot_x,y-robot_y)>12)
-        a.choose_heading(std::atan2(-(x-robot_x),y-robot_y)*180/vexsim::pi);
+        a.choose_heading(std::atan2(-(y-robot_y),-(x-robot_x))*180/vexsim::pi);
     }
     return;
   }
@@ -1516,29 +1509,51 @@ int main(int argc,char** argv){
             label({panel.left+24,panel.bottom+panel.height-42,panel.width-48,25},mjFONT_NORMAL,
               "01  MODE    /    02  QUADRANT    /    03  WALL POSITION    /    04  HEADING",
               {.018f,.028f,.048f},{.38f,.85f,.73f});
-            const char* title=stage==1?"CHOOSE YOUR QUADRANT":stage==2?"PICK A WALL START":"SET YOUR HEADING";
+            const char* title=stage==1?"CHOOSE YOUR QUADRANT":stage==2?"PICK WALL POSITION":"SET YOUR HEADING";
             label({panel.left+24,panel.bottom+panel.height-95,panel.width-48,44},mjFONT_BIG,
               title,{.018f,.028f,.048f},{.96f,.98f,.99f});
             rect({map.left-5,map.bottom-5,map.width+10,map.height+10},{.40f,.49f,.56f,1});
             rect(map,{.10f,.15f,.17f,1});
-            // The two alliance corners use restrained red and blue; neutral
-            // quadrants retain the tile color. Structures follow the field data.
             const int h=map.width/2;
-            rect({map.left,map.bottom,h,h},{.24f,.11f,.15f,.97f});
-            rect({map.left+h,map.bottom+h,map.width-h,map.height-h},{.09f,.16f,.29f,.97f});
-            rect({map.left,map.bottom+h,h,map.height-h},{.12f,.18f,.19f,.97f});
-            rect({map.left+h,map.bottom,map.width-h,h},{.12f,.18f,.19f,.97f});
+            // Rotate the official field 90 degrees so the red station is below
+            // the map. The diagonals divide it into R1 bottom, R2 right, B1 top
+            // and B2 left; square cells falsely implied legal corner starts.
+            for(int row=0;row<map.height;++row){
+              const double dy=std::abs((row+.5)/double(map.height)-.5);
+              const int left=int(std::round((.5-dy)*map.width));
+              const int right=int(std::round((.5+dy)*map.width));
+              rect({map.left,map.bottom+row,left,1},{.085f,.15f,.25f,1});
+              rect({map.left+left,map.bottom+row,right-left,1},
+                row<h?std::array<float,4>{.24f,.105f,.14f,1}:
+                      std::array<float,4>{.085f,.16f,.28f,1});
+              rect({map.left+right,map.bottom+row,map.width-right,1},{.25f,.11f,.15f,1});
+            }
             for(int tile=1;tile<6;++tile){
               const int offset=map.width*tile/6;
               rect({map.left+offset,map.bottom,1,map.height},{.55f,.61f,.61f,.15f});
               rect({map.left,map.bottom+offset,map.width,1},{.55f,.61f,.61f,.15f});
             }
-            rect({map.left+h-1,map.bottom,2,map.height},{.52f,.58f,.59f,.65f});
-            rect({map.left,map.bottom+h-1,map.width,2},{.52f,.58f,.59f,.65f});
+            for(int p=0;p<map.width;++p){
+              const int rising=int(double(p)*map.height/map.width);
+              const int falling=map.height-1-rising;
+              rect({map.left+p,map.bottom+rising-4,2,2},{.73f,.77f,.78f,.85f});
+              rect({map.left+p,map.bottom+rising+3,2,2},{.73f,.77f,.78f,.85f});
+              rect({map.left+p,map.bottom+falling,2,2},{.73f,.77f,.78f,.85f});
+            }
+            // The diagonal tape stops at the neutral Midfield diamond. Keep
+            // it visible as a separate region instead of implying a fifth
+            // valid wall-start area.
+            const int diamond=int(map.width*.16);
+            for(int row=-diamond;row<=diamond;++row){
+              const int extent=diamond-std::abs(row),cy=map.bottom+map.height/2+row;
+              rect({map.left+h-extent,cy,2*extent+1,1},{.13f,.17f,.19f,1});
+              rect({map.left+h-extent-1,cy,3,2},{.72f,.76f,.78f,1});
+              rect({map.left+h+extent-1,cy,3,2},{.72f,.76f,.78f,1});
+            }
             const auto to_map=[&](double x,double y){
               const double side=sim.config().field_side_m;
-              return std::array<double,2>{map.left+(x/side+.5)*map.width,
-                                          map.bottom+(y/side+.5)*map.height};
+              return std::array<double,2>{map.left+(-y/side+.5)*map.width,
+                                          map.bottom+(x/side+.5)*map.height};
             };
             for(const auto& piece:sim.config().field.pieces)if(!piece.match_load){
               const auto pos=to_map(piece.position_m[0],piece.position_m[1]);
@@ -1556,41 +1571,42 @@ int main(int argc,char** argv){
               const auto pos=to_map(structure.position_m[0],structure.position_m[1]);
               const bool goal=structure.shape=="override_goal";
               const int size=goal?12:8;
-              rect({int(pos[0])-size/2,int(pos[1])-size/2,size,size},
-                goal?std::array<float,4>{.95f,.81f,.44f,1}:
-                     std::array<float,4>{.28f,.86f,.72f,1});
+              const std::array<float,4> tint{float(structure.rgba[0]),float(structure.rgba[1]),
+                                             float(structure.rgba[2]),1};
+              rect({int(pos[0])-size/2,int(pos[1])-size/2,size,size},tint);
             }
             for(const auto& toggle:sim.config().field.toggles){
               const auto pos=to_map(toggle.position_m[0],toggle.position_m[1]);
               const bool east_west=std::abs(toggle.position_m[0])>std::abs(toggle.position_m[1]);
-              rect({int(pos[0])-(east_west?3:15),int(pos[1])-(east_west?15:3),
-                    east_west?6:30,east_west?30:6},{.96f,.70f,.34f,1});
+              rect({int(pos[0])-(east_west?15:3),int(pos[1])-(east_west?3:15),
+                    east_west?30:6,east_west?6:30},{.96f,.70f,.34f,1});
             }
             const auto selected=a.start_quadrant;
             if(stage==1){
               const std::array<std::pair<vexsim::StartQuadrant,const char*>,4> quadrants{{
-                {vexsim::StartQuadrant::Northwest,"1  NORTHWEST"},
-                {vexsim::StartQuadrant::Northeast,"2  NORTHEAST"},
-                {vexsim::StartQuadrant::Southwest,"3  SOUTHWEST"},
-                {vexsim::StartQuadrant::Southeast,"4  SOUTHEAST"}}};
+                {vexsim::StartQuadrant::R1,"1  R1  RED"},
+                {vexsim::StartQuadrant::R2,"2  R2  RED"},
+                {vexsim::StartQuadrant::B1,"3  B1  BLUE"},
+                {vexsim::StartQuadrant::B2,"4  B2  BLUE"}}};
               for(size_t i=0;i<quadrants.size();++i){
-                const bool west=i==0||i==2,north=i<2;
-                const int qx=map.left+(west?0:h),qy=map.bottom+(north?h:0);
+                const int qx=map.left+(i==1?map.width*5/6:i==3?map.width/6:h)-55;
+                const int qy=map.bottom+(i==0?map.height/6:i==2?map.height*5/6:h)-14;
                 const bool enabled=a.session_mode!=App::SessionMode::Skills||
                   vexsim::allowed_skills_quadrant(sim.config(),quadrants[i].first);
-                label({qx+8,qy+h/2-14,h-16,28},mjFONT_NORMAL,quadrants[i].second,
-                  enabled?std::array<float,3>{.19f,.30f,.33f}:std::array<float,3>{.20f,.22f,.24f},
+                label({qx,qy,110,28},mjFONT_NORMAL,quadrants[i].second,
+                  enabled?(i<2?std::array<float,3>{.39f,.13f,.18f}:
+                                 std::array<float,3>{.11f,.23f,.43f}):std::array<float,3>{.20f,.22f,.24f},
                   enabled?std::array<float,3>{.97f,.98f,.98f}:std::array<float,3>{.55f,.59f,.63f});
               }
             }else{
-              const bool west=selected==vexsim::StartQuadrant::Northwest||
-                              selected==vexsim::StartQuadrant::Southwest;
-              const bool north=selected==vexsim::StartQuadrant::Northwest||
-                               selected==vexsim::StartQuadrant::Northeast;
-              const int qx=map.left+(west?0:h),qy=map.bottom+(north?h:0);
-              // Only the two exterior edges of the chosen quadrant are legal.
-              rect({west?map.left:map.left+map.width-5,qy,5,h},{.15f,.90f,.73f,1});
-              rect({qx,north?map.bottom+map.height-5:map.bottom,h,5},{.15f,.90f,.73f,1});
+              // Each triangular quadrant reaches one perimeter wall.
+              if(selected==vexsim::StartQuadrant::R1)
+                rect({map.left,map.bottom,map.width,5},{.15f,.90f,.73f,1});
+              else if(selected==vexsim::StartQuadrant::R2)
+                rect({map.left+map.width-5,map.bottom,5,map.height},{.15f,.90f,.73f,1});
+              else if(selected==vexsim::StartQuadrant::B1)
+                rect({map.left,map.bottom+map.height-5,map.width,5},{.15f,.90f,.73f,1});
+              else rect({map.left,map.bottom,5,map.height},{.15f,.90f,.73f,1});
               try{
                 const auto pose=a.selected_start();
                 const double angle=pose.heading_deg*vexsim::pi/180;
@@ -1620,7 +1636,7 @@ int main(int argc,char** argv){
             label({side,map.bottom+map.height-34,side_width,32},mjFONT_NORMAL,
               std::string("SESSION  /  ")+name,{.063f,.11f,.15f},{.96f,.98f,.99f});
             const char* hint=stage==1?"Select one field quadrant.\nThe robot must start at a wall.":
-              stage==2?"Click near either glowing wall.\nThe robot snaps flush to it.":
+              stage==2?"Click along the glowing wall.\nThe robot snaps flush to it.":
                        "Click inside the map to aim.\nThe orange line is the front.";
             mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,ui_pixels({side,map.bottom+map.height-102,
                         side_width,58}),hint,nullptr,&r.context);
@@ -1758,7 +1774,7 @@ int main(int argc,char** argv){
         if(smoke&&(s.time_s>=6||sim.config().cad_preview))finish_physics();
         if(smoke_plugin&&smoke_menu&&a.ready_screen&&measured_frames>=30){
           if(smoke_plugin_setup_state==0)a.key(GLFW_KEY_3);
-          else if(smoke_plugin_setup_state==1)a.key(GLFW_KEY_3);
+          else if(smoke_plugin_setup_state==1)a.key(GLFW_KEY_1);
           else if(smoke_plugin_setup_state==2)a.key(GLFW_KEY_ENTER);
           else if(smoke_plugin_setup_state==3){
             a.key(GLFW_KEY_ENTER);
@@ -1785,9 +1801,9 @@ int main(int argc,char** argv){
                 throw std::runtime_error("Skills picker did not build the RSC4 field and reserve stock");
             }
             save_frame(r.context,width,height,"/private/tmp/vex-sim-quadrant.ppm");
-            a.key(GLFW_KEY_3);
+            a.key(GLFW_KEY_1);
             if(a.setup_stage!=App::SetupStage::Position||
-               a.start_quadrant!=vexsim::StartQuadrant::Southwest)
+               a.start_quadrant!=vexsim::StartQuadrant::R1)
               throw std::runtime_error("start picker accepted the wrong quadrant");
           }else if(smoke_setup_state==2){
             save_frame(r.context,width,height,"/private/tmp/vex-sim-wall.ppm");
@@ -1797,7 +1813,7 @@ int main(int argc,char** argv){
           }else if(smoke_setup_state==3){
             save_frame(r.context,width,height,"/private/tmp/vex-sim-heading.ppm");
             a.back_setup();a.back_setup();a.back_setup();
-            a.key(GLFW_KEY_3);a.key(GLFW_KEY_3);a.key(GLFW_KEY_ENTER);a.key(GLFW_KEY_ENTER);
+            a.key(GLFW_KEY_3);a.key(GLFW_KEY_1);a.key(GLFW_KEY_ENTER);a.key(GLFW_KEY_ENTER);
             if(!a.mode_start_pending||!a.ready_screen)
               throw std::runtime_error("Auton wall start was not queued for its field mode");
           }else if(smoke_setup_state==4){
@@ -1805,7 +1821,7 @@ int main(int argc,char** argv){
               throw std::runtime_error("Auton selection did not carry the wall start into its editor");
             a.key(GLFW_KEY_F7);
             a.back_setup();a.back_setup();a.back_setup();
-            a.key(GLFW_KEY_1);a.key(GLFW_KEY_3);a.key(GLFW_KEY_ENTER);
+            a.key(GLFW_KEY_1);a.key(GLFW_KEY_1);a.key(GLFW_KEY_ENTER);
             if(a.skills||a.session_mode!=App::SessionMode::Practice)
               throw std::runtime_error("Free Practice selection did not clear the Skills timer");
             a.key(GLFW_KEY_ENTER);
