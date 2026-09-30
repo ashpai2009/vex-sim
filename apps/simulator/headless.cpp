@@ -1,5 +1,6 @@
 #include "vexsim/simulation.hpp"
 #include "vexsim/autonomous.hpp"
+#include "vexsim/external_auton.hpp"
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -11,7 +12,7 @@
 #include <array>
 int main(int argc, char** argv) {
   try {
-    if (argc < 2 || argc > 5) throw std::runtime_error("Usage: vex-sim-headless PROFILE [forward|strafe|turn|coast|brake|idle|lift|claw|intake|mechanisms|visual-poses|pickup|mechanics-cycle|route|score-route|field-audit|auton] [seconds|routine.json] [output.csv]");
+    if (argc < 2 || argc > 5) throw std::runtime_error("Usage: vex-sim-headless PROFILE [forward|strafe|turn|coast|brake|idle|lift|claw|intake|mechanisms|visual-poses|pickup|mechanics-cycle|route|score-route|field-audit|auton|auton-plugin] [seconds|routine.json|plugin.dylib] [output.csv|limit_s]");
     const std::string mode = argc > 2 ? argv[2] : "forward";
     // Physical scenarios omit private render assets. The visual-poses audit
     // explicitly loads them and inspects MuJoCo's prepared scene without GLFW.
@@ -73,7 +74,7 @@ int main(int argc, char** argv) {
                <<" moving bodies change visual pose without a window\n";
       return 0;
     }
-    const double seconds = (argc > 3 && mode != "field-audit" && mode != "auton") ? std::stod(argv[3]) : 2;
+    const double seconds = (argc > 3 && mode != "field-audit" && mode != "auton" && mode != "auton-plugin") ? std::stod(argv[3]) : 2;
     if (!std::isfinite(seconds) || seconds <= 0 || seconds > 3600) throw std::runtime_error("seconds must be in (0, 3600]");
     vexsim::Command command{};
     const bool cycle=mode=="mechanics-cycle";
@@ -90,6 +91,7 @@ int main(int argc, char** argv) {
     // auton runs a routine file instead of a scripted scenario, so the third
     // argument is a path rather than a duration.
     const bool auton = mode == "auton";
+    const bool auton_plugin = mode == "auton-plugin";
     // The Skills preset is a different layout, so it needs auditing separately:
     //   field-audit           the practice preset the profile ships with
     //   field-audit skills    the same audit after the Skills transform
@@ -100,7 +102,7 @@ int main(int argc, char** argv) {
     else if (mode == "lift") command.lift = 1;
     else if (mode == "claw") command.claw = 1;
     else if (mode == "intake") command.intake = 1;
-    else if (mode != "idle" && mode != "mechanisms" && !pickup && !route && !score_route && !audit && !auton) throw std::runtime_error("Unknown test mode: " + mode);
+    else if (mode != "idle" && mode != "mechanisms" && !pickup && !route && !score_route && !audit && !auton && !auton_plugin) throw std::runtime_error("Unknown test mode: " + mode);
     if ((mode == "lift" || mode == "claw" || pickup || route || score_route) && !config.lift.enabled)
       throw std::runtime_error("this profile has no mechanisms; add a mechanisms block first");
     if(config.has_field){
@@ -194,6 +196,28 @@ int main(int argc, char** argv) {
       throw std::runtime_error("score-route needs Skills Goal goal_6");
     const std::array<double,3> score_goal_position=score_route?score_goal->position_m:std::array<double,3>{};
     vexsim::Simulation sim(config);
+    if(auton_plugin){
+      if(argc<4)throw std::runtime_error("auton-plugin needs a compiled library path");
+      const double limit=argc>4?std::stod(argv[4]):60;
+      if(!std::isfinite(limit)||limit<=0||limit>60)
+        throw std::runtime_error("auton-plugin limit_s must be in (0, 60]");
+      vexsim::ExternalAuton plugin(argv[3],sim.config());
+      plugin.reset(sim.state());
+      const int ticks=config.control_ticks();
+      const double dt=ticks*config.timestep_s;
+      for(int cycle=0;cycle<static_cast<int>(std::ceil(limit/dt));++cycle){
+        const auto command=plugin.advance(sim.state(),dt);
+        if(!command){
+          const auto s=sim.state();
+          std::cout<<"AUTONOMOUS PLUG-IN done at "<<s.time_s<<" s; robot at "
+                   <<s.x_m<<", "<<s.y_m<<" m, heading "<<s.heading_rad*180/vexsim::pi
+                   <<" deg; "<<s.field.scored<<" pieces scored\n";
+          return 0;
+        }
+        for(int tick=0;tick<ticks;++tick)sim.step(*command);
+      }
+      throw std::runtime_error("autonomous plug-in exceeded its "+std::to_string(limit)+" s limit");
+    }
     if (auton) {
       if (argc < 4) throw std::runtime_error("auton needs a routine file: vex-sim-headless PROFILE auton routines/NAME.json");
       const auto program = vexsim::load_auton(argv[3]);

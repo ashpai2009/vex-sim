@@ -105,6 +105,8 @@ if(BUILD_TESTING)
   target_link_libraries(external-auton-tests PRIVATE vexsim_core)
   add_test(NAME external-auton COMMAND external-auton-tests
     "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json" "$<TARGET_FILE:sample-auton-plugin>")
+  add_test(NAME auton-plugin-headless COMMAND vex-sim-headless
+    "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json" auton-plugin "$<TARGET_FILE:sample-auton-plugin>" 5)
   add_executable(start-placement-tests tests/start_placement_tests.cpp)
   target_link_libraries(start-placement-tests PRIVATE vexsim_core)
   add_test(NAME start-placement COMMAND start-placement-tests
