@@ -18,12 +18,15 @@ ends of its travel and holds.
     python3 tests/onshape_import_tests.py [path/to/vex-sim-headless]
 """
 import importlib.util
+import io
 import json
 import math
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,7 +34,7 @@ TOOLS = ROOT / 'tools'
 sys.path.insert(0, str(ROOT / 'tests'))
 sys.path.insert(0, str(TOOLS))
 import onshape_fixture  # noqa: E402
-from onshape_client import OnshapeError, parse_document_url, sign  # noqa: E402
+from onshape_client import Client, OnshapeError, parse_document_url, sign  # noqa: E402
 
 failures = []
 
@@ -85,6 +88,63 @@ def units():
     header = sign('GET', '/api/x', 'a=1', 'Mon, 01 Jan 2024 00:00:00 GMT', 'n' * 25, 'application/json', 'ACCESS', 'SECRET')
     check(header.startswith('On ACCESS:HmacSHA256:') and len(header) > 40,
           'requests are signed with the documented On <key>:HmacSHA256:<signature> header')
+
+
+def client_security(work):
+    link = 'https://cad.onshape.com/documents/' + 'a' * 24 + '/w/' + 'b' * 24 + '/e/' + 'c' * 24
+    for bad in (link.replace('https:', 'http:'), link.replace('cad.onshape.com', 'attacker.example')):
+        try:
+            parse_document_url(bad)
+            check(False, 'a document link cannot send API keys to an untrusted host')
+        except OnshapeError:
+            check(True, 'a document link cannot send API keys to an untrusted host')
+    enterprise = link.replace('cad.onshape.com', 'team.onshape.example')
+    before = os.environ.get('ONSHAPE_API')
+    try:
+        os.environ['ONSHAPE_API'] = 'https://team.onshape.example'
+        check(parse_document_url(enterprise)['stack'] == 'https://team.onshape.example',
+              'an explicitly configured enterprise host remains available')
+    finally:
+        if before is None:
+            os.environ.pop('ONSHAPE_API', None)
+        else:
+            os.environ['ONSHAPE_API'] = before
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self):
+            return b'geometry'
+
+    class RedirectingOpener:
+        def __init__(self):
+            self.requests = []
+
+        def open(self, request, timeout=None):
+            self.requests.append(request)
+            if len(self.requests) == 1:
+                raise urllib.error.HTTPError(request.full_url, 302, 'redirect',
+                                             {'Location': 'https://cdn.example.net/file'}, io.BytesIO())
+            return Response()
+
+    client = Client(cache_dir=work / 'cache', access_key='ACCESS', secret_key='SECRET')
+    opener = RedirectingOpener()
+    client._opener = opener
+    check(client.get('/api/geometry', binary=True) == b'geometry' and client.calls == 1,
+          'a redirected mesh costs one signed Onshape call')
+    first_headers = dict(opener.requests[0].header_items())
+    second_headers = dict(opener.requests[1].header_items())
+    check('Authorization' in first_headers and 'Authorization' not in second_headers,
+          'API credentials never follow an export redirect to another host')
+
+    cached = Client(cache_dir=work / 'cache', access_key='OTHER', secret_key='SECRET')
+    cached._opener = RedirectingOpener()
+    cached.get('/api/geometry', binary=True)
+    check(cached.calls == 1, 'cached API responses are isolated by account')
 
 
 def program_parser():
@@ -280,6 +340,8 @@ def main():
     if simulator is None:
         print('note: no simulator binary; the physics checks are skipped')
     units()
+    with tempfile.TemporaryDirectory(prefix='vexsim-onshape-client-') as client_dir:
+        client_security(Path(client_dir))
     program_parser()
     work = Path(tempfile.mkdtemp(prefix='vexsim-onshape-'))
     try:

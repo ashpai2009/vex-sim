@@ -27,6 +27,9 @@ on thin evidence is in `robots/myteam/IMPORT_REPORT.md`.
    `export ONSHAPE_ACCESS_KEY=<access key>` and `export ONSHAPE_SECRET_KEY=<secret key>`.
    They are read from the environment only; nothing writes them to disk.
 3. The document must be readable by that account: owned by it, shared with it, or public.
+   For an enterprise Onshape domain, set `ONSHAPE_API=https://your-company.example`
+   to that exact HTTPS origin before importing its document link. The importer refuses
+   links to other hosts and does not send API keys to external mesh-download redirects.
 
 ### How many API calls an import costs
 

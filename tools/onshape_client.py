@@ -33,6 +33,13 @@ class OnshapeError(RuntimeError):
     pass
 
 
+def _origin(url):
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.port:
+        raise OnshapeError('Onshape links and API stacks must use HTTPS with a plain host name')
+    return f'https://{parsed.hostname.lower()}'
+
+
 def parse_document_url(url):
     """https://cad.onshape.com/documents/<did>/<w|v|m>/<id>/e/<eid> -> dict.
 
@@ -40,6 +47,14 @@ def parse_document_url(url):
     there rather than from the public one.
     """
     parsed = urllib.parse.urlparse(url.strip())
+    stack = _origin(url.strip())
+    configured = os.environ.get('ONSHAPE_API')
+    allowed = {DEFAULT_STACK}
+    if configured:
+        allowed.add(_origin(configured))
+    if stack not in allowed:
+        raise OnshapeError(f'{stack} is not the configured Onshape host; set ONSHAPE_API={stack} '
+                           'for an enterprise account before using its document links')
     parts = [p for p in parsed.path.split('/') if p]
     try:
         d = parts.index('documents')
@@ -55,7 +70,6 @@ def parse_document_url(url):
     for label, value in (('document', did), ('workspace/version', wvmid), ('element', eid)):
         if len(value) != 24 or any(c not in string.hexdigits for c in value):
             raise OnshapeError(f'the {label} id "{value}" in the link is not a 24-character Onshape id')
-    stack = f'{parsed.scheme or "https"}://{parsed.netloc}' if parsed.netloc else DEFAULT_STACK
     return {'did': did, 'wvm': wvm, 'wvmid': wvmid, 'eid': eid, 'stack': stack}
 
 
@@ -81,7 +95,7 @@ class Client:
     microversion) so a cached answer is reused only while the CAD is unchanged."""
 
     def __init__(self, stack=None, cache_dir=None, access_key=None, secret_key=None, log=print, budget=None):
-        self.stack = (stack or os.environ.get('ONSHAPE_API') or DEFAULT_STACK).rstrip('/')
+        self.stack = _origin(stack or os.environ.get('ONSHAPE_API') or DEFAULT_STACK)
         self.access_key = access_key or os.environ.get('ONSHAPE_ACCESS_KEY')
         self.secret_key = secret_key or os.environ.get('ONSHAPE_SECRET_KEY')
         self.cache_dir = Path(cache_dir) if cache_dir else None
@@ -106,7 +120,8 @@ class Client:
         """One API call. `version` salts the cache key; `fresh` skips the cache read."""
         query_text = urllib.parse.urlencode(sorted((query or {}).items()))
         payload = json.dumps(body).encode('utf-8') if body is not None else None
-        key = '|'.join([method, path, query_text, (payload or b'').decode('utf-8'), version or ''])
+        key = '|'.join([self.stack, self.access_key or '', method, path, query_text,
+                        (payload or b'').decode('utf-8'), accept, str(binary), version or ''])
         cached = None if method != 'GET' and version is None else self._cache_path(key)
         if cached and cached.exists() and not fresh:
             data = cached.read_bytes()
@@ -114,28 +129,33 @@ class Client:
         self._require_keys()
         url = self.stack + path + ('?' + query_text if query_text else '')
         for _ in range(5):   # Onshape answers some downloads with a redirect to another host.
-            if self.budget is not None and self.calls >= self.budget:
+            parsed = urllib.parse.urlparse(url)
+            origin = _origin(url)
+            signed = origin == self.stack
+            if not signed and method != 'GET':
+                raise OnshapeError('Onshape redirected a write request outside its API host; refusing to send it')
+            if signed and self.budget is not None and self.calls >= self.budget:
                 raise BudgetExceeded(f'stopped at the call budget of {self.budget}; nothing past it was sent. '
                                      'Raise --max-calls if you mean to spend more')
-            parsed = urllib.parse.urlparse(url)
             date = datetime.datetime.utcnow().strftime('%a, %d %b %Y %H:%M:%S GMT')
             nonce = ''.join(random.choice(string.ascii_letters + string.digits) for _ in range(25))
             content_type = 'application/json'
             headers = {'Date': date, 'On-Nonce': nonce, 'Content-Type': content_type, 'Accept': accept,
-                       'User-Agent': 'vex-sim onshape import',
-                       'Authorization': sign(method, parsed.path, parsed.query, date, nonce, content_type,
-                                             self.access_key, self.secret_key)}
+                       'User-Agent': 'vex-sim onshape import'}
+            if signed:
+                headers['Authorization'] = sign(method, parsed.path, parsed.query, date, nonce, content_type,
+                                                self.access_key, self.secret_key)
             request = urllib.request.Request(url, data=payload, headers=headers, method=method)
-            self.calls += 1
+            self.calls += int(signed)
             try:
                 with self._opener.open(request, timeout=180) as response:
                     data = response.read()
                 break
             except urllib.error.HTTPError as error:
                 if error.code in (301, 302, 303, 307, 308) and error.headers.get('Location'):
-                    url = error.headers['Location']
+                    url = urllib.parse.urljoin(url, error.headers['Location'])
                     continue
-                if 400 <= error.code < 600:
+                if signed and 400 <= error.code < 600:
                     self.calls -= 1   # Onshape does not bill a refused call; neither does this count.
                 text = error.read().decode('utf-8', 'replace')[:400]
                 hint = {401: ' -- the API keys were rejected; check both are copied exactly',
