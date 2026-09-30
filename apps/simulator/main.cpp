@@ -67,6 +67,8 @@ struct App {
     return load_type==LoadType::Pin?"PIN":load_type==LoadType::Cup?"CUP":"CUP+PIN";
   }
   bool paused{}, ready_screen{}, single_step{}, reset_requested{}, third_person{true}, collision_shapes{};
+  enum class SessionMode { Practice, Skills, Auton };
+  SessionMode session_mode{SessionMode::Practice};
   // Driver skills: the clock starts on the first driver input and stops the robot at zero.
   bool skills{}, skills_running{}, skills_done{}, show_help{}, show_telemetry{};
   int help_page{};
@@ -224,6 +226,18 @@ struct App {
     notice_until=glfwGetTime()+3;
   }
   void begin_driving(){ready_screen=false;paused=false;accumulator=0;driver.reset(sim.state());}
+  void choose_mode(SessionMode mode){
+    if(mode==SessionMode::Skills&&!sim.config().has_field){
+      notice="Skills needs a field in this robot profile";notice_until=glfwGetTime()+4;return;
+    }
+    session_mode=mode;skills=mode==SessionMode::Skills;
+    skills_running=false;skills_done=false;
+    skills_remaining_s=sim.config().has_field?sim.config().field.skills_duration_s:60;
+  }
+  void begin_selected(){
+    if(ready_screen&&session_mode==SessionMode::Auton){key(GLFW_KEY_F7);return;}
+    begin_driving();
+  }
   void key(int key) {
     if(key==GLFW_KEY_F7&&!auton_editor_open){
       if(auton){auton.reset();notice="Stopped previous autonomous run for editing";notice_until=glfwGetTime()+3;}
@@ -238,8 +252,11 @@ struct App {
       auton_selected=0;auton_editor_open=true;paused=true;accumulator=0;return;
     }
     if(auton_editor_open){edit_auton(key);return;}
-    if((key==GLFW_KEY_ENTER||key==GLFW_KEY_KP_ENTER)&&paused&&!sim.config().cad_preview){begin_driving();return;}
-    if(ready_screen&&(key==GLFW_KEY_P||key==GLFW_KEY_SPACE)){begin_driving();return;}
+    if(ready_screen&&key>=GLFW_KEY_1&&key<=GLFW_KEY_3){
+      choose_mode(key==GLFW_KEY_1?SessionMode::Practice:key==GLFW_KEY_2?SessionMode::Skills:SessionMode::Auton);return;
+    }
+    if((key==GLFW_KEY_ENTER||key==GLFW_KEY_KP_ENTER)&&paused&&!sim.config().cad_preview){begin_selected();return;}
+    if(ready_screen&&(key==GLFW_KEY_P||key==GLFW_KEY_SPACE)){begin_selected();return;}
     if(ready_screen&&((key>=GLFW_KEY_1&&key<=GLFW_KEY_8)||key==GLFW_KEY_UP||key==GLFW_KEY_LEFT||key==GLFW_KEY_RIGHT||key==GLFW_KEY_M||key==GLFW_KEY_COMMA||key==GLFW_KEY_R||key==GLFW_KEY_B))return;
     if(key>=GLFW_KEY_1&&key<=GLFW_KEY_4){load(key-GLFW_KEY_1);return;}
     if(key==GLFW_KEY_UP){load(nearest_loader());return;}
@@ -448,7 +465,7 @@ struct App {
 };
 App& app(GLFWwindow* w){return *static_cast<App*>(glfwGetWindowUserPointer(w));}
 mjrRect menu_panel_bounds(int width,int height){
-  const int w=std::min(width-48,620),h=390;return {(width-w)/2,(height-h)/2,w,h};
+  const int w=std::min(width-48,620),h=470;return {(width-w)/2,(height-h)/2,w,h};
 }
 void key_callback(GLFWwindow* w,int key,int,int action,int){
   if(action!=GLFW_PRESS)return;
@@ -461,10 +478,13 @@ void menu_click_callback(GLFWwindow* window,int button,int action,int){
   double x,y;glfwGetCursorPos(window,&x,&y);y=height-y;
   const auto panel=menu_panel_bounds(width,height);
   const auto inside=[&](mjrRect r){return x>=r.left&&x<=r.left+r.width&&y>=r.bottom&&y<=r.bottom+r.height;};
-  const int half=(panel.width-60)/2;
-  if(inside({panel.left+24,panel.bottom+24,panel.width-48,54}))a.key(GLFW_KEY_ENTER);
-  else if(inside({panel.left+24,panel.bottom+94,half,40}))a.key(GLFW_KEY_F1);
-  else if(inside({panel.left+panel.width-24-half,panel.bottom+94,half,40}))a.key(GLFW_KEY_T);
+  const int half=(panel.width-60)/2, third=(panel.width-64)/3;
+  if(a.ready_screen&&inside({panel.left+24,panel.bottom+250,third,54}))a.choose_mode(App::SessionMode::Practice);
+  else if(a.ready_screen&&inside({panel.left+24+third+8,panel.bottom+250,third,54}))a.choose_mode(App::SessionMode::Skills);
+  else if(a.ready_screen&&inside({panel.left+24+2*(third+8),panel.bottom+250,third,54}))a.choose_mode(App::SessionMode::Auton);
+  else if(inside({panel.left+24,panel.bottom+26,panel.width-48,54}))a.key(GLFW_KEY_ENTER);
+  else if(inside({panel.left+24,panel.bottom+105,half,40}))a.key(GLFW_KEY_F1);
+  else if(inside({panel.left+panel.width-24-half,panel.bottom+105,half,40}))a.key(GLFW_KEY_T);
 }
 void cursor_callback(GLFWwindow* w,double x,double y){
   auto& a=app(w);int width,height;glfwGetWindowSize(w,&width,&height);
@@ -756,6 +776,7 @@ int main(int argc,char** argv){
     }
     if(smoke_field)a.orbit();
     a.skills=skills_mode;
+    a.session_mode=skills_mode?App::SessionMode::Skills:App::SessionMode::Practice;
     a.skills_remaining_s=sim.config().has_field?sim.config().field.skills_duration_s:60;
     if(skills_mode){
       if(!sim.config().has_field)throw std::runtime_error("--skills needs a profile with a field_file");
@@ -1125,26 +1146,51 @@ int main(int argc,char** argv){
             mjr_label(ui_pixels(rect),font,value,background[0],background[1],background[2],1,
               foreground[0],foreground[1],foreground[2],&r.context);
           };
-          label({panel.left+24,panel.bottom+340,panel.width-48,28},mjFONT_NORMAL,
-            "1516X  /  DRIVER STATION",{.018f,.027f,.046f},{.30f,.84f,.70f});
-          label({panel.left+24,panel.bottom+272,panel.width-48,62},mjFONT_BIG,
-            a.ready_screen?"OVERRIDE":"PAUSED",{.018f,.027f,.046f},{.96f,.97f,.99f});
-          label({panel.left+24,panel.bottom+239,panel.width-48,27},mjFONT_NORMAL,
-            a.skills?"DRIVER SKILLS  /  60 SECONDS":"FREE PRACTICE  /  UNTIL YOU STOP",
+          std::string robot_name;
+          for(unsigned char ch:sim.config().name){
+            if(ch>=128||robot_name.size()>=36)break; // MuJoCo's label font is ASCII-only.
+            robot_name.push_back(char(ch));
+          }
+          while(!robot_name.empty()&&robot_name.back()==' ')robot_name.pop_back();
+          const std::string station=(robot_name.empty()?"ROBOT":robot_name)+"  /  DRIVER STATION";
+          label({panel.left+24,panel.bottom+420,panel.width-48,28},mjFONT_NORMAL,
+            station.c_str(),{.018f,.027f,.046f},{.30f,.84f,.70f});
+          label({panel.left+24,panel.bottom+352,panel.width-48,62},mjFONT_BIG,
+            a.ready_screen?"READY TO DRIVE":"PAUSED",{.018f,.027f,.046f},{.96f,.97f,.99f});
+          label({panel.left+24,panel.bottom+319,panel.width-48,27},mjFONT_NORMAL,
+            a.session_mode==App::SessionMode::Skills?"DRIVER SKILLS  /  TIMED RUN":
+            a.session_mode==App::SessionMode::Auton?"AUTONOMOUS  /  BUILD AND RUN A ROUTINE":
+            "FREE PRACTICE  /  DRIVE AT YOUR OWN PACE",
             {.018f,.027f,.046f},{.62f,.70f,.82f});
+          const int third=(panel.width-64)/3;
+          if(a.ready_screen){
+            auto mode_card=[&](int index,App::SessionMode mode,const char* title){
+              const bool selected=a.session_mode==mode;
+              label({panel.left+24+index*(third+8),panel.bottom+250,third,54},mjFONT_NORMAL,
+                title,selected?std::array<float,3>{.13f,.40f,.34f}:std::array<float,3>{.06f,.10f,.15f},
+                selected?std::array<float,3>{.98f,.99f,.99f}:std::array<float,3>{.72f,.80f,.88f});
+            };
+            mode_card(0,App::SessionMode::Practice,"1  FREE PRACTICE");
+            mode_card(1,App::SessionMode::Skills,sim.config().has_field?"2  SKILLS":"2  NEED FIELD");
+            mode_card(2,App::SessionMode::Auton,"3  AUTON SIM");
+          }else label({panel.left+24,panel.bottom+250,panel.width-48,54},mjFONT_NORMAL,
+            "SESSION PAUSED  /  ENTER TO RESUME",{.06f,.10f,.15f},{.78f,.88f,.94f});
           std::string input_label=std::string("INPUT  /  ")+a.input_source();
-          label({panel.left+24,panel.bottom+183,panel.width-48,32},mjFONT_NORMAL,
+          label({panel.left+24,panel.bottom+200,panel.width-48,32},mjFONT_NORMAL,
             input_label.c_str(),{.045f,.066f,.094f},{.88f,.92f,.99f});
-          label({panel.left+24,panel.bottom+151,panel.width-48,28},mjFONT_NORMAL,
+          label({panel.left+24,panel.bottom+168,panel.width-48,28},mjFONT_NORMAL,
             "STICKS DRIVE  /  R1-R2 LIFT  /  Y-B INTAKE",{.045f,.066f,.094f},{.76f,.83f,.92f});
           const int half=(panel.width-60)/2;
-          label({panel.left+24,panel.bottom+94,half,40},mjFONT_NORMAL,
+          label({panel.left+24,panel.bottom+105,half,40},mjFONT_NORMAL,
             "F1  /  CONTROLS",{.066f,.096f,.137f},{.94f,.96f,.99f});
-          label({panel.left+panel.width-24-half,panel.bottom+94,half,40},mjFONT_NORMAL,
+          label({panel.left+panel.width-24-half,panel.bottom+105,half,40},mjFONT_NORMAL,
             "T  /  DRIVER POV",{.066f,.096f,.137f},{.94f,.96f,.99f});
-          label({panel.left+24,panel.bottom+24,panel.width-48,54},mjFONT_BIG,
-            a.ready_screen?"ENTER / A   START DRIVING":"ENTER / A   RESUME DRIVING",
+          label({panel.left+24,panel.bottom+26,panel.width-48,54},mjFONT_BIG,
+            a.ready_screen?(a.session_mode==App::SessionMode::Auton?"ENTER  OPEN AUTON EDITOR":"ENTER  START DRIVING"):
+              "ENTER  RESUME DRIVING",
             {.13f,.64f,.51f},{.98f,.99f,.99f});
+          if(now<a.notice_until)label({panel.left+24,panel.bottom+7,panel.width-48,18},mjFONT_NORMAL,
+            a.notice.c_str(),{.018f,.027f,.046f},{.98f,.72f,.32f});
         }
         }
         if(a.auton_editor_open){
@@ -1181,6 +1227,16 @@ int main(int argc,char** argv){
         if(smoke_menu&&a.ready_screen&&measured_frames>=30){
           save_frame(r.context,width,height,"/private/tmp/vex-sim-menu.ppm");
           if(sim.ticks()!=0||!a.paused)throw std::runtime_error("ready screen advanced physics before Start");
+          a.key(GLFW_KEY_2);
+          if(!a.skills||a.session_mode!=App::SessionMode::Skills)
+            throw std::runtime_error("Skills selection did not enable the timed session");
+          a.key(GLFW_KEY_3);a.key(GLFW_KEY_ENTER);
+          if(!a.auton_editor_open||!a.ready_screen)
+            throw std::runtime_error("Auton Simulator selection did not open its editor");
+          a.key(GLFW_KEY_F7);
+          a.key(GLFW_KEY_1);
+          if(a.skills||a.session_mode!=App::SessionMode::Practice)
+            throw std::runtime_error("Free Practice selection did not clear the Skills timer");
           a.key(GLFW_KEY_ENTER);
           if(a.paused||a.ready_screen)throw std::runtime_error("Enter did not start the drive session");
         }
