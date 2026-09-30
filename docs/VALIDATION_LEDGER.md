@@ -4,6 +4,16 @@ These checks establish behavior of the current model, not measured agreement wit
 
 ## Studio versus fast lighting (September 30)
 
+An A/B/A shadow-map comparison on the same complete 1516X scene measured
+38.09–38.17 ms frame medians at 2048 pixels, 35.45–35.59 ms at 1024 pixels,
+then 38.26–38.27 ms after restoring 2048. A final 1024 smoke gave 35.59 ms
+and reported an allocated 1024-pixel shadow map. Both shadowed field-view
+framebuffers were inspected side by side; no obvious loss was visible at that
+framing, although close-up shadow sharpness was not resolved by this check.
+Normal mode now uses 1024 while `--high-quality` retains 2048; neither changes
+contact geometry, mass or physics. The exact saving is host-specific, and the
+visible-window measurement remains open.
+
 Two sequential offscreen smoke runs per setting on the current complete 1516X
 profile, with 832 submitted geoms, measured median frame times of 38.09–38.17 ms
 with studio shadows and 14.10–14.12 ms with shadows disabled. Median graphics

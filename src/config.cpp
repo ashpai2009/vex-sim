@@ -40,6 +40,8 @@ void Config::validate() const {
   if (timestep_s > 0.01 || timestep_s < 0.0001 || control_period_s > 0.1)
     throw std::runtime_error("timestep_s must be 0.0001..0.01; control_period_s <= 0.1");
   if(physics_threads<1||physics_threads>8)throw std::runtime_error("physics_threads must be 1..8");
+  if(shadow_map_size!=1024&&shadow_map_size!=2048)
+    throw std::runtime_error("shadow_map_size must be 1024 or 2048 pixels");
   if(!std::isfinite(sleep_tolerance)||sleep_tolerance<=0||sleep_tolerance>.1)
     throw std::runtime_error("sleep_tolerance must be in (0, 0.1]");
   const double ticks = control_period_s / timestep_s;

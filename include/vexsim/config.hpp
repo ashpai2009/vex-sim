@@ -271,6 +271,9 @@ struct Config {
   // robot. The compiled model is cached under ~/Library/Caches/vex-sim keyed by
   // the generated XML and the mesh files; set this false to always recompile.
   bool model_cache{true};
+  // Renderer-only quality selected by the app: normal 1024, --high-quality 2048.
+  // It is not a physics/profile parameter and is deliberately not read from JSON.
+  int shadow_map_size{1024};
   // MuJoCo sleep velocity threshold for game pieces. Higher settles more pieces
   // sooner and cuts solver work; too high freezes a piece that is still moving.
   double sleep_tolerance{.005};

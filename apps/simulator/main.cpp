@@ -633,6 +633,7 @@ int main(int argc,char** argv){
     }
     if(high_quality&&fast_lighting)throw std::runtime_error("Choose either --high-quality or --fast-lighting");
     auto config=vexsim::load_config(argv[1]);
+    config.shadow_map_size=high_quality?2048:1024;
     if(skills_mode&&config.has_field)config.field=vexsim::override_skills_field(std::move(config.field));
     vexsim::Simulation sim(std::move(config));App a(sim,v5_port);Resources r;a.lighting=fast_lighting?0:high_quality?2:1;a.low_latency=!overlap_render;if(station_view)a.driver_view();a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
     a.auton_draft_file=std::filesystem::current_path()/"routines/draft-auton.json";
@@ -1585,7 +1586,8 @@ int main(int argc,char** argv){
       }
     }
     if(smoke)std::cout<<"Response mode "<<(a.low_latency?"latest state":"overlapped pre-step state")<<"\n";
-    if(smoke)std::cout<<"Scene raster "<<last_scene_width<<"x"<<last_scene_height<<" -> window "<<last_width<<"x"<<last_height<<" pixels; offscreen samples="<<r.context.offSamples<<"\n";
+    if(smoke)std::cout<<"Scene raster "<<last_scene_width<<"x"<<last_scene_height<<" -> window "<<last_width<<"x"<<last_height
+      <<" pixels; offscreen samples="<<r.context.offSamples<<" shadow map="<<r.context.shadowSize<<"\n";
     if(smoke&&!smoke_checked)throw std::runtime_error("Smoke window closed before completion");
     if(smoke&&measured_frames)std::cout<<"Frame timing (CPU + graphics submission/swap): physics="<<physics_total*1000/measured_frames
       <<"ms render="<<render_total*1000/measured_frames<<"ms swap="<<swap_total*1000/measured_frames<<"ms frames="<<measured_frames
