@@ -81,6 +81,28 @@ int main(int argc,char** argv){
       require(rejected,"out-of-range target is rejected before the routine starts");
     });
 
+    test("one named command waits for every mirrored joint it drives",[&]{
+      const auto here=std::filesystem::path(argv[1]).parent_path().parent_path().parent_path();
+      auto config=load_config(here/"tests/profiles/arm.json");
+      config.bodies[0].command="arm"; // Two hinge bodies deliberately share one control command.
+      const auto program=parse_auton(R"({"schema_version":1,"name":"paired arms","steps":[
+        {"action":"joint","joint":"arm","value":30,"timeout_s":3}]})","paired fixture");
+      State state;
+      JointState turret;turret.name="turret";turret.position=30;state.joints.push_back(turret);
+      JointState arm;arm.name="arm";arm.position=0;state.joints.push_back(arm);
+      AutonRunner runner(program,state,&config);
+      const auto command=runner.advance(state,.01,nullptr,nullptr);
+      require(runner.running()&&command.actions.size()==1&&command.actions[0].name=="arm"&&
+              command.actions[0].target==30,"the first joint reaching target does not finish the shared command");
+      state.joints[1].position=30;
+      (void)runner.advance(state,.01,nullptr,nullptr);
+      require(!runner.running()&&runner.result().ok(),"the step finishes after both bodies reach target");
+      config.bodies[2].command="arm"; // A slide cannot use the hinge's degree target.
+      bool rejected=false;
+      try{AutonRunner bad(program,state,&config);(void)bad;}catch(const std::exception&){rejected=true;}
+      require(rejected,"a shared hinge/slide command has ambiguous pose units");
+    });
+
     test("a bad routine is refused with the file and the reason",[&]{
       auto rejects=[&](const std::string& text,const std::string& expected){
         std::string error;

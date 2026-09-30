@@ -181,25 +181,31 @@ void save_auton(const AutonProgram& program, const std::filesystem::path& path) 
 AutonRunner::AutonRunner(const AutonProgram& program, const State& start, const Config* profile)
   : program_(program), profile_(profile) {
   program_.validate();
-  body_indices_.assign(program_.steps.size(),0);
+  body_indices_.resize(program_.steps.size());
   for(size_t i=0;i<program_.steps.size();++i){
     const auto& step=program_.steps[i];
     if(step.action!="joint"&&step.action!="motor")continue;
     if(!profile_)throw std::runtime_error("step "+std::to_string(i+1)+" needs a robot profile for '"+step.joint+"'");
-    const auto found=std::find_if(profile_->bodies.begin(),profile_->bodies.end(),
-      [&](const BodySpec& body){return body.command==step.joint;});
-    if(found==profile_->bodies.end())throw std::runtime_error("step "+std::to_string(i+1)+
+    std::string unit;
+    for(size_t index=0;index<profile_->bodies.size();++index){
+      const auto& body=profile_->bodies[index];
+      if(body.command!=step.joint)continue;
+      body_indices_[i].push_back(index);
+      if(step.action=="joint"){
+        if(!unit.empty()&&unit!=body.joint)throw std::runtime_error("step "+std::to_string(i+1)+
+          " commands both hinge and slide joints as '"+step.joint+"'; one pose has ambiguous units");
+        unit=body.joint;
+        if(body.actuator=="motor"&&!body.hold)throw std::runtime_error("step "+std::to_string(i+1)+
+          " cannot position '"+body.name+"': its motor has hold disabled; use a timed motor step");
+        if(step.value<body.min||step.value>body.max)throw std::runtime_error("step "+std::to_string(i+1)+
+          " targets '"+body.name+"' outside its measured travel");
+        if(body.actuator=="pneumatic"&&step.value!=body.min&&step.value!=body.max)
+          throw std::runtime_error("step "+std::to_string(i+1)+" targets pneumatic joint '"+body.name+"' between its end stops");
+      } else if(body.actuator!="motor")throw std::runtime_error("step "+std::to_string(i+1)+
+        " cannot time-drive pneumatic joint '"+body.name+"'; use a joint end-stop step");
+    }
+    if(body_indices_[i].empty())throw std::runtime_error("step "+std::to_string(i+1)+
       " names unknown joint command '"+step.joint+"' in this robot profile");
-    body_indices_[i]=static_cast<size_t>(found-profile_->bodies.begin());
-    if(step.action=="joint"){
-      if(found->actuator=="motor"&&!found->hold)throw std::runtime_error("step "+std::to_string(i+1)+
-        " cannot position '"+step.joint+"': its motor has hold disabled; use a timed motor step");
-      if(step.value<found->min||step.value>found->max)throw std::runtime_error("step "+std::to_string(i+1)+
-        " targets '"+step.joint+"' outside its measured travel");
-      if(found->actuator=="pneumatic"&&step.value!=found->min&&step.value!=found->max)
-        throw std::runtime_error("step "+std::to_string(i+1)+" targets a pneumatic joint between its end stops");
-    } else if(found->actuator!="motor")throw std::runtime_error("step "+std::to_string(i+1)+
-      " cannot time-drive pneumatic joint '"+step.joint+"'; use a joint end-stop step");
   }
   begin(start);
 }
@@ -347,17 +353,20 @@ Command AutonRunner::advance(const State& now, double dt, int* loader, bool* cup
     done=std::abs(error)<=step.tolerance;
     if(!done)command.claw=error>0?1:-1;
   } else if(step.action=="joint"){
-    const auto& body=profile_->bodies[body_indices_[step_]];
-    const auto found=std::find_if(now.joints.begin(),now.joints.end(),
-      [&](const JointState& joint){return joint.name==body.name;});
-    if(found==now.joints.end())throw std::runtime_error("joint '"+body.name+"' is missing from the robot state");
-    error=step.value-found->position;
-    const double tolerance=step.tolerance>0?step.tolerance:(body.joint=="slide"?.01:3.);
-    done=std::abs(error)<=tolerance;
-    if(!done)command.actions.push_back(ActionCommand{.name=body.command,.latch=true,.target=step.value});
+    done=true;
+    for(const auto index:body_indices_[step_]){
+      const auto& body=profile_->bodies[index];
+      const auto found=std::find_if(now.joints.begin(),now.joints.end(),
+        [&](const JointState& joint){return joint.name==body.name;});
+      if(found==now.joints.end())throw std::runtime_error("joint '"+body.name+"' is missing from the robot state");
+      const double remaining=step.value-found->position;
+      if(std::abs(remaining)>std::abs(error))error=remaining;
+      const double tolerance=step.tolerance>0?step.tolerance:(body.joint=="slide"?.01:3.);
+      if(std::abs(remaining)>tolerance)done=false;
+    }
+    if(!done)command.actions.push_back(ActionCommand{.name=step.joint,.latch=true,.target=step.value});
   } else if(step.action=="motor"){
-    const auto& body=profile_->bodies[body_indices_[step_]];
-    command.actions.push_back(ActionCommand{.name=body.command,.value=step.value});
+    command.actions.push_back(ActionCommand{.name=step.joint,.value=step.value});
     done=elapsed_>=step.timeout_s;
     error=0;
   } else if(step.action=="intake"){

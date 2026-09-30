@@ -84,6 +84,9 @@ pneumatic cylinder; a pneumatic target must be exactly one of its two end stops.
 The simulator checks command names, travel limits and actuator type against the
 selected profile before running the routine, so a teammate's routine cannot
 silently drive a different mechanism with a guessed name.
+If several matching bodies share one command (for example, mirrored arms), a
+pose step waits for **all** of them. They must use the same joint units; one
+degree target cannot also describe a sliding body's travel in metres.
 
 `load` takes `loader` (0..3, or -1 for the nearest) and chooses one of the three things
 a Loader can dispense: a bare Pin by default, a bare Cup with `"cups": true`, or a Pin

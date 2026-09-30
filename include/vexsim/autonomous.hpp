@@ -80,7 +80,7 @@ class AutonRunner {
   void begin(const State& now);
   AutonProgram program_;
   const Config* profile_{};
-  std::vector<size_t> body_indices_; // per step; checked against the active profile at construction
+  std::vector<std::vector<size_t>> body_indices_; // every body sharing a command, checked up front
   AutonResult result_;
   size_t step_{};
   double elapsed_{}, start_x_{}, start_y_{}, start_heading_{};

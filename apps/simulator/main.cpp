@@ -168,8 +168,11 @@ struct App {
       if(sim.config().claw.enabled){actions.push_back({"collect","",-1});actions.push_back({"score","",0});}
     }
     for(const auto& body:sim.config().bodies)if(!body.command.empty()){
-      if(body.hold||body.actuator=="pneumatic")actions.push_back({"joint",body.command,body.start});
-      if(body.actuator=="motor")actions.push_back({"motor",body.command,1});
+      const auto already=[&](const char* action){return std::any_of(actions.begin(),actions.end(),
+        [&](const Choice& choice){return choice.action==action&&choice.joint==body.command;});};
+      if((body.hold||body.actuator=="pneumatic")&&!already("joint"))
+        actions.push_back({"joint",body.command,body.start});
+      if(body.actuator=="motor"&&!already("motor"))actions.push_back({"motor",body.command,1});
     }
     actions.push_back({"wait","",0});
     auto& step=auton_draft.steps[auton_selected];
