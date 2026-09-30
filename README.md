@@ -20,7 +20,7 @@ From this repository:
 ./sim bench --runs 3 --variant= --variant=--overlap-render
 ```
 
-Double-click `run-1516X.command` for the same default launch. Close an older simulator window first. On the ready screen, choose **Free Practice**, **Skills**, or **Auton Simulator** with the on-screen buttons or keys 1–3. Enter (or Controller A) starts driving; Auton Simulator opens the built-in routine editor. The physics clock stays at zero until a drive or routine starts. P/Space pauses and Enter/A resumes. Private CAD assets must exist locally: the active profile is `robots/1516X/robot.json`, using `local-assets/articulated-v4`. A fresh clone does not contain private STEP files or generated meshes; see [CAD import](docs/CAD_IMPORT.md).
+Double-click `run-1516X.command` for the same default launch. Close an older simulator window first. On the ready screen, choose **Free Practice**, **Skills**, or **Auton Simulator** with the on-screen buttons or keys 1–3. Enter (or Controller A) starts driving; Auton Simulator opens the built-in routine editor. The physics clock stays at zero until a drive or routine starts. P/Space pauses and Enter/A resumes. Private CAD assets must exist locally: the active profile is `robots/1516X/robot.json`, using `local-assets/articulated-v4`. A fresh clone does not contain private STEP files or generated meshes. Run `./sim example` to drive the included robot or `./sim test` to check the physics without private CAD; see [CAD import](docs/CAD_IMPORT.md) to add a robot.
 
 ## Import and share a different robot
 

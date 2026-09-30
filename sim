@@ -55,6 +55,18 @@ if [[ "$mode" == --* ]]; then set -- "$mode" "$@"; mode=run; fi
 if [[ "$mode" == bundle ]]; then exec python3 tools/robot-package.py bundle "$@"; fi
 if [[ "$mode" == install ]]; then exec python3 tools/robot-package.py install "$@"; fi
 
+# The tracked 1516X profile references a private CAD render pack. Tell someone
+# using a fresh clone what is missing before downloading or building anything.
+case "$mode" in
+  run|skills|hq|fast|smoke|audit|bench)
+    if [[ ! -d robots/1516X/local-assets ]]; then
+      echo '1516X CAD render assets are missing from this checkout.' >&2
+      echo 'Run ./sim example to try the simulator, or see docs/CAD_IMPORT.md to add your own CAD.' >&2
+      exit 1
+    fi
+    ;;
+esac
+
 # Dependency checkout and CMake configure are skipped once they are in place,
 # because re-verifying them on every launch is the slowest part of starting up.
 if (( fresh )) || [[ ! -d .deps/mujoco-3.4.0 ]]; then
