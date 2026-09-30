@@ -790,7 +790,7 @@ void Simulation::apply_grip(const Command& command) {
   for(size_t i=0;i<guide_until_s_.size();++i){
     if(data_->time>guide_until_s_[i])continue;
     const int body=piece_body_[i];const auto* p=data_->xipos+3*body;
-    int best=-1;double best_offset=.035;
+    int best=-1;double best_offset=.04;
     for(size_t g=0;g<goal_body_.size();++g){const auto* goal=data_->xpos+3*goal_body_[g];
       const double offset=std::hypot(p[0]-goal[0],p[1]-goal[1]),above=p[2]-goal_top_m_[g];
       if(offset<best_offset&&above>-.03&&above<.25){best=int(g);best_offset=offset;}}
@@ -1539,7 +1539,13 @@ State Simulation::state() const {
     // Without help a motor-driven single Pin released 15 mm off the low-Goal axis
     // settled on its rim. The release guide in apply_grip now seats every payload
     // on every Goal from 30 mm off axis (scoring_tests), so READY means that.
-    const double window=s.field.nearest_goal_occupied?.015:.030;
+    // An empty low Goal has a broad funnel immediately below the claw. A lone
+    // Pin close to that rim can seat from 35 mm off axis; taller drops and
+    // occupied Goals retain their narrower measured approach window.
+    const bool low_pin=s.field.nearest_goal_clearance_m<.04 && !s.field.nearest_goal_occupied &&
+      held_[0].index>=0 && held_[1].index<0 &&
+      config_.field.find_type(config_.field.pieces[held_[0].index].type)->shape=="override_pin";
+    const double window=s.field.nearest_goal_occupied?.015:(low_pin?.038:.030);
     s.field.goal_aligned=s.field.nearest_goal_offset_m<=window&&
       s.field.nearest_goal_clearance_m>=.003&&!s.field.goal_release_blocked;
   }

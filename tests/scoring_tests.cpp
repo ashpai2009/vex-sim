@@ -22,7 +22,8 @@ int main(int argc,char**argv){try{
   base.start_x_m=0;base.start_y_m=-.65;base.start_heading_deg=0;
   int failures=0;
   for(double goal_height:{.0825,.1465,.2227})for(int payload:{0,1,2})
-    for(double target_offset:(goal_height==.0825&&payload==0?std::vector<double>{0.,.015,.025,.04}:std::vector<double>{0.}))try{
+    for(double target_offset:(goal_height==.0825&&payload==0?std::vector<double>{0.,.015,.025,.035,.04}:
+      goal_height==.0825?std::vector<double>{0.,.025}:std::vector<double>{0.}))try{
     auto c=base;Structure goal;goal.name="goal";goal.shape="override_goal";goal.size_m={.1425,.1425,goal_height};c.field.structures.push_back(goal);
     double mouth_y=0;int rollers=0;
     for(const auto&r:c.rollers)if(r.parent=="claw"&&r.command=="gripper"){mouth_y+=r.position_m[1];++rollers;}
@@ -67,7 +68,7 @@ int main(int argc,char**argv){try{
        <<" aligned="<<f.goal_aligned<<" claw="<<sim.state().mechanisms.claw_angle_deg<<"\n";}
     require(sim.state().mechanisms.held==c.field.pieces.size(),"payload remains carried through Goal approach");
     require(std::abs(at[0]-target_offset)<.008&&std::abs(at[1])<.008,"drivetrain can place payload at the intended Goal offset");
-    if(target_offset>.03){
+    if(target_offset>.038){
       require(!sim.state().field.goal_aligned,
         "driver cue refuses a Pin offset that can perch on the Goal rim rather than enter the socket");
       continue;
