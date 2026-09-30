@@ -699,40 +699,31 @@ void Simulation::apply_stack_posture() {
   // Standing Pins, Cups and the stacks built from them stand straight or fall;
   // they do not come to rest at a lean. Only a piece that has nearly stopped is
   // touched, so how a hit plays out is still the contact physics alone. At rest
-  // within 10 degrees of vertical - inside both pieces' own balance angles (Pin
-  // 12.2, Cup about 20) - a gentle damped torque finishes standing it up, which
-  // removes the few-degree lean a payload kept after seating on a Goal. At rest
-  // between 20 and 60 degrees it can only be propped on something, so a small
-  // push carries it on over. Pieces on the robot are left alone.
-  std::vector<char> on_robot(piece_body_.size(),0);
-  std::vector<int> piece_of(model_->nbody,-1);
-  for(size_t i=0;i<piece_body_.size();++i)piece_of[piece_body_[i]]=int(i);
-  const int robot=model_->body_rootid[chassis_];
-  for(int k=0;k<data_->ncon;++k){const auto& contact=data_->contact[k];
-    const int b1=model_->geom_bodyid[contact.geom[0]],b2=model_->geom_bodyid[contact.geom[1]];
-    const bool r1=model_->body_rootid[b1]==robot,r2=model_->body_rootid[b2]==robot;
-    if(r1==r2)continue;
-    const int piece=piece_of[r1?b2:b1];if(piece>=0)on_robot[piece]=1;}
-  const double straighten=radians(10),propped=radians(20),lying=radians(60);
+  // below the tip's balance angle a gentle damped torque finishes standing it
+  // up. Beyond that angle a resting piece must finish falling, even if it is
+  // touching the robot; otherwise a side contact can indefinitely prop a Pin
+  // at the angle seen beside the intake.
+  const double lying=radians(60);
   for(size_t i=0;i<piece_body_.size();++i){
-    if(!piece_active_[i]||on_robot[i]||is_held(int(i))||ejecting_[0]==int(i)||ejecting_[1]==int(i))continue;
+    if(!piece_active_[i]||is_held(int(i))||ejecting_[0]==int(i)||ejecting_[1]==int(i))continue;
     const int body=piece_body_[i];const auto* r=data_->xmat+9*body;
     const double sign=r[8]<0?-1:1;const double axis[3]{sign*r[2],sign*r[5],sign*r[8]};
     const double tilt=std::acos(std::clamp(axis[2],-1.,1.));
-    if(tilt<radians(.3)||tilt>lying||(tilt>straighten&&tilt<propped))continue;
+    if(tilt<radians(.3)||tilt>lying)continue;
     mjtNum velocity[6]{};mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,body,velocity,0);
     if(std::hypot(velocity[0],velocity[1])>.5||std::hypot(velocity[3],velocity[4])>.05)continue;
     const auto* type=config_.field.find_type(config_.field.pieces[i].type);
+    const double balance=type->shape=="override_pin"?radians(12.2):radians(18);
     const double weight_moment=model_->body_mass[body]*config_.gravity_m_s2*type->height_m;
     // axis x z is the horizontal torque that turns the axis back toward vertical.
     const mjtNum lean[3]{axis[1],-axis[0],0};mjtNum torque[3]{};
-    if(tilt<=straighten){
+    if(tilt<=balance){
       const double inertia=model_->body_mass[body]*type->height_m*type->height_m/3;
       const double damping=2*std::sqrt(weight_moment*inertia);
       for(int a=0;a<2;++a)torque[a]=weight_moment*lean[a]-damping*velocity[a];
     }else{
       const double length=std::hypot(lean[0],lean[1]);
-      for(int a=0;a<2;++a)torque[a]=-.5*weight_moment*lean[a]/length;
+      for(int a=0;a<2;++a)torque[a]=-1.5*weight_moment*lean[a]/length;
     }
     mj_applyFT(model_.get(),data_.get(),nullptr,torque,data_->xipos+3*body,body,data_->qfrc_applied);
   }

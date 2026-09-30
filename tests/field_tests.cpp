@@ -879,14 +879,14 @@ int main(int argc, char** argv) {
       // 17.8 mm tip radius with its centre of mass 82.5 mm up, so it should fall
       // past atan(.0178/.0825) = 12.175 deg. A one-degree sweep puts the
       // simulated threshold between 12 and 13, so this brackets it to the degree.
-      for(double tilt:{12.,13.}) {
+      for(double tilt:{12.,13.,25.}) {
         Simulation sim(load_config(write_profile(field,"")));auto* d=sim.render_data();const auto* m=sim.model();
         const int pin=mj_name2id(m,mjOBJ_BODY,"piece0"),j=mj_name2id(m,mjOBJ_JOINT,"piece0_free");
         auto* q=d->qpos+m->jnt_qposadr[j];const double a=radians(tilt);
         q[2]=.0825*std::cos(a)+.0178*std::cos(pi/12)*std::sin(a)+.0001;
         q[3]=std::cos(a/2);q[4]=std::sin(a/2);q[5]=q[6]=0;mj_forward(m,d);
         double lowest=1;for(int i=0;i<1500;++i){sim.step({});lowest=std::min(lowest,d->xmat[9*pin+8]);}
-        require(tilt==12?lowest>.95:lowest<.5,"the toppling threshold matches the tip-support geometry to the degree");
+        require(tilt==12?lowest>.95:lowest<.5,"a Pin within its balance angle recovers, while one beyond it falls instead of resting tilted");
       }
     });
     test("front intake flexwheels draw a Cup in and the intake off does not", [&] {
