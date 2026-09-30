@@ -47,12 +47,20 @@ def program_sources(files, root):
         directories = [root / name for name in ('src', 'include', 'lib') if (root / name).is_dir()]
         directories = directories or [root]
         for directory in directories:
+            try:
+                directory.resolve().relative_to(root)
+            except ValueError:
+                raise ValueError(f'project source directory points outside the selected repository: {directory}')
             for path in sorted(directory.rglob('*')):
                 if not path.is_file() or path.suffix.lower() not in SOURCE_SUFFIXES:
                     continue
                 if any(part in SKIP_FOLDERS or part.startswith('.') for part in path.relative_to(root).parts):
                     continue
                 resolved = path.resolve()
+                try:
+                    resolved.relative_to(root)
+                except ValueError:
+                    raise ValueError(f'project source points outside the selected repository: {path}')
                 if resolved not in seen:
                     found.append((resolved, Path('project') / path.relative_to(root)))
                     seen.add(resolved)

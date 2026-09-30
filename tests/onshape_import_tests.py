@@ -190,6 +190,14 @@ def program_project(work):
     check(len(explicit) == 2 and len({str(relative) for _, relative in explicit}) == 2,
           'two explicitly supplied main.cpp files cannot overwrite each other')
     check(len(source([main], work)) == 3, 'a file named twice is parsed only once')
+    outside = work.parent / 'private.cpp'
+    outside.write_text('// outside the project\n')
+    (work / 'src' / 'linked.cpp').symlink_to(outside)
+    try:
+        source([], work)
+        check(False, 'an untrusted project cannot import source through a symlink outside its folder')
+    except ValueError:
+        check(True, 'an untrusted project cannot import source through a symlink outside its folder')
 
 
 def custom_controls(work, simulator):
