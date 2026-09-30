@@ -2,6 +2,19 @@
 
 These checks establish behavior of the current model, not measured agreement with the real robot. No dynamics have been fitted to a real 1516X dataset. [Measurement protocol](MEASUREMENT_PROTOCOL.md) and [validation workflow](VALIDATION.md) describe the next accuracy gate and exact commands.
 
+## Studio versus fast lighting (September 30)
+
+Two sequential offscreen smoke runs per setting on the current complete 1516X
+profile, with 832 submitted geoms, measured median frame times of 38.09–38.17 ms
+with studio shadows and 14.10–14.12 ms with shadows disabled. Median graphics
+submission plus swap fell from 32.20–32.36 to 11.51–11.57 ms. This is a clear
+rendering tradeoff on this host, so `./sim fast` exposes the faster startup mode;
+the normal launch keeps shadows. The CAD, collisions, physics timestep and controls
+are unchanged. These offscreen samples do not measure visible-window FPS or
+Controller-to-photon latency. Per-frame physics time also fell because the faster
+renderer produces more frames per simulated second, so that number must not be
+mistaken for a physics-engine speedup.
+
 ## Lowered 1516X pickup pose (September 22)
 
 The connected moving lift, wrist mount, claw and roller assembly now starts 37 mm lower. The CAD-aligned collision floor for the lowest wrist roller is 11.295 mm above the tiles with lift at zero and wrist at −90°; the prior floor gap was 48.295 mm. The five motor-driven full-CAD pose captures were visually inspected at the lowered and raised states; moving hardware remains attached. The nine staged Goal approaches now raise the carriage by an additional 37 mm to preserve the earlier lip clearance, without bypassing solid contacts. Field pickup, nine Goal placements, untouched Skills Pin scoring route and the dedicated floor-clearance gate pass. This extra retraction is a practice geometry adjustment requested by the owner, not a measured lift endpoint on the real robot.

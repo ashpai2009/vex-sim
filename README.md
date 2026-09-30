@@ -10,6 +10,7 @@ From this repository:
 ./sim                 # build and drive 1516X on the Override field
 ./sim skills          # 60 s practice with the Override v2.0 RSC4 field inventory
 ./sim hq              # full Retina rendering and lighting effects
+./sim fast            # faster rendering with shadows off; full CAD and physics remain
 ./sim example         # explicitly choose the example robot
 ./sim preview         # static CAD inspection, driving disabled
 ./sim controller      # check direct V5 Controller USB inputs
@@ -35,6 +36,8 @@ A mated Onshape assembly can supply the rigid groups, moving joints, limits and 
 The bundle is a portable zip with the profile and required render assets; private CAD and code are excluded unless `--include-source` is requested. An unchanged live workspace requires one API call to confirm its revision; a complete cached version or microversion can be reused offline with zero calls. The synthetic end-to-end fixture uses nine calls for a first fetch, but real assemblies and export polling vary. Set a hard call cap with `--max-calls`. See [Onshape import](docs/ONSHAPE_IMPORT.md) for API-key setup, CAD mate requirements, measured versus estimated values, the source-code fallback and bundle details. This import path is tested on synthetic mated assemblies; the team's next live Onshape assembly has not yet been validated.
 
 The balanced setting keeps the complete active CAD pack, contact shadows and two-sample edge smoothing, reduces the scene raster in large windows, and leaves planar reflections off. The HUD remains at native resolution; F5 restores native scene resolution; F3 cycles fast lighting, studio shadows and reflections. F1 opens three compact controls pages; Tab moves between drive, pickup/loading and view/session help. A neutral gray studio background and outer floor are cosmetic and non-colliding, matching the reference recording’s uncluttered field presentation. Physics runs at 500 Hz with 100 Hz control, while normal display pacing targets 60 FPS. The default response mode steps before preparing the displayed scene; F6 or `--overlap-render` trades one pre-step frame of state age for render/physics overlap. Benchmark results are host dependent.
+
+For a slower Mac, `./sim fast` starts with shadows off, the same mode reached by pressing F3 while driving. In two offscreen 1516X runs per setting on this Mac, the median frame time fell from 38.13 ms with studio shadows to 14.11 ms with fast lighting; the scene still submitted all 832 visual geoms. This is a graphics tradeoff, not a change to robot physics or a measured Controller-to-screen delay. The normal launch retains shadows.
 
 ## Controls
 

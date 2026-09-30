@@ -12,6 +12,7 @@
 #   ./sim bench        repeated timed runs with spread
 #                      compare: ./sim bench --variant= --variant=--serial-physics
 #   ./sim hq           1516X with Retina resolution, multisampling and effects
+#   ./sim fast         1516X with fast lighting for lower render latency
 #   ./sim audit DIR    capture five motor-driven lift/wrist poses
 #   ./sim auton FILE   drive a saved autonomous routine, then report each step
 #   ./sim controller   check direct V5 Controller USB input
@@ -84,6 +85,7 @@ case "$mode" in
   run)     exec ./build/vex-sim "$robot" "$@" ;;
   skills)  exec ./build/vex-sim "$robot" --skills "$@" ;;
   hq)      exec ./build/vex-sim "$robot" --high-quality "$@" ;;
+  fast)    exec ./build/vex-sim "$robot" --fast-lighting "$@" ;;
   score-route) exec ./build/vex-sim-headless "$robot" score-route 36 "$@" ;;
   smoke)   exec ./build/vex-sim "$robot" --smoke "$@" ;;
   example) exec ./build/vex-sim robots/example/robot.json "$@" ;;

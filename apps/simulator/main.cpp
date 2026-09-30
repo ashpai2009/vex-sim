@@ -574,10 +574,10 @@ struct Resources {
 }
 int main(int argc,char** argv){
   try {
-    if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--auton=routines/NAME.json] [--smoke|--skills] [--driver-view] [--overlap-render] [--high-quality]");
+    if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--auton=routines/NAME.json] [--smoke|--skills] [--driver-view] [--overlap-render] [--high-quality|--fast-lighting]");
     std::string v5_port,audit_dir;
     std::string auton_path;
-    bool smoke_field=false,smoke=false,smoke_menu=false,skills_mode=false,high_quality=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false,native_resolution=false,large_window=false,uncapped=false,station_view=false,overlap_render=false;
+    bool smoke_field=false,smoke=false,smoke_menu=false,skills_mode=false,high_quality=false,fast_lighting=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false,native_resolution=false,large_window=false,uncapped=false,station_view=false,overlap_render=false;
     for(int i=2;i<argc;++i){const std::string arg=argv[i];
       if(arg=="--v5-port"){
         if(++i>=argc)throw std::runtime_error("--v5-port requires the Brain user serial tty; see docs/V5_CONTROLLER.md");
@@ -594,6 +594,7 @@ int main(int argc,char** argv){
       else if(arg=="--telemetry")telemetry_open=true;
       else if(arg=="--skills")skills_mode=true;
       else if(arg=="--high-quality")high_quality=true;
+      else if(arg=="--fast-lighting")fast_lighting=true;
       else if(arg=="--serial-physics")serial_physics=true;
       else if(arg=="--show-smoke")show_smoke=true;
       else if(arg=="--native-resolution")native_resolution=true;
@@ -604,9 +605,10 @@ int main(int argc,char** argv){
       else if(arg.rfind("--auton=",0)==0)auton_path=arg.substr(8);
       else throw std::runtime_error("Unknown option: "+arg);
     }
+    if(high_quality&&fast_lighting)throw std::runtime_error("Choose either --high-quality or --fast-lighting");
     auto config=vexsim::load_config(argv[1]);
     if(skills_mode&&config.has_field)config.field=vexsim::override_skills_field(std::move(config.field));
-    vexsim::Simulation sim(std::move(config));App a(sim,v5_port);Resources r;a.lighting=high_quality?2:1;a.low_latency=!overlap_render;if(station_view)a.driver_view();a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
+    vexsim::Simulation sim(std::move(config));App a(sim,v5_port);Resources r;a.lighting=fast_lighting?0:high_quality?2:1;a.low_latency=!overlap_render;if(station_view)a.driver_view();a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
     a.auton_draft_file=std::filesystem::current_path()/"routines/draft-auton.json";
     a.ready_screen=(!smoke||smoke_menu)&&audit_dir.empty()&&!sim.config().cad_preview;
     if(a.ready_screen)a.paused=true;
