@@ -170,6 +170,27 @@ def program_parser():
           'a pneumatic clamp toggled through a flag on a button press is found')
 
 
+def program_project(work):
+    source = load_tool('import-onshape').program_sources
+    main = work / 'src' / 'main.cpp'
+    header = work / 'include' / 'main.cpp'
+    library = work / 'lib' / 'custom.hpp'
+    for path in (main, header, library):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('// source\n')
+    (work / 'build' / 'generated.cpp').parent.mkdir()
+    (work / 'build' / 'generated.cpp').write_text('// ignored\n')
+    project = source([], work)
+    check(len(project) == 3 and len({str(relative) for _, relative in project}) == 3,
+          'a project keeps same-named sources separate and includes local library headers')
+    check(all('build' not in str(path) for path, _ in project),
+          'a project skips generated build sources')
+    explicit = source([main, header], None)
+    check(len(explicit) == 2 and len({str(relative) for _, relative in explicit}) == 2,
+          'two explicitly supplied main.cpp files cannot overwrite each other')
+    check(len(source([main], work)) == 3, 'a file named twice is parsed only once')
+
+
 class FakeOnshape:
     """Serves a fixture's responses through the same calls the real client makes, and
     counts them, so the number of API calls an import spends is tested, not claimed."""
@@ -342,6 +363,7 @@ def main():
     units()
     with tempfile.TemporaryDirectory(prefix='vexsim-onshape-client-') as client_dir:
         client_security(Path(client_dir))
+        program_project(Path(client_dir) / 'project')
     program_parser()
     work = Path(tempfile.mkdtemp(prefix='vexsim-onshape-'))
     try:

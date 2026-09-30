@@ -14,6 +14,22 @@ export ONSHAPE_ACCESS_KEY=...  ONSHAPE_SECRET_KEY=...     # from dev-portal.onsh
 ./sim drive robots/myteam
 ```
 
+If your team keeps its controls in a GitHub repository, clone that repository locally
+and pass its folder instead of listing files one by one:
+
+```sh
+git clone https://github.com/YOUR-TEAM/YOUR-ROBOT.git ~/robot-code
+./sim import robots/myteam --url "ONSHAPE_ASSEMBLY_LINK" --program-root ~/robot-code
+```
+
+`--program-root` reads C/C++ under `src/`, `include/`, and `lib/`, including your
+library headers, while skipping generated build directories. You can combine it with
+`--program` for a file elsewhere. The sources are copied with their directory names,
+so two `main.cpp` files cannot overwrite one another. The importer **reads source;
+it does not compile or execute third-party libraries**. A custom control abstraction
+the parser cannot recognize must be mapped in `setup.json`, and the import report
+shows what remained uncertain.
+
 It fetches the document, converts it, reads the program, works out the bodies,
 drivetrain, motors and buttons, builds the profile, and then **drives the robot and
 works every mechanism in the physics** before calling it done. Everything it decided
@@ -108,8 +124,8 @@ way it really moves imports with nothing else said. In order of importance:
 
 ## What the program needs
 
-Pass every file that declares motors, pistons or opcontrol (repeat `--program`). Read,
-never run:
+Pass every file that declares motors, pistons or opcontrol (repeat `--program`), or
+use `--program-root` for a local project checkout. Read, never run:
 
 - **Drive motors and their sides** from a LemLib `lemlib::Drivetrain` or a VEXcode
   `drivetrain` declaration (left side first), otherwise from stick-driven motors and

@@ -33,6 +33,42 @@ from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parent
+SOURCE_SUFFIXES = {'.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx'}
+SKIP_FOLDERS = {'.git', '.deps', 'build', 'build-release', 'node_modules', '__pycache__'}
+
+
+def program_sources(files, root):
+    """List source files deterministically without flattening different directories."""
+    found, seen = [], set()
+    if root:
+        root = root.resolve()
+        if not root.is_dir():
+            raise ValueError(f'program root is not a directory: {root}')
+        directories = [root / name for name in ('src', 'include', 'lib') if (root / name).is_dir()]
+        directories = directories or [root]
+        for directory in directories:
+            for path in sorted(directory.rglob('*')):
+                if not path.is_file() or path.suffix.lower() not in SOURCE_SUFFIXES:
+                    continue
+                if any(part in SKIP_FOLDERS or part.startswith('.') for part in path.relative_to(root).parts):
+                    continue
+                resolved = path.resolve()
+                if resolved not in seen:
+                    found.append((resolved, Path('project') / path.relative_to(root)))
+                    seen.add(resolved)
+    for path in files:
+        resolved = path.resolve()
+        if not resolved.is_file():
+            raise ValueError(f'program source does not exist: {path}')
+        if resolved.suffix.lower() not in SOURCE_SUFFIXES:
+            raise ValueError(f'program source is not a C/C++ file: {path}')
+        if resolved not in seen:
+            found.append((resolved, Path('explicit') / f'{len(found) + 1:03d}' / resolved.name))
+            seen.add(resolved)
+    if len(found) > 300 or sum(path.stat().st_size for path, _ in found) > 5_000_000:
+        raise ValueError('program selection is too large (300 files or 5 MB); pass only the robot source '
+                         'and headers with --program')
+    return found
 
 
 def run(label, command, quiet=False):
@@ -53,6 +89,8 @@ def main():
     source.add_argument('--fetched', type=Path, help='a folder fetch-onshape.py already wrote')
     parser.add_argument('--program', type=Path, action='append', default=[],
                         help='a source file declaring motors and opcontrol; repeat for several')
+    parser.add_argument('--program-root', type=Path,
+                        help='a local PROS/VEXcode project or library checkout; scan src/, include/ and lib/')
     parser.add_argument('--field', type=Path, help='a field.json to drive on (copied into the package)')
     parser.add_argument('--simulator', type=Path, default=ROOT / 'build' / 'vex-sim-headless')
     parser.add_argument('--max-calls', type=int, default=40,
@@ -62,6 +100,10 @@ def main():
     parser.add_argument('--rebuild', action='store_true',
                         help='keep assignments.json and setup.json as edited; redo only what follows them')
     args = parser.parse_args()
+    try:
+        sources = program_sources(args.program, args.program_root)
+    except ValueError as error:
+        parser.error(str(error))
     package = args.package
     package.mkdir(parents=True, exist_ok=True)
     python = sys.executable
@@ -79,12 +121,13 @@ def main():
         if run('onshape-assembly', [python, TOOLS / 'onshape-assembly.py', fetched, package / 'cad']):
             return 1
         controls = None
-        if args.program:
+        if sources:
             (package / 'program').mkdir(exist_ok=True)
             copies = []
-            for path in args.program:
-                copy = package / 'program' / path.name
-                if path.resolve() != copy.resolve():
+            for path, relative in sources:
+                copy = package / 'program' / relative
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                if path != copy.resolve():
                     shutil.copyfile(path, copy)
                 copies.append(copy)
             if run('parse-opcontrol', [python, TOOLS / 'parse-opcontrol.py', *copies,
@@ -92,7 +135,7 @@ def main():
                 return 1
             controls = package / 'controls.json'
         else:
-            print('\nno --program given: mechanisms will have no buttons until setup.json names their motors')
+            print('\nno program source given: mechanisms will have no buttons until setup.json names their motors')
         command = [python, TOOLS / 'mates-to-bodies.py', package]
         if controls:
             command += ['--controls', controls]
