@@ -27,8 +27,38 @@ library headers, while skipping generated build directories. You can combine it 
 `--program` for a file elsewhere. The sources are copied with their directory names,
 so two `main.cpp` files cannot overwrite one another. The importer **reads source;
 it does not compile or execute third-party libraries**. A custom control abstraction
-the parser cannot recognize must be mapped in `setup.json`, and the import report
-shows what remained uncertain.
+the parser cannot recognize can instead use a normalized controls file:
+
+```sh
+./sim import robots/myteam --url "ONSHAPE_ASSEMBLY_LINK" \
+    --program-root ~/robot-code --controls-file ~/robot-code/sim-controls.json
+```
+
+The minimum `sim-controls.json` shape is below. Use the motor variable names from
+your code; `drive_side` names the left and right tank groups, and each `binding`
+states which Controller button moves a mechanism motor in which direction. Include
+every motor and actual port. Cartridge colours mean red 100 rpm, green 200 rpm, blue
+600 rpm at the motor output.
+
+```json
+{
+  "schema_version": 1,
+  "motors": [
+    {"name": "left_drive", "ports": [1, 2], "cartridge": "blue", "drive_side": "left"},
+    {"name": "right_drive", "ports": [3, 4], "cartridge": "blue", "drive_side": "right"},
+    {"name": "lift", "ports": [5], "cartridge": "green"}
+  ],
+  "bindings": [
+    {"motor": "lift", "button": "r1", "direction": 1},
+    {"motor": "lift", "button": "r2", "direction": -1}
+  ]
+}
+```
+
+The importer validates this file and builds the same profile as it would from
+recognized source patterns. The import report still shows mechanical assignments
+that need human review; a controls file cannot tell the importer which CAD axle a
+motor is connected to.
 
 It fetches the document, converts it, reads the program, works out the bodies,
 drivetrain, motors and buttons, builds the profile, and then **drives the robot and

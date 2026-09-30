@@ -192,6 +192,31 @@ def program_project(work):
     check(len(source([main], work)) == 3, 'a file named twice is parsed only once')
 
 
+def custom_controls(work, simulator):
+    onshape_fixture.tank_robot(work / 'onshape')
+    controls = load_tool('parse-opcontrol').parse(onshape_fixture.PROGRAM)
+    mapping = work / 'controls.json'
+    mapping.write_text(json.dumps(controls))
+    command = [sys.executable, TOOLS / 'import-onshape.py', work / 'package',
+               '--fetched', work / 'onshape', '--controls-file', mapping,
+               '--simulator', simulator or work / 'no-simulator']
+    result = subprocess.run([str(c) for c in command], capture_output=True, text=True)
+    if not check(result.returncode == 0, 'custom code can provide a normalized controls mapping directly'):
+        print(result.stdout[-2000:] + result.stderr[-1000:])
+        return
+    profile = json.loads((work / 'package' / 'robot.json').read_text())
+    check(len(profile['motors']) >= 8 and any(a['action'] == 'lift' for a in profile['controls']['actions']),
+          'the direct mapping wires both drive and mechanism controls')
+    bad = dict(controls)
+    bad['motors'] = [dict(controls['motors'][0], ports=[22])]
+    mapping.write_text(json.dumps(bad))
+    try:
+        load_tool('import-onshape').checked_controls(mapping)
+        check(False, 'a manual mapping refuses an invalid V5 smart port')
+    except ValueError:
+        check(True, 'a manual mapping refuses an invalid V5 smart port')
+
+
 def export_archive(work):
     fetch = load_tool('fetch-onshape')
     assembly = load_tool('onshape-assembly')
@@ -405,6 +430,8 @@ def main():
         tank_lift(work / 'tank', simulator)
         (work / 'fourbar').mkdir()
         four_bar(work / 'fourbar', simulator)
+        (work / 'custom').mkdir()
+        custom_controls(work / 'custom', simulator)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     if failures:

@@ -71,6 +71,36 @@ def program_sources(files, root):
     return found
 
 
+def checked_controls(path):
+    """A hand-authored or externally generated controls proposal for custom code."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        raise ValueError(f'cannot read controls file {path}: {error}')
+    if not isinstance(data, dict) or data.get('schema_version') != 1:
+        raise ValueError('controls file must be a schema_version 1 JSON object')
+    if not isinstance(data.get('motors'), list) or not isinstance(data.get('bindings'), list):
+        raise ValueError('controls file needs motors and bindings arrays')
+    for motor in data['motors']:
+        if not isinstance(motor, dict) or not isinstance(motor.get('name'), str) or not motor['name'] \
+                or not isinstance(motor.get('ports'), list) or not motor['ports'] \
+                or any(type(port) is not int or port < 1 or port > 21 for port in motor['ports']):
+            raise ValueError('each controls motor needs a name and V5 smart ports 1-21')
+        if motor.get('cartridge') not in ('red', 'green', 'blue'):
+            raise ValueError(f'motor {motor["name"]} needs cartridge red, green or blue')
+    for binding in data['bindings']:
+        if not isinstance(binding, dict) or not all(k in binding for k in ('motor', 'button', 'direction')):
+            raise ValueError('each controls binding needs motor, button and direction')
+        if binding['direction'] not in (-1, 1):
+            raise ValueError('controls binding direction must be +1 or -1')
+    data.setdefault('axes', {})
+    data.setdefault('drivetrain', {})
+    data.setdefault('pistons', [])
+    data.setdefault('piston_bindings', [])
+    data.setdefault('reviewed', False)
+    return data
+
+
 def run(label, command, quiet=False):
     print(f'\n=== {label} ===', flush=True)
     result = subprocess.run([str(c) for c in command], capture_output=True, text=True)
@@ -91,6 +121,8 @@ def main():
                         help='a source file declaring motors and opcontrol; repeat for several')
     parser.add_argument('--program-root', type=Path,
                         help='a local PROS/VEXcode project or library checkout; scan src/, include/ and lib/')
+    parser.add_argument('--controls-file', type=Path,
+                        help='normalized controls JSON when a custom code library cannot be parsed')
     parser.add_argument('--field', type=Path, help='a field.json to drive on (copied into the package)')
     parser.add_argument('--simulator', type=Path, default=ROOT / 'build' / 'vex-sim-headless')
     parser.add_argument('--max-calls', type=int, default=40,
@@ -102,8 +134,11 @@ def main():
     args = parser.parse_args()
     try:
         sources = program_sources(args.program, args.program_root)
+        controls_override = checked_controls(args.controls_file) if args.controls_file else None
     except ValueError as error:
         parser.error(str(error))
+    if args.rebuild and args.controls_file:
+        parser.error('--controls-file changes wiring; import normally instead of using --rebuild')
     package = args.package
     package.mkdir(parents=True, exist_ok=True)
     python = sys.executable
@@ -130,11 +165,16 @@ def main():
                 if path != copy.resolve():
                     shutil.copyfile(path, copy)
                 copies.append(copy)
-            if run('parse-opcontrol', [python, TOOLS / 'parse-opcontrol.py', *copies,
-                                       '--out', package / 'controls.json'], quiet=True):
-                return 1
+            if not controls_override:
+                if run('parse-opcontrol', [python, TOOLS / 'parse-opcontrol.py', *copies,
+                                           '--out', package / 'controls.json'], quiet=True):
+                    return 1
+                controls = package / 'controls.json'
+        if controls_override is not None:
             controls = package / 'controls.json'
-        else:
+            controls.write_text(json.dumps(controls_override, indent=2) + '\n')
+            print('\nusing the supplied controls mapping for this codebase')
+        elif not sources:
             print('\nno program source given: mechanisms will have no buttons until setup.json names their motors')
         command = [python, TOOLS / 'mates-to-bodies.py', package]
         if controls:
