@@ -2,6 +2,7 @@
 #include <mutex>
 #include "vexsim/model.hpp"
 #include "vexsim/visuals.hpp"
+#include "vexsim/start_placement.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -301,13 +302,15 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
 void Simulation::place_robot(double x_m, double y_m, double heading_deg) {
   if(!std::isfinite(x_m)||!std::isfinite(y_m)||!std::isfinite(heading_deg))
     throw std::runtime_error("start pose must be finite");
-  // A robot placed with a corner through the wall would be launched by the first
-  // contact, so the bound is the swept footprint radius, not the half width.
-  const double reach=std::hypot(config_.width_m,config_.length_m)/2;
+  // Validate the robot's actual projected starting footprint at this heading.
+  // A circumscribed radius made valid wall-contact starts impossible for a
+  // rectangular chassis, especially when it was rotated.
+  const auto footprint=start_footprint(config_,heading_deg);
   const double inner=config_.field_side_m/2;
-  if(std::abs(x_m)+reach>inner || std::abs(y_m)+reach>inner)
-    throw std::runtime_error("start pose puts the robot through the perimeter wall; keep it "
-      +std::to_string(reach)+" m clear of each wall");
+  constexpr double tolerance=1e-6;
+  if(x_m+footprint.min_x< -inner-tolerance||x_m+footprint.max_x>inner+tolerance||
+     y_m+footprint.min_y< -inner-tolerance||y_m+footprint.max_y>inner+tolerance)
+    throw std::runtime_error("start pose puts the robot through the perimeter wall");
   const double yaw=radians(heading_deg),start_yaw=radians(config_.start_heading_deg);
   if(config_.keep_upright){
     // The two slide axes were baked to the start heading, so the placement is

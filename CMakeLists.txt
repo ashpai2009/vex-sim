@@ -17,7 +17,7 @@ set_target_properties(mujoco_native PROPERTIES
   IMPORTED_LOCATION "${MUJOCO_FRAMEWORK}/Versions/A/libmujoco.3.4.0.dylib"
   INTERFACE_INCLUDE_DIRECTORIES "${VEXSIM_DEPS}/include-3.4.0")
 set(CMAKE_BUILD_RPATH "${VEXSIM_DEPS}/mujoco-3.4.0")
-add_library(vexsim_config src/config.cpp src/field.cpp src/override_geometry.cpp)
+add_library(vexsim_config src/config.cpp src/field.cpp src/override_geometry.cpp src/start_placement.cpp)
 target_include_directories(vexsim_config PUBLIC include PRIVATE "${VEXSIM_DEPS}/json")
 target_compile_options(vexsim_config PRIVATE -Wall -Wextra -Wpedantic)
 include(CTest)
@@ -99,6 +99,11 @@ if(BUILD_TESTING)
   target_link_libraries(autonomous-tests PRIVATE vexsim_core)
   target_include_directories(autonomous-tests PRIVATE "${VEXSIM_DEPS}/json")
   add_test(NAME autonomous COMMAND autonomous-tests "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json")
+  add_executable(start-placement-tests tests/start_placement_tests.cpp)
+  target_link_libraries(start-placement-tests PRIVATE vexsim_core)
+  add_test(NAME start-placement COMMAND start-placement-tests
+    "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json"
+    "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json")
   add_test(NAME auton-example COMMAND vex-sim-headless "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json" auton "${CMAKE_CURRENT_SOURCE_DIR}/routines/skills-opener.json")
   add_test(NAME auton-start-pose COMMAND vex-sim-headless "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json" auton "${CMAKE_CURRENT_SOURCE_DIR}/routines/start-pose.json")
   add_executable(driver-tests tests/driver_tests.cpp)
