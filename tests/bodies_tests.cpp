@@ -1,3 +1,4 @@
+#include <algorithm>
 // Imported mechanisms: the generic body tree, its actuation, and the button
 // chords that reach it. Everything here runs on tests/profiles/arm.json, a
 // synthetic three-joint robot with no private CAD: a yaw turret, a geared arm
@@ -328,6 +329,37 @@ int main(int argc, char** argv) {
               [](auto& v) { v.bodies[1].hold = false; });
       rejects("a joint that is both linked and driven",
               [](auto& v) { v.bodies[1].linked_to = "turret"; });
+    }
+
+    {
+      // A piston on the extension: no motor, one button that flips it each press,
+      // and full stroke in a fraction of a second, which is what makes a pneumatic
+      // clamp feel different from a motor-driven one.
+      auto piston = config;
+      auto& extension = piston.bodies[2];
+      extension.actuator = "pneumatic";
+      extension.pneumatic_force = 40;
+      piston.motors.erase(std::remove_if(piston.motors.begin(), piston.motors.end(),
+                                         [](const auto& m) { return m.assignment == "extension"; }), piston.motors.end());
+      piston.controls.actions.erase(std::remove_if(piston.controls.actions.begin(), piston.controls.actions.end(),
+                                                   [](const auto& a) { return a.action == "extension"; }),
+                                    piston.controls.actions.end());
+      vexsim::ActionBinding toggle; toggle.action = "extension"; toggle.buttons = {"a"}; toggle.toggle = true;
+      piston.controls.actions.push_back(toggle);
+      piston.validate();
+      vexsim::Simulation sim(piston);
+      vexsim::Command press; press.actions = {{"extension", 0, false, 0, true}};
+      run(sim, {}, .3);
+      check(joint_of(sim.state(), "extension") < .01, "a piston starts retracted at its rest pose");
+      run(sim, press, .05); run(sim, {}, .4);
+      const double out = joint_of(sim.state(), "extension");
+      check(out > .24, "one press drives the piston to full stroke within half a second, with no motor");
+      run(sim, press, .8);
+      check(joint_of(sim.state(), "extension") < .01, "the next press brings it back");
+      check(joint_of(sim.state(), "extension") < .01, "and holding that press for most of a second does not flip it again");
+      vexsim::Command out_cmd; out_cmd.actions = {{"extension", 1, false, 0, false}};
+      run(sim, out_cmd, .5); run(sim, {}, 1);
+      check(joint_of(sim.state(), "extension") > .24, "a held extend button sets the end and it stays there");
     }
 
     if (failures) throw std::runtime_error(std::to_string(failures) + " imported-mechanism test(s) failed");

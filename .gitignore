@@ -8,6 +8,14 @@
 .DS_Store
 __pycache__/
 *.pyc
+# Planning, AI and mechanics notes: local working documents, not repository docs.
 /plan.md
+/claudechanges.md
+/CLAUDE.md
+/bot mechanics.md
 
 /MUJOCO_LOG.TXT
+# An imported robot's CAD is the team's own; only its profile is shared deliberately.
+/robots/*/onshape/
+/robots/*/cad/
+/robots/*/program/

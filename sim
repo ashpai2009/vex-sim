@@ -15,6 +15,10 @@
 #   ./sim audit DIR    capture five motor-driven lift/wrist poses
 #   ./sim auton FILE   drive a saved autonomous routine, then report each step
 #   ./sim controller   check direct V5 Controller USB input
+#   ./sim import DIR --url ONSHAPE_LINK --program main.cpp
+#                      import a robot from its mated Onshape assembly and program,
+#                      then prove it drives (see docs/ONSHAPE_IMPORT.md)
+#   ./sim drive DIR    drive a robot imported into DIR
 #   ./sim build        build only, do not launch
 #
 # Anything after the word is passed straight through, so `./sim smoke --high-quality`
@@ -67,6 +71,12 @@ case "$mode" in
     exec ./build/vex-sim-headless "$robot" auton "$routine" "$@"
     ;;
   controller) exec ./build/vex-controller-check "$@" ;;
+  import)  exec python3 tools/import-onshape.py "$@" ;;
+  drive)
+    target="${1:?usage: ./sim drive robots/NAME}"
+    shift
+    exec ./build/vex-sim "$target/robot.json" "$@"
+    ;;
   run)     exec ./build/vex-sim "$robot" "$@" ;;
   skills)  exec ./build/vex-sim "$robot" --skills "$@" ;;
   hq)      exec ./build/vex-sim "$robot" --high-quality "$@" ;;

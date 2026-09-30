@@ -210,7 +210,7 @@ def bindings_to_roles(controls, mechanism_motors):
 
 
 def build(answers, proposal, controls, build_state, manifest=None, meshes_dir=None,
-          out_path=None):
+          out_path=None, assembly=None):
     b = build_state
     drivetrain = answers.get('drivetrain') or {}
     mechanisms_in = answers.get('mechanisms') or {}
@@ -260,11 +260,17 @@ def build(answers, proposal, controls, build_state, manifest=None, meshes_dir=No
 
     centres = dt_proposal.get('centres_m') or []
     axles = dt_proposal.get('axles') or []
-    if len(centres) != 4 or len(axles) != 4:
+    if dt_proposal.get('wheels_robot'):
+        # An importer that already knows the robot's frame (mates-to-bodies.py) states
+        # each wheel in it, in the engine's order, with any chain between wheels.
+        wheels = [dict(w) for w in dt_proposal['wheels_robot']]
+    elif len(centres) != 4 or len(axles) != 4:
         b.problems.append(f'{len(centres)} wheel placements in the proposal, expected 4')
         return None
+    else:
+        wheels = None
     placed = []
-    for centre, axle in zip(centres, axles):
+    for centre, axle in (zip(centres, axles) if wheels is None else ()):
         # drive_angle_deg is the direction the wheel rolls, which is perpendicular to
         # its axle: an omni on a 135 degree axle drives along 45. Using the axle angle
         # directly puts two wheels on the wrong diagonal and the drive cancels itself
@@ -277,8 +283,9 @@ def build(answers, proposal, controls, build_state, manifest=None, meshes_dir=No
     # rather than trusting it.
     def corner(wheel):
         return (0 if wheel['y_m'] > 0 else 1, 0 if wheel['x_m'] < 0 else 1)
-    wheels = sorted(placed, key=corner)
-    if len({corner(w) for w in wheels}) != 4:
+    if wheels is None:
+        wheels = sorted(placed, key=corner)
+    if layout == 'x_drive' and len({corner(w) for w in wheels}) != 4:
         b.problems.append('the four wheel centres do not fall in four different quadrants; '
                           'check the assembly is centred on its own origin')
         return None
@@ -301,10 +308,18 @@ def build(answers, proposal, controls, build_state, manifest=None, meshes_dir=No
     free_rpm = CARTRIDGE_RPM[cartridge]
     drive_ports = sorted(p for m in drive_pool for p in m['ports'])
     motor_count = drivetrain.get('motors') or (len(drive_ports) if drive_ports else 4)
-    if motor_count != 4:
+    if layout == 'x_drive' and motor_count != 4:
         b.problems.append(f'{motor_count} drivetrain motors found; the x_drive model uses one '
                           'per wheel, so say which four drive the wheels')
 
+    stated = (controls or {}).get('drivetrain') or {}
+    if drivetrain.get('external_ratio') is None and stated.get('wheel_rpm'):
+        drivetrain = dict(drivetrain, external_ratio=round(free_rpm / stated['wheel_rpm'], 4))
+        b.notes.append(f'external ratio {drivetrain["external_ratio"]:g} from your program: {stated.get("source")} '
+                       f'says the wheels turn at {stated["wheel_rpm"]:g} rpm on {free_rpm} rpm motors')
+    elif drivetrain.get('external_ratio') is None and dt_proposal.get('external_ratio'):
+        drivetrain = dict(drivetrain, external_ratio=dt_proposal['external_ratio'])
+        b.notes.append(f'external ratio {drivetrain["external_ratio"]:g} traced through the CAD gear train')
     profile = {
         'schema_version': 1,
         'name': answers.get('name') or 'Imported robot (not calibrated)',
@@ -352,12 +367,15 @@ def build(answers, proposal, controls, build_state, manifest=None, meshes_dir=No
     # `mechanisms` in the form is keyed by body name instead of by the built-in
     # lift/claw slots. The two are not mixed: a robot is described one way or the other.
     if manifest is not None:
-        bodies, motors, actions = build_imported(answers, manifest, controls, proposal,
-                                                 b, wheels, free_rpm)
+        bodies, motors, actions, placement = build_imported(answers, manifest, controls, proposal,
+                                                            b, wheels, free_rpm, profile['wheel_offset_z_m'],
+                                                            layout, assembly)
         if b.problems:
             return None
         profile['bodies'] = bodies
         profile['motors'] = motors
+        if placement and placement[2]:
+            profile['collision_boxes'] = placement[2]
         control_form = answers.get('controls') or {}
         profile['controls'] = {
             'device': 'auto',
@@ -373,11 +391,21 @@ def build(answers, proposal, controls, build_state, manifest=None, meshes_dir=No
             'actions': actions,
         }
         if meshes_dir:
-            known = {'chassis', 'field', 'wheel0', 'wheel1', 'wheel2', 'wheel3'}
+            known = {'chassis', 'field'} | {f'wheel{i}' for i in range(len(wheels))}
             known.update(body['name'] for body in bodies)
             found = visual_meshes_from(meshes_dir, out_path, known, b)
             if b.problems:
                 return None
+            # The packed triangles are still in assembly coordinates. Each file is
+            # placed so it lands where its body's parts were in the CAD: turned into the
+            # robot frame, and offset by where that body's own frame sits.
+            rotation, offsets = placement[0], placement[1]
+            for mesh in found:
+                where = offsets.get(mesh['body'])
+                if where is None:
+                    continue
+                mesh['position_m'] = round3(where)
+                mesh['rotation_deg'] = [round(v, 6) for v in rotation]
             profile['visual_meshes'] = found
             b.notes.append(f'{len(found)} packed mesh file(s) attached to '
                            f'{len({m["body"] for m in found})} bodies')
@@ -571,13 +599,59 @@ def bindings_for(controls, motor_name):
             if binding['motor'] == motor_name]
 
 
-def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm):
-    """The body tree, the motors wired to it, and the bindings that reach it."""
+def fitted_boxes(boxes, limit):
+    """At most `limit` axis-aligned boxes covering the given ones, merging whichever
+    pair adds the least empty volume. Parts are first pooled on a 6 cm grid, so a
+    frame of hundreds of screws and channels is tractable in plain Python."""
+    pooled = {}
+    for low, high in boxes:
+        key = tuple(int(((low[a] + high[a]) / 2) // .06) for a in range(3))
+        if key in pooled:
+            a, b = pooled[key]
+            pooled[key] = ([min(a[i], low[i]) for i in range(3)], [max(b[i], high[i]) for i in range(3)])
+        else:
+            pooled[key] = (list(low), list(high))
+    boxes = list(pooled.values())
+
+    def volume(box):
+        return max((box[1][0] - box[0][0]) * (box[1][1] - box[0][1]) * (box[1][2] - box[0][2]), 0.)
+
+    def union(a, b):
+        return ([min(a[0][i], b[0][i]) for i in range(3)], [max(a[1][i], b[1][i]) for i in range(3)])
+    while len(boxes) > limit:
+        best = None
+        for i in range(len(boxes)):
+            for k in range(i + 1, len(boxes)):
+                merged = union(boxes[i], boxes[k])
+                cost = volume(merged) - volume(boxes[i]) - volume(boxes[k])
+                if best is None or cost < best[0]:
+                    best = (cost, i, k, merged)
+        _, i, k, merged = best
+        boxes = [b for n, b in enumerate(boxes) if n not in (i, k)] + [merged]
+    return boxes
+
+
+def euler_xyz(matrix):
+    """MuJoCo's default intrinsic x-y-z Euler angles, in degrees, of a rotation matrix."""
+    sy = max(-1., min(1., matrix[0][2]))
+    b_angle = math.asin(sy)
+    if abs(sy) < .999999:
+        a = math.atan2(-matrix[1][2], matrix[2][2])
+        c = math.atan2(-matrix[0][1], matrix[0][0])
+    else:
+        a, c = math.atan2(matrix[2][1], matrix[1][1]), 0.
+    return [math.degrees(a), math.degrees(b_angle), math.degrees(c)]
+
+
+def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm, wheel_offset_z=0.,
+                   layout='x_drive', assembly=None):
+    """The body tree, the motors wired to it, the bindings that reach it, and where
+    each body's meshes go."""
     frame = answers.get('frame') or {}
     matrix = frame_matrix(frame.get('forward_axis_in_cad', '+Y'),
                           frame.get('up_axis_in_cad', '+Z'), b)
     if matrix is None:
-        return None, None, None
+        return None, None, None, None
     origin = (manifest.get('frame') or {}).get('origin_m') or [0, 0, 0]
     if (manifest.get('frame') or {}).get('origin_source', '').startswith('the assembly origin'):
         b.notes.append('the robot origin was taken from the assembly origin, not from the '
@@ -598,6 +672,12 @@ def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm):
     for body in manifest['bodies']:
         name = body['name']
         pivot_robot = to_robot(matrix, [body.get('pivot_m', [0, 0, 0])[a] - origin[a] for a in range(3)])
+        # The manifest's origin is at wheel-axle height; the engine's chassis frame sits
+        # wheel_offset_z above that plane's floor contact, i.e. the axles are at
+        # wheel_offset_z in the chassis frame.
+        pivot_robot[2] += wheel_offset_z
+        if name == 'chassis':
+            pivot_robot = [0., 0., 0.]
         absolute[name] = pivot_robot
         # chassis, the four drive wheels and anything else the engine already owns are
         # mesh and assignment targets, not entries in `bodies`.
@@ -667,9 +747,34 @@ def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm):
         if body.get('command') and not body.get('reflected_inertia'):
             b.provisional.append(f'bodies.{name}.reflected_inertia')
         for key in ('command', 'cartridge_rpm', 'efficiency', 'damping', 'hold',
-                    'output_per_motor_rev', 'linked_to', 'link_ratio'):
+                    'output_per_motor_rev', 'linked_to', 'link_ratio', 'actuator', 'pneumatic_force'):
             if body.get(key) is not None:
                 entry[key] = body[key]
+        if entry.get('actuator') == 'pneumatic':
+            # A piston: no motor to wire, and buttons from the program's solenoid.
+            for key in ('cartridge_rpm', 'output_per_motor_rev', 'efficiency'):
+                entry.pop(key, None)
+            if entry.get('pneumatic_force') is None:
+                b.provisional.append(f'bodies.{name}.pneumatic_force')
+            piston = form.get('piston')
+            fired = [p for p in (controls or {}).get('piston_bindings', []) if p['piston'] == piston]
+            buttons = form.get('buttons') or {}
+            if buttons.get('toggle'):
+                actions.append({'action': entry['command'], 'buttons': [buttons['toggle']], 'toggle': True})
+            for binding in ([] if buttons else fired):
+                if binding['action'] == 'toggle':
+                    actions.append({'action': entry['command'], 'buttons': [binding['button']], 'toggle': True})
+                else:
+                    actions.append({'action': entry['command'], 'buttons': [binding['button']],
+                                    'value': 1 if binding['action'] == 'extend' else -1})
+                b.notes.append(f'{name}: {binding["button"].upper()} {binding["action"]}s it, from your '
+                               f'program\'s piston "{piston}"')
+            if not any(a['action'] == entry['command'] for a in actions):
+                b.problems.append(f'{name} is a piston but no button fires it; set mechanisms.{name}.piston '
+                                  'to the solenoid\'s name in your program, or mechanisms.'
+                                  f'{name}.buttons.toggle to a button')
+            bodies.append(entry)
+            continue
 
         # --- wiring ----------------------------------------------------------
         if entry.get('command'):
@@ -763,7 +868,7 @@ def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm):
     drive_pool = [motor for motor in (controls or {}).get('motors', [])
                   if motor['name'] not in claimed]
     drive_ports = [port for motor in drive_pool for port in motor['ports']]
-    if controls and len(drive_ports) != 4:
+    if controls and layout == 'x_drive' and len(drive_ports) != 4:
         b.problems.append(f'{len(drive_ports)} motor(s) are left over for the drivetrain after the '
                           'mechanisms have taken theirs, and an X-drive needs exactly four; say '
                           'which motors drive which mechanism')
@@ -799,11 +904,49 @@ def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm):
                        'mirrored motor is made to run forward. The simulator takes wheel direction '
                        'from the CAD axle placements instead, so that flag is not copied; if the '
                        'robot pulls to one side when you drive it, set reversed on that wheel by hand')
-    for index, port in enumerate(sorted(drive_ports)[:4]):
-        source = port_motor.get(port, {})
-        motors.append({'name': f'drive{index}', 'assignment': f'wheel{index}', 'port': abs(port),
-                       'reversed': False,
-                       'cartridge_rpm': CARTRIDGE_RPM.get(source.get('cartridge'), free_rpm)})
+    if layout == 'tank':
+        # Each side's motors go on that side's wheels. Where wheels share a chain the
+        # motors all sit on the chain's first wheel, which is where the torque enters.
+        form = answers.get('drivetrain') or {}
+        side_of = {}
+        for motor in drive_pool:
+            side = motor.get('drive_side')
+            if motor['name'] in (form.get('left_motors') or []):
+                side = 'left'
+            elif motor['name'] in (form.get('right_motors') or []):
+                side = 'right'
+            side_of[motor['name']] = side
+        for side, test in (('left', lambda w: w['x_m'] < 0), ('right', lambda w: w['x_m'] >= 0)):
+            members = [i for i, w in enumerate(wheels) if test(w)]
+            roots = [i for i in members if wheels[i].get('coupled_to', -1) < 0]
+            ports = [p for m in drive_pool if side_of.get(m['name']) == side for p in m['ports']]
+            if not members:
+                b.problems.append(f'no {side} wheels; a tank needs wheels on both sides')
+                continue
+            if not ports:
+                b.problems.append(f'no {side} drive motors in your program; name them in '
+                                  f'drivetrain.{side}_motors in the setup form')
+                continue
+            if len(roots) > 1 and len(ports) % len(roots):
+                b.problems.append(f'{len(ports)} {side} motor(s) cannot be shared evenly over {len(roots)} '
+                                  'independent wheels; chain the wheels or say which motor drives which')
+                continue
+            for index, port in enumerate(sorted(ports)):
+                source = port_motor.get(port, {})
+                wheel = roots[index % len(roots)]
+                motors.append({'name': f'{side}{index + 1}', 'assignment': f'wheel{wheel}', 'port': abs(port),
+                               'reversed': False,
+                               'cartridge_rpm': CARTRIDGE_RPM.get(source.get('cartridge'), free_rpm)})
+        unsided = [m['name'] for m in drive_pool if side_of.get(m['name']) not in ('left', 'right')]
+        if unsided:
+            b.problems.append(f'drive motor(s) {unsided} are on neither side; set drivetrain.left_motors '
+                              'and right_motors in the setup form')
+    else:
+        for index, port in enumerate(sorted(drive_ports)[:4]):
+            source = port_motor.get(port, {})
+            motors.append({'name': f'drive{index}', 'assignment': f'wheel{index}', 'port': abs(port),
+                           'reversed': False,
+                           'cartridge_rpm': CARTRIDGE_RPM.get(source.get('cartridge'), free_rpm)})
 
     ports_seen = {}
     for motor in motors:
@@ -811,7 +954,52 @@ def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm):
             b.problems.append(f'port {motor["port"]} is wired to both "{ports_seen[motor["port"]]}" '
                               f'and "{motor["name"]}"; one smart port carries one device')
         ports_seen[motor['port']] = motor['name']
-    return bodies, motors, actions
+    # Where each body's packed meshes go: assembly point P lands at
+    # R (P - origin) + (0, 0, wheel_offset_z) in the chassis frame, less the body's own
+    # frame position there.
+    anchor = to_robot(matrix, [-v for v in origin])
+    anchor[2] += wheel_offset_z
+    where = {name: absolute.get(name, [0., 0., 0.]) for name in absolute}
+    for index, wheel in enumerate(wheels):
+        where[f'wheel{index}'] = [wheel['x_m'], wheel['y_m'], wheel_offset_z]
+    offsets = {name: [anchor[a] - position[a] for a in range(3)] for name, position in where.items()}
+    offsets['chassis'] = anchor
+    # With the assembly to hand, each body collides as a few boxes fitted to its own
+    # parts rather than one box around all of them, which is the difference between
+    # an intake roller that reaches a piece and a slab that shoves it.
+    if assembly is not None:
+        parts = {c['id']: c['bounds_m'] for c in assembly['components']}
+        by_name = {entry['name']: entry for entry in bodies}
+
+        def local(box, body):
+            corners = [to_robot(matrix, [box[k >> a & 1][a] for a in range(3)]) for k in range(8)]
+            low = [min(c[a] for c in corners) + offsets[body][a] for a in range(3)]
+            high = [max(c[a] for c in corners) + offsets[body][a] for a in range(3)]
+            return low, high
+        chassis_boxes = []
+        floor = wheel_offset_z - (proposal or {}).get('drivetrain', {}).get('wheel_radius_m', .04) + .008
+        for body in manifest['bodies']:
+            name = body['name']
+            members = [parts[c] for c in body.get('components', []) if c in parts]
+            if not members or name.startswith('wheel') and body['joint'] == 'builtin':
+                continue
+            fitted = [local(box, name) for box in fitted_boxes(members, 16 if name == 'chassis' else 8)]
+            proxies = []
+            for low, high in fitted:
+                if name == 'chassis':
+                    low[2] = max(low[2], floor)    # never below the tiles: the wheels carry it
+                size = [max(high[a] - low[a], .004) for a in range(3)]
+                if high[2] - low[2] < .004:
+                    continue
+                proxies.append({'size_m': round3(size), 'position_m': round3([(low[a] + high[a]) / 2 for a in range(3)])})
+            if name == 'chassis':
+                chassis_boxes = proxies
+            elif name in by_name and proxies:
+                by_name[name]['collision_boxes'] = proxies
+        if chassis_boxes:
+            b.notes.append(f'the frame collides as {len(chassis_boxes)} boxes fitted to its parts, all clear of the tiles')
+        return bodies, motors, actions, (euler_xyz(matrix), offsets, chassis_boxes)
+    return bodies, motors, actions, (euler_xyz(matrix), offsets, [])
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
@@ -824,6 +1012,8 @@ def main():
                         'component-to-body assignment and its joints')
     parser.add_argument('--meshes', type=Path, help='pack-cad-meshes.py output directory, inside '
                         'the profile directory; attaches per-body render meshes')
+    parser.add_argument('--assembly', type=Path, help='the converted assembly.json; with --bodies, fits '
+                        'collision boxes to each body\'s own parts')
     parser.add_argument('--out', type=Path, help='profile to write')
     args = parser.parse_args()
 
@@ -841,7 +1031,7 @@ def main():
     if args.meshes and not args.out:
         raise SystemExit('--meshes needs --out, because mesh paths are written relative to the profile')
     profile = build(load(args.answers), load(args.proposal), load(args.controls), state,
-                    load(args.bodies), args.meshes, args.out)
+                    load(args.bodies), args.meshes, args.out, load(args.assembly))
     print(VERSION)
     for note in state.notes:
         print(f'  note: {note}')

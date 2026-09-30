@@ -418,7 +418,10 @@ def main(simulator):
             # Every driven body has to be in a genuinely different pose at its maximum.
             # A hinge is judged on rotation and a slide on travel, because a hinge's
             # own origin sits on its pivot and never moves however the joint turns.
-            moved = [line for line in (posed.stdout or '').splitlines() if 'changed by' in line]
+            # A roller that turns whole revolutions ends where it began by design, and
+            # says so instead; the mechanisms proof is what shows it spins.
+            moved = [line for line in (posed.stdout or '').splitlines()
+                     if 'changed by' in line or 'spins whole turns' in line]
             check(len(moved) == 4, 'scoop: every driven body reports a pose change')
             for line in moved:
                 print('      ' + line.strip())

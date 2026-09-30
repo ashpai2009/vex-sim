@@ -1,0 +1,302 @@
+"""The Onshape import, end to end, with no Onshape account and no API calls.
+
+Two synthetic fetched documents (tests/onshape_fixture.py) go through
+tools/import-onshape.py exactly as a real fetch would, and nothing about either
+robot is told to the importer. It has to find out, from mates and the program:
+
+  Tank lift    six omnis on chained sides, a slider lift driven through a rack
+               relation, a claw riding the lift, an intake roller mated inside its
+               own sub-assembly, unmated screws; a PROS + LemLib program
+  Four-bar     four independently driven omnis, a parallelogram four-bar arm (a
+               closed loop the engine cannot build as a tree), and a clamp swung by
+               a pneumatic cylinder pinned into it; a VEXcode program that toggles
+               the clamp's solenoid on A
+
+Then the physics has to agree: the robot drives, and every mechanism reaches both
+ends of its travel and holds.
+
+    python3 tests/onshape_import_tests.py [path/to/vex-sim-headless]
+"""
+import importlib.util
+import json
+import math
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = ROOT / 'tools'
+sys.path.insert(0, str(ROOT / 'tests'))
+sys.path.insert(0, str(TOOLS))
+import onshape_fixture  # noqa: E402
+from onshape_client import OnshapeError, parse_document_url, sign  # noqa: E402
+
+failures = []
+
+
+def check(condition, why):
+    if not condition:
+        failures.append(why)
+    print(('PASS ' if condition else 'FAIL ') + why)
+    return condition
+
+
+def load_tool(name):
+    spec = importlib.util.spec_from_file_location(name.replace('-', '_'), TOOLS / f'{name}.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def importer(work, fixture, simulator):
+    fixture(work / 'onshape')
+    command = [sys.executable, TOOLS / 'import-onshape.py', work / 'pkg', '--fetched', work / 'onshape',
+               '--program', work / 'onshape' / 'program.cpp']
+    if simulator:
+        command += ['--simulator', simulator]
+    else:
+        command += ['--simulator', work / 'no-simulator']
+    result = subprocess.run([str(c) for c in command], capture_output=True, text=True)
+    return result
+
+
+def units():
+    assembly = load_tool('onshape-assembly')
+    check(abs(assembly.evaluate('-90 deg') + math.pi / 2) < 1e-12, 'a limit of -90 deg reads as -pi/2 radians')
+    check(abs(assembly.evaluate('14 in') - .3556) < 1e-12, 'a limit of 14 in reads as 0.3556 m')
+    check(abs(assembly.evaluate('(2 + #extra) * 1 mm', {'extra': 3}) - .005) < 1e-12,
+          'variables, parentheses and a trailing unit combine')
+    try:
+        assembly.evaluate('3 furlongs')
+        check(False, 'an unknown unit is refused rather than read as a number')
+    except assembly.ExpressionError:
+        check(True, 'an unknown unit is refused rather than read as a number')
+
+    link = parse_document_url('https://cad.onshape.com/documents/' + 'a' * 24 + '/w/' + 'b' * 24 + '/e/' + 'c' * 24)
+    check(link['did'] == 'a' * 24 and link['wvm'] == 'w' and link['eid'] == 'c' * 24,
+          'an assembly tab link splits into document, workspace and element')
+    try:
+        parse_document_url('https://cad.onshape.com/documents/abc')
+        check(False, 'a truncated link is refused with directions')
+    except OnshapeError as error:
+        check('address bar' in str(error), 'a truncated link is refused with directions')
+    header = sign('GET', '/api/x', 'a=1', 'Mon, 01 Jan 2024 00:00:00 GMT', 'n' * 25, 'application/json', 'ACCESS', 'SECRET')
+    check(header.startswith('On ACCESS:HmacSHA256:') and len(header) > 40,
+          'requests are signed with the documented On <key>:HmacSHA256:<signature> header')
+
+
+def program_parser():
+    parse = load_tool('parse-opcontrol').parse
+    lemlib = parse(onshape_fixture.PROGRAM)
+    sides = {m['name']: m.get('drive_side') for m in lemlib['motors']}
+    check(sides.get('left_mg') == 'left' and sides.get('right_mg') == 'right',
+          'LemLib\'s Drivetrain declaration says which motor group is the left side')
+    check(abs(lemlib['drivetrain'].get('wheel_rpm', 0) - 600) < 1e-9 and
+          abs(lemlib['drivetrain'].get('wheel_diameter_m', 0) - .08255) < 1e-6,
+          'it also states the wheel rpm and the 3.25 in wheel')
+    check(all(m['cartridge'] for m in lemlib['motors']), 'pros::MotorGearset::<colour> states each cartridge')
+    vexcode = parse(onshape_fixture.VEXCODE_PROGRAM)
+    sides = {m['name']: m.get('drive_side') for m in vexcode['motors']}
+    check(sides.get('LeftFront') == 'left' and sides.get('RightBack') == 'right' and 'Arm' not in
+          [n for n, s in sides.items() if s], 'VEXcode stick-driven motors are the drive, and an arm is not')
+    arm = [b for b in vexcode['bindings'] if b['motor'] == 'Arm']
+    check({(b['button'], b['direction']) for b in arm} == {('r1', 1), ('r2', -1)},
+          'spin(reverse, ...) is read as the opposite direction')
+    check(vexcode['pistons'] == [{'name': 'Clamp', 'port': 'A'}] and
+          any(b['piston'] == 'Clamp' and b['button'] == 'a' and b['action'] == 'toggle'
+              for b in vexcode['piston_bindings']),
+          'a pneumatic clamp toggled through a flag on a button press is found')
+
+
+class FakeOnshape:
+    """Serves a fixture's responses through the same calls the real client makes, and
+    counts them, so the number of API calls an import spends is tested, not claimed."""
+
+    def __init__(self, fixture_dir, polls=2):
+        self.d = Path(fixture_dir)
+        self.calls, self.polls, self.log = 0, polls, []
+        self.budget = None
+        record = json.loads((self.d / 'fetch.json').read_text())
+        self.features = {k: json.loads((self.d / v).read_text()) for k, v in record['features'].items()}
+
+    def _count(self, what):
+        self.calls += 1
+        self.log.append(what)
+
+    def assembly(self, *args, **kwargs):
+        self._count('assembly')
+        return json.loads((self.d / 'assembly.json').read_text())
+
+    def assembly_features(self, did, wvm, wvmid, eid, configuration='default', link=None, version=None):
+        self._count('features')
+        if eid == onshape_fixture.ELEMENT:
+            return self.features['root']
+        return next(v for k, v in self.features.items() if k != 'root')
+
+    def mate_values(self, *args, **kwargs):
+        self._count('matevalues')
+        return {'mateValues': []}
+
+    def variables(self, *args, **kwargs):
+        self._count('variables')
+        return []
+
+    def assembly_mass(self, *args, **kwargs):
+        self._count('mass')
+        return json.loads((self.d / 'mass.json').read_text())
+
+    def export_gltf(self, *args, **kwargs):
+        self._count('export')
+        self.pending = self.polls
+        return {'id': 'T1', 'requestState': 'ACTIVE'}
+
+    def translation(self, _):
+        self._count('status')
+        self.pending -= 1
+        return {'id': 'T1', 'requestState': 'ACTIVE' if self.pending > 0 else 'DONE',
+                'resultExternalDataIds': ['F1']}
+
+    def external_data(self, *args, **kwargs):
+        self._count('download')
+        return (self.d / 'export' / 'assembly.glb').read_bytes()
+
+
+def api_calls(work):
+    """The whole robot in a handful of calls, and nothing at all when it has not changed."""
+    fetch = load_tool('fetch-onshape')
+    fetch.time.sleep = lambda seconds: None
+    onshape_fixture.tank_robot(work / 'source')
+    url = f'https://cad.onshape.com/documents/{onshape_fixture.DOC}/w/{onshape_fixture.MICRO}/e/{onshape_fixture.ELEMENT}'
+    fake = FakeOnshape(work / 'source')
+    record = fetch.fetch(url, work / 'fetched', client=fake, log=lambda text: None)
+    print(f'  first fetch: {fake.calls} calls: {", ".join(fake.log)}')
+    check(fake.calls <= 12, f'a whole robot is fetched in at most 12 API calls (took {fake.calls})')
+    check(fake.log.count('export') == 1 and 'download' in fake.log,
+          'every part\'s mesh and colour comes from one glTF export of the assembly')
+    again = FakeOnshape(work / 'source')
+    fetch.fetch(url, work / 'fetched', client=again, log=lambda text: None)
+    check(again.calls == 1, 'fetching an unchanged robot again costs one call, to ask whether it changed')
+    immutable_url = url.replace('/w/', '/m/')
+    immutable_first = FakeOnshape(work / 'source')
+    fetch.fetch(immutable_url, work / 'immutable', client=immutable_first, log=lambda text: None)
+    immutable_again = FakeOnshape(work / 'source')
+    fetch.fetch(immutable_url, work / 'immutable', client=immutable_again, log=lambda text: None)
+    check(immutable_again.calls == 0,
+          'an unchanged microversion reuses its verified snapshot without spending an API call')
+    incomplete = work / 'immutable' / 'export' / 'assembly.glb'
+    incomplete.unlink()
+    missing_geometry = FakeOnshape(work / 'source')
+    fetch.fetch(immutable_url, work / 'immutable', client=missing_geometry, log=lambda text: None)
+    check(missing_geometry.calls > 0,
+          'a missing mesh forces an immutable snapshot to be fetched again')
+    other_url = url.replace(onshape_fixture.DOC, 'f' * 24)
+    other_document = FakeOnshape(work / 'source')
+    fetch.fetch(other_url, work / 'fetched', client=other_document, log=lambda text: None)
+    check(other_document.calls > 1,
+          'a different document cannot reuse an old snapshot even if its microversion string matches')
+    capped = FakeOnshape(work / 'source')
+    try:
+        fetch.fetch(url, work / 'capped', client=capped, log=lambda text: None, max_calls=4)
+        check(False, 'a fetch that would pass the call cap stops before spending past it')
+    except fetch.BudgetExceeded:
+        check(capped.calls == 1, 'a fetch that would pass the call cap stops before spending past it')
+    converted = subprocess.run([sys.executable, str(TOOLS / 'onshape-assembly.py'), str(work / 'fetched'),
+                                str(work / 'cad')], capture_output=True, text=True)
+    check(converted.returncode == 0 and '37 of 37 parts' in converted.stdout and 'Y-up to Z-up' in converted.stdout,
+          'the export is matched part by part to the assembly, and its up axis worked out from the mates')
+    mates = json.loads((work / 'cad' / 'mates.json').read_text())
+    check('shared by part volume' in (mates.get('mass_source') or ''),
+          'without per-part mass calls, Onshape\'s total mass is shared out by part volume')
+
+
+def tank_lift(work, simulator):
+    result = importer(work, onshape_fixture.tank_robot, simulator)
+    if not check(result.returncode == 0, 'the tank-lift robot imports with nothing told to it'):
+        print(result.stdout[-3000:] + result.stderr[-2000:])
+        return
+    profile = json.loads((work / 'pkg' / 'robot.json').read_text())
+    check(profile['drivetrain_type'] == 'tank' and len(profile['wheels']) == 6, 'six wheels on a tank base')
+    left = [w for w in profile['wheels'] if w['x_m'] < 0]
+    check(len(left) == 3 and all(w['drive_angle_deg'] == 90 for w in profile['wheels']),
+          'three a side, every one rolling fore-aft')
+    coupled = [w.get('coupled_to', -1) for w in profile['wheels']]
+    check(coupled == [-1, 0, 0, -1, 3, 3], 'gear relations chain each side\'s wheels to its first wheel')
+    drive = [m for m in profile['motors'] if m['assignment'].startswith('wheel')]
+    check(sorted(m['assignment'] for m in drive) == ['wheel0'] * 3 + ['wheel3'] * 3 and
+          {m['port'] for m in drive} == {1, 2, 3, 4, 5, 6}, 'the program\'s left and right groups drive their own side')
+    bodies = {b['name']: b for b in profile['bodies']}
+    check(set(bodies) == {'lift', 'claw_pivot', 'intake_roller'},
+          'the lift, the claw and the intake roller are the moving bodies; the sprocket rides its mount')
+    lift = bodies.get('lift', {})
+    check(lift.get('joint') == 'slide' and abs(lift.get('max', 0) - .3556) < 1e-6,
+          'the lift is a slide with the mate\'s 14 in of travel')
+    check(abs(lift.get('output_per_motor_rev', 0) - .121894) < 1e-6,
+          'the rack relation gives the lift its travel per motor turn')
+    check(bodies.get('claw_pivot', {}).get('parent') == 'lift', 'the claw rides the lift, as mated')
+    check(bodies.get('intake_roller', {}).get('hold') is False, 'the intake roller spins free, as its unlimited mate says')
+    actions = {(a['action'], a['buttons'][0], a['value']) for a in profile['controls']['actions']}
+    check({('lift', 'r1', 1), ('lift', 'r2', -1), ('claw_pivot', 'l1', 1), ('intake_roller', 'y', 1)} <= actions,
+          'each mechanism takes its buttons from the program motor that matches it')
+    report = (work / 'pkg' / 'IMPORT_REPORT.md').read_text()
+    check('rack relation' in report and 'faces' in report, 'the report names what it had to judge')
+    if simulator:
+        check('imported. Drive it' in result.stdout, 'it drives forward and every mechanism reaches its travel and holds')
+
+
+def four_bar(work, simulator):
+    result = importer(work, lambda out: onshape_fixture.fourbar_robot(out, geometry='per-part'), simulator)
+    if not check(result.returncode == 0, 'the four-bar robot imports with nothing told to it'):
+        print(result.stdout[-3000:] + result.stderr[-2000:])
+        return
+    profile = json.loads((work / 'pkg' / 'robot.json').read_text())
+    check(profile['drivetrain_type'] == 'tank' and len(profile['wheels']) == 4 and
+          not any('coupled_to' in w for w in profile['wheels']), 'four independently driven wheels, one motor each')
+    bodies = {b['name']: b for b in profile['bodies']}
+    driven = [b for b in bodies.values() if b.get('command') and b.get('actuator') != 'pneumatic']
+    check(len(driven) == 1 and driven[0]['min'] == -20 and driven[0]['max'] == 70,
+          'one driven arm with the lower pivot\'s mate limits')
+    followers = sorted((b.get('link_ratio'), b.get('linked_to')) for b in bodies.values() if b.get('linked_to'))
+    check([r for r, _ in followers] == [-1, 1] and {n for _, n in followers} == {driven[0]['name']},
+          'the loop becomes a second bar that follows 1:1 and a coupler that turns back to stay level')
+    check(any(a['buttons'] == ['r1'] and a.get('value') == 1 for a in profile['controls']['actions']),
+          'VEXcode\'s R1 raises the arm')
+    clamp = [b for b in bodies.values() if b.get('actuator') == 'pneumatic']
+    check(len(clamp) == 1 and clamp[0]['joint'] == 'hinge' and clamp[0]['max'] == 60,
+          'the piston pinned into the clamp makes the clamp hinge a pneumatic body with its mate limits')
+    check(len(clamp) == 1 and any(a['action'] == clamp[0]['command'] and a['buttons'] == ['a'] and a.get('toggle')
+                                  for a in profile['controls']['actions']),
+          'and the program\'s A toggle fires it')
+    check(not any('ylinder' in b['name'] or 'rod' in b['name'].lower() for b in bodies.values()),
+          'the barrel and rod ride the parts they are pinned to rather than becoming bodies')
+    if simulator:
+        check('imported. Drive it' in result.stdout, 'it drives and the arm reaches its travel and holds')
+
+
+def main():
+    simulator = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / 'build' / 'vex-sim-headless'
+    simulator = simulator if simulator.exists() else None
+    if simulator is None:
+        print('note: no simulator binary; the physics checks are skipped')
+    units()
+    program_parser()
+    work = Path(tempfile.mkdtemp(prefix='vexsim-onshape-'))
+    try:
+        (work / 'calls').mkdir()
+        api_calls(work / 'calls')
+        (work / 'tank').mkdir()
+        tank_lift(work / 'tank', simulator)
+        (work / 'fourbar').mkdir()
+        four_bar(work / 'fourbar', simulator)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if failures:
+        print(f'\n{len(failures)} check(s) failed')
+        return 1
+    print('\nPASS the Onshape import, end to end')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

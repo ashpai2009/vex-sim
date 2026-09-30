@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <vector>
 using namespace vexsim;
 static void require(bool b,const char* why){if(!b)throw std::runtime_error(why);}
 int main(int argc,char**argv){try{
@@ -20,7 +21,8 @@ int main(int argc,char**argv){try{
   base.field.pieces.clear();base.field.structures.clear();base.field.toggles.clear();base.field.zones.clear();
   base.start_x_m=0;base.start_y_m=-.65;base.start_heading_deg=0;
   int failures=0;
-  for(double goal_height:{.0825,.1465,.2227})for(int payload:{0,1,2})try{
+  for(double goal_height:{.0825,.1465,.2227})for(int payload:{0,1,2})
+    for(double target_offset:(goal_height==.0825&&payload==0?std::vector<double>{0.,.015,.025,.04}:std::vector<double>{0.}))try{
     auto c=base;Structure goal;goal.name="goal";goal.shape="override_goal";goal.size_m={.1425,.1425,goal_height};c.field.structures.push_back(goal);
     double mouth_y=0;int rollers=0;
     for(const auto&r:c.rollers)if(r.parent=="claw"&&r.command=="gripper"){mouth_y+=r.position_m[1];++rollers;}
@@ -38,8 +40,8 @@ int main(int argc,char**argv){try{
     // The physical wrist now rests 37 mm lower; raise the carriage by the
     // same amount for the established lip-clearance approach at each Goal.
     const double lowered_rest_offset=.037;
-    const double lift_height=(payload==0?std::max(0.,goal_height-.12):std::max(.02,goal_height+.03))
-      +lowered_rest_offset;
+    const double lift_height=(goal_height==.0825&&payload==0)?0.:
+      (payload==0?std::max(0.,goal_height-.12):std::max(.02,goal_height+.03))+lowered_rest_offset;
     for(int i=0;i<1000;++i){in.lift=sim.state().mechanisms.lift_height_m<lift_height?1:0;sim.step(in);}
     in.lift=0;in.wrist_pose=WristPose::Parallel;
     for(int i=0;i<800;++i)sim.step(in);
@@ -54,7 +56,7 @@ int main(int argc,char**argv){try{
     const int bottom=mj_name2id(sim.model(),mjOBJ_BODY,payload==2?"piece1":"piece0");
     for(int i=0;i<3500;++i){
       const auto* at=sim.data()->xpos+3*bottom;
-      in.forward=std::clamp(-at[1]*2.,-.25,.25);in.strafe=std::clamp(-at[0]*2.,-.1,.1);sim.step(in);
+      in.forward=std::clamp(-at[1]*2.,-.25,.25);in.strafe=std::clamp((target_offset-at[0])*2.,-.1,.1);sim.step(in);
     }
     in.forward=in.strafe=0;for(int i=0;i<300;++i)sim.step(in);
     const auto* at=sim.data()->xpos+3*bottom;
@@ -64,8 +66,13 @@ int main(int argc,char**argv){try{
        <<" occupied="<<f.nearest_goal_occupied<<" blocked="<<f.goal_release_blocked
        <<" aligned="<<f.goal_aligned<<" claw="<<sim.state().mechanisms.claw_angle_deg<<"\n";}
     require(sim.state().mechanisms.held==c.field.pieces.size(),"payload remains carried through Goal approach");
-    require(std::hypot(at[0],at[1])<.008,"drivetrain can place payload over Goal opening");
-    require(sim.state().field.goal_aligned&&sim.state().field.nearest_goal_offset_m<.008&&
+    require(std::abs(at[0]-target_offset)<.008&&std::abs(at[1])<.008,"drivetrain can place payload at the intended Goal offset");
+    if(target_offset>.03){
+      require(!sim.state().field.goal_aligned,
+        "driver cue refuses a Pin offset that can perch on the Goal rim rather than enter the socket");
+      continue;
+    }
+    require(sim.state().field.goal_aligned&&sim.state().field.nearest_goal_offset_m<target_offset+.008&&
       sim.state().field.nearest_goal_clearance_m>=.003,
       "driver snapshot reports a centered held payload as ready to score");
     const int goal_body=mj_name2id(sim.model(),mjOBJ_BODY,"goal");double support=0;
@@ -83,13 +90,14 @@ int main(int argc,char**argv){try{
       std::cout<<"  settled piece "<<piece<<" xy="<<p[0]<<","<<p[1]<<" z="<<p[2]<<"\n";
       require(std::hypot(p[0],p[1])<.025,"released payload stays centered on Goal");
       require(p[2]>goal_height+.003,"released payload is supported by Goal instead of floor");
+      if(payload==0)require(p[2]<goal_height+.025,"single Pin tip seats in the socket instead of balancing on its rim");
       require(std::abs(sim.data()->xmat[9*body+8])>.95,"released payload settles upright");
     }
     require(support>.02,"real Goal contacts support the released payload");
     require(sim.data()->warning[mjWARN_BADQACC].number==0,"Goal placement has no solver divergence");
     sim.reset();require(sim.state().mechanisms.held==0&&sim.ticks()==0,"reset clears nested grip");
     std::cout<<"PASS motor-driven Goal placement\n";
-  }catch(const std::exception&e){++failures;std::cerr<<"FAIL Goal "<<goal_height<<" payload "<<payload<<": "<<e.what()<<"\n";}
+  }catch(const std::exception&e){++failures;std::cerr<<"FAIL Goal "<<goal_height<<" payload "<<payload<<" offset "<<target_offset<<": "<<e.what()<<"\n";}
   try {
     // Exercise the entire floor-Pin path rather than placing a pre-seated
     // payload at the claw. The physical release must settle on the Goal.
@@ -109,6 +117,9 @@ int main(int argc,char**argv){try{
     for(int i=0;i<3500;++i){const auto* at=sim.data()->xpos+3*body;
       in.forward=std::clamp(-at[1]*2.,-.25,.25);in.strafe=std::clamp(-at[0]*2.,-.1,.1);sim.step(in);}
     in.forward=in.strafe=0;for(int i=0;i<300;++i)sim.step(in);
+    std::cout<<"Floor Pin release cue: offset="<<sim.state().field.nearest_goal_offset_m
+      <<" clearance="<<sim.state().field.nearest_goal_clearance_m
+      <<" ready="<<sim.state().field.goal_aligned<<'\n';
     require(sim.held_pin()==0&&sim.state().field.goal_aligned&&sim.state().field.nearest_goal_offset_m<.025,
       "floor-fed Pin reaches a scoring-ready Goal position");
     in.intake=-1;for(int i=0;i<1500;++i)sim.step(in);

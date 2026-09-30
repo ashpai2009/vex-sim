@@ -359,7 +359,7 @@ int main(int argc, char** argv) {
       return 1;
     }
     std::ofstream csv;
-    if (argc > 4) { csv.open(argv[4]); if (!csv) throw std::runtime_error("Could not open CSV output"); vexsim::csv_header(csv); vexsim::csv_row(csv, sim.state()); }
+    if (argc > 4) { csv.open(argv[4]); if (!csv) throw std::runtime_error("Could not open CSV output"); vexsim::csv_header(csv, sim.config().wheels.size()); vexsim::csv_row(csv, sim.state()); }
     double grabbed_at = -1,carried_height=0,parallel_at=-1;bool presented_upright=false;int carried_pin=-1,pickup_phase=0;
     // Both scripted routes now steer at a Pin instead of driving blind along +Y.
     // The starting layout puts a Cup with a Pin nested in it straight ahead, and a

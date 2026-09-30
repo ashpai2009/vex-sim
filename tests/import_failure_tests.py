@@ -118,7 +118,7 @@ def main():
         # --- the assignment ---------------------------------------------------
         result, wrote, _ = mapper(work, parts, [
             {'name': 'chassis', 'joint': 'fixed'},
-            dict(GOOD_BODIES[1], name='wheel7', joint='builtin')])
+            dict(GOOD_BODIES[1], name='wheel8', joint='builtin')])  # wheel0..wheel7 exist
         check(result.returncode != 0 and 'are built-in bodies' in result.stdout + result.stderr,
               'a body claiming to be built in under a name the engine does not have is refused')
 

@@ -28,9 +28,9 @@ VERSION = 'vexsim parse-opcontrol.py v1'
 # Cartridge free speed at the output shaft, and the colour teams say out loud.
 CARTRIDGES = {'red': 100, 'green': 200, 'blue': 600}
 GEARSETS = [
-    (re.compile(r'GEARSET_0?6\b|GEAR_BLUE|MotorGears\s*::\s*blue|ratio6_1', re.I), 'blue'),
-    (re.compile(r'GEARSET_18\b|GEAR_GREEN|MotorGears\s*::\s*green|ratio18_1', re.I), 'green'),
-    (re.compile(r'GEARSET_36\b|GEAR_RED|MotorGears\s*::\s*red|ratio36_1', re.I), 'red'),
+    (re.compile(r'GEARSET_0?6\b|GEAR_BLUE|Motor(?:Gears|Gearset)\s*::\s*(?:blue|ratio_0?6_to_1|rpm_600)|ratio6_1', re.I), 'blue'),
+    (re.compile(r'GEARSET_18\b|GEAR_GREEN|Motor(?:Gears|Gearset)\s*::\s*(?:green|ratio_18_to_1|rpm_200)|ratio18_1', re.I), 'green'),
+    (re.compile(r'GEARSET_36\b|GEAR_RED|Motor(?:Gears|Gearset)\s*::\s*(?:red|ratio_36_to_1|rpm_100)|ratio36_1', re.I), 'red'),
 ]
 # Buttons as the simulator's controls block names them.
 BUTTONS = ('l1', 'l2', 'r1', 'r2', 'a', 'b', 'x', 'y', 'up', 'down', 'left', 'right',
@@ -146,6 +146,9 @@ def parse_bindings(text, motors, problems):
             value = signed_value(arguments)
             if not value:
                 continue
+            # VEXcode states direction as a word: spin(reverse, 100, percent).
+            if re.search(r'\breverse\b', arguments):
+                value = -value
             if name not in motors:
                 problems.append(f'button {"+".join(buttons)} moves "{name}", which is not a '
                                 f'declared motor in this file')
@@ -179,6 +182,93 @@ def parse_axes(text, problems):
     return found
 
 
+# Drivetrain declarations name the left side first, in LemLib and in VEXcode alike.
+LEMLIB_DRIVETRAIN = re.compile(r'lemlib\s*::\s*Drivetrain\s+\w+\s*\(\s*&?\s*(\w+)\s*,\s*&?\s*(\w+)\s*,'
+                               r'\s*([-\d.]+)\s*,\s*([^,]+),\s*([-\d.]+)', re.I)
+VEXCODE_DRIVETRAIN = re.compile(r'(?:smart)?drive(?:train)?\s+\w+\s*=\s*(?:smart)?drive(?:train)?\s*\(\s*(\w+)\s*,\s*(\w+)', re.I)
+LEMLIB_WHEELS = {'325': 3.25, '275': 2.75, '4': 4.0, '2': 2.0, '125': 1.25, '2_75': 2.75, '3_25': 3.25}
+# Pistons: a solenoid on a three-wire port.
+PISTON_DECL = re.compile(r'(?:pros\s*::\s*)?(?:adi\s*::\s*|ADI)(?:DigitalOut|Pneumatics)\s+(\w+)\s*\(\s*\'?\"?([A-Ha-h])\'?\"?'
+                         r'|digital_out\s+(\w+)\s*=\s*digital_out\s*\([^)]*\.([A-H])\s*\)|pneumatics\s+(\w+)\s*=\s*pneumatics\s*\([^)]*\.([A-H])\s*\)',
+                         re.I)
+PISTON_SET = re.compile(r'\b(\w+)\s*\.\s*(set_value|set|toggle|extend|retract|open|close)\s*\(([^;]*)\)')
+NEW_PRESS = re.compile(r'new_press|pressed\s*\(\s*\)|PRESSED', re.I)
+
+
+def parse_drive(text, motors):
+    """Which motors the sticks drive, which side each is on, and what LemLib states."""
+    facts = {}
+    match = LEMLIB_DRIVETRAIN.search(text) or None
+    sides = None
+    if match:
+        sides = (match.group(1), match.group(2))
+        wheel = re.search(r'(?:Omniwheel|Wheel)\s*::\s*(?:NEW_|OLD_)?(\d+(?:_\d+)?)', match.group(4))
+        facts = {'source': 'lemlib::Drivetrain', 'track_width_m': round(float(match.group(3)) * .0254, 5),
+                 'wheel_rpm': float(match.group(5))}
+        if wheel and wheel.group(1) in LEMLIB_WHEELS:
+            facts['wheel_diameter_m'] = round(LEMLIB_WHEELS[wheel.group(1)] * .0254, 5)
+    else:
+        match = VEXCODE_DRIVETRAIN.search(text)
+        if match and match.group(1) in motors and match.group(2) in motors:
+            sides = (match.group(1), match.group(2))
+            facts = {'source': 'VEXcode drivetrain'}
+    if sides:
+        for name, side in zip(sides, ('left', 'right')):
+            if name in motors:
+                motors[name]['drive_side'] = side
+    # A motor moved by stick arithmetic is a drive motor even without a declaration:
+    # the stick read directly, or through a variable that holds a stick reading.
+    stick = r'get_analog|Axis\d\s*\.\s*(?:position|value)'
+    held = set(re.findall(r'\b(\w+)\s*=\s*[^;]*(?:' + stick + r')', text))
+    for move in MOVE.finditer(text):
+        name, arguments = move.group(1), move.group(2)
+        if name not in motors or 'drive_side' in motors[name]:
+            continue
+        if re.search(stick, arguments) or any(re.search(r'\b' + re.escape(v) + r'\b', arguments) for v in held):
+            side = 'left' if re.search(r'left|^l', name, re.I) else 'right' if re.search(r'right|^r', name, re.I) else None
+            motors[name]['drive_side'] = side or 'unknown'
+    return facts
+
+
+def parse_pistons(text, problems):
+    pistons, bindings = {}, []
+    for match in PISTON_DECL.finditer(text):
+        name = match.group(1) or match.group(3) or match.group(5)
+        port = (match.group(2) or match.group(4) or match.group(6)).upper()
+        pistons[name] = {'name': name, 'port': port}
+    for condition, body in clauses(text):
+        buttons = [b.group(1).lower() for b in BUTTON_PATTERN.finditer(condition)]
+        if not buttons:
+            continue
+        for move in PISTON_SET.finditer(body):
+            name, verb, arguments = move.group(1), move.group(2).lower(), move.group(3)
+            if name not in pistons:
+                continue
+            if verb == 'toggle' or '!' in arguments or re.search(r'\bnot\b', arguments):
+                action = 'toggle'
+            elif verb in ('extend', 'open') or re.search(r'true|\b1\b|HIGH', arguments, re.I):
+                action = 'extend'
+            else:
+                action = 'retract'
+            for button in buttons:
+                bindings.append({'button': button, 'piston': name, 'action': action,
+                                 'on_press': bool(NEW_PRESS.search(condition))})
+    # A toggle variable flipped on a press and written to the piston elsewhere.
+    for condition, body in clauses(text):
+        buttons = [b.group(1).lower() for b in BUTTON_PATTERN.finditer(condition)]
+        flipped = re.search(r'(\w+)\s*=\s*!\s*\1', body)
+        if buttons and flipped:
+            for name in pistons:
+                if re.search(r'\b' + re.escape(name) + r'\s*\.\s*set(?:_value)?\s*\(\s*' + re.escape(flipped.group(1)), text):
+                    for button in buttons:
+                        if not any(b['piston'] == name and b['button'] == button for b in bindings):
+                            bindings.append({'button': button, 'piston': name, 'action': 'toggle', 'on_press': True})
+    for piston in pistons.values():
+        if not any(b['piston'] == piston['name'] for b in bindings):
+            problems.append(f"piston {piston['name']} on port {piston['port']} has no button that fires it")
+    return list(pistons.values()), bindings
+
+
 def parse(text):
     problems = []
     text = strip_comments(text)
@@ -187,16 +277,19 @@ def parse(text):
         problems.append('no motor declarations found; paste the file that declares your motors')
     bindings = parse_bindings(text, motors, problems)
     axes = parse_axes(text, problems)
+    drivetrain = parse_drive(text, motors)
+    pistons, piston_bindings = parse_pistons(text, problems)
     bound = {b['motor'] for b in bindings}
     for motor in motors.values():
-        if motor['name'] not in bound:
+        if motor['name'] not in bound and not motor.get('drive_side'):
             # A drivetrain motor is driven by sticks, not buttons, so this is a note.
             problems.append(f"motor {motor['name']} on port {motor['ports']} has no button "
                             f"binding; say whether it is a drivetrain motor or which button "
                             f"moves it")
     return {'schema_version': 1, 'tool': VERSION, 'reviewed': False,
             'motors': sorted(motors.values(), key=lambda m: m['ports']),
-            'bindings': bindings, 'axes': axes, 'problems': problems}
+            'bindings': bindings, 'axes': axes, 'drivetrain': drivetrain,
+            'pistons': pistons, 'piston_bindings': piston_bindings, 'problems': problems}
 
 
 def report(result):
@@ -220,6 +313,14 @@ def report(result):
     else:
         lines.append('No button bindings found.')
     lines.append('')
+    sides = {m['name']: m['drive_side'] for m in result['motors'] if m.get('drive_side')}
+    if sides:
+        lines.append('Drive motors: ' + ', '.join(f'{n} ({s})' for n, s in sides.items()))
+    if result.get('drivetrain'):
+        lines.append('Drivetrain as the program states it: ' + json.dumps(result['drivetrain']))
+    for piston in result.get('pistons', []):
+        fired = [f"{b['button'].upper()} {b['action']}" for b in result['piston_bindings'] if b['piston'] == piston['name']]
+        lines.append(f"Piston {piston['name']} on port {piston['port']}: " + (', '.join(fired) or 'no button'))
     lines.append('Stick axes referenced: ' + (', '.join(sorted(result['axes'])) or 'none'))
     lines.append('')
     lines.append('This tool does not decide which motor is the lift, the claw or the intake.')
@@ -230,10 +331,11 @@ def report(result):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('source', type=Path, help='opcontrol source, or any file declaring motors')
+    parser.add_argument('source', type=Path, nargs='+',
+                        help='opcontrol source, and any other files that declare motors (read together)')
     parser.add_argument('--out', type=Path, help='write the proposal as JSON')
     args = parser.parse_args()
-    result = parse(args.source.read_text(errors='replace'))
+    result = parse('\n'.join(path.read_text(errors='replace') for path in args.source))
     print(report(result))
     if result['problems']:
         print('\nchecks that did not pass:')

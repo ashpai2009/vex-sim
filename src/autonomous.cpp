@@ -242,7 +242,8 @@ Command AutonRunner::advance(const State& now, double dt, int* loader, bool* cup
     const double forward=open?field.open_goal_forward_m:field.nearest_goal_forward_m;
     const double sideways=open?field.open_goal_strafe_m:field.nearest_goal_strafe_m;
     const double clearance=open?field.open_goal_clearance_m:field.nearest_goal_clearance_m;
-    const double window=std::min(step.tolerance,open?.020:.010);
+    const bool single_pin=now.mechanisms.held_pin&&!now.mechanisms.held_cup;
+    const double window=std::min(step.tolerance,single_pin?.008:(open?.020:.010));
     if(field.goal_release_blocked&&phase_<3){
       // The payload is sitting on the claw plate, not hanging through it, so no
       // amount of lining up will drop it. Stop rather than release into a Goal
@@ -272,7 +273,7 @@ Command AutonRunner::advance(const State& now, double dt, int* loader, bool* cup
       // lowering after aligning throws the alignment away, which is what made an
       // earlier version of this step chase its own tail and never release.
       error=clearance;
-      const bool reached=clearance<=.030;
+      const bool reached=clearance<=(single_pin?.020:.030);
       // Bottomed means the carriage has stopped coming down, not that it reached
       // zero. Carrying with the claw parallel the lift stops against its own
       // hardware around 100 mm, and waiting for zero simply never finishes.

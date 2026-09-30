@@ -70,12 +70,16 @@ void install_grasp_filter() {
   std::call_once(once,[]{previous_contact_filter=mjcb_contactfilter;mjcb_contactfilter=grasp_contact_filter;});
 }
 }
-std::array<double, 4> mix_drive(const Config& c, Command command) {
+std::vector<double> mix_drive(const Config& c, Command command) {
   for (double v : {command.forward, command.strafe, command.turn})
     if (!std::isfinite(v)) throw std::runtime_error("drive commands must be finite");
   command.forward = std::clamp(command.forward, -1.0, 1.0);
   command.strafe = std::clamp(command.strafe, -1.0, 1.0);
   command.turn = std::clamp(command.turn, -1.0, 1.0);
+  // A tank base has no strafe authority at all: every wheel drives fore-aft and
+  // omni rollers only let the side slide. The command is dropped, not faked.
+  const bool tank = c.drivetrain_type == "tank";
+  if (tank) command.strafe = 0;
   // Each axis is scaled by the best any wheel can contribute to it, so a full
   // single-axis command reaches full motor output. Without this an X-drive tops
   // out at cos(45) of its supply voltage when driving straight.
@@ -87,14 +91,14 @@ std::array<double, 4> mix_drive(const Config& c, Command command) {
     max_strafe = std::max(max_strafe, std::abs(dx));
   }
   if (max_lever < 1e-6) throw std::runtime_error("wheel layout cannot generate yaw torque");
-  if (max_forward < 1e-6 || max_strafe < 1e-6) throw std::runtime_error("wheel layout cannot translate in X and Y");
-  std::array<double, 4> result{};
+  if (max_forward < 1e-6 || (!tank && max_strafe < 1e-6)) throw std::runtime_error("wheel layout cannot translate in X and Y");
+  std::vector<double> result(c.wheels.size());
   double largest = 1;
-  for (size_t i = 0; i < 4; ++i) {
+  for (size_t i = 0; i < c.wheels.size(); ++i) {
     const auto& w = c.wheels[i];
     const double dx = std::cos(radians(w.drive_angle_deg)), dy = std::sin(radians(w.drive_angle_deg));
     const double lever = w.x_m * dy - w.y_m * dx;
-    result[i] = command.forward * dy / max_forward + command.strafe * dx / max_strafe
+    result[i] = command.forward * dy / max_forward + (tank ? 0 : command.strafe * dx / max_strafe)
       + command.turn * lever / max_lever;
     largest = std::max(largest, std::abs(result[i]));
   }
@@ -200,7 +204,13 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
   chassis_qpos_ = model_->jnt_qposadr[chassis_joint];
   chassis_dof_ = model_->jnt_dofadr[chassis_joint];
   floor_ = mj_name2id(model_.get(), mjOBJ_GEOM, "floor");
-  for (size_t i = 0; i < 4; ++i) {
+  const size_t wheel_count = config_.wheels.size();
+  if (config_.wheel_motors.size() != wheel_count || config_.wheel_sign.size() != wheel_count)
+    throw std::runtime_error("wheel_motors and wheel_sign must list one entry per wheel");
+  body_.assign(wheel_count, -1); geom_.assign(wheel_count, -1); dof_.assign(wheel_count, -1); qpos_.assign(wheel_count, -1);
+  wheels_.assign(wheel_count, {}); loads_.assign(wheel_count, 0); voltages_.assign(wheel_count, 0);
+  encoder_previous_rad_.assign(wheel_count, 0); encoder_tare_rad_.assign(wheel_count, 0);
+  for (size_t i = 0; i < wheel_count; ++i) {
     body_[i] = mj_name2id(model_.get(), mjOBJ_BODY, ("wheel"+std::to_string(i)).c_str());
     geom_[i] = mj_name2id(model_.get(), mjOBJ_GEOM, ("support"+std::to_string(i)).c_str());
     const int joint = mj_name2id(model_.get(), mjOBJ_JOINT, ("hinge"+std::to_string(i)).c_str());
@@ -238,6 +248,7 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
   imported_target_.assign(config_.bodies.size(), 0.0);
   imported_voltage_.assign(config_.bodies.size(), 0.0);
   imported_driven_.assign(config_.bodies.size(), false);
+  piston_extended_.assign(config_.bodies.size(), 0); piston_pressed_.assign(config_.bodies.size(), 0);
   if (config_.has_field) {
     for (size_t i = 0; i < config_.field.pieces.size(); ++i) {
       const auto name = "piece" + std::to_string(i);
@@ -325,7 +336,7 @@ void Simulation::place_robot(double x_m, double y_m, double heading_deg) {
 }
 void Simulation::reset() {
   mj_resetData(model_.get(), data_.get());
-  ticks_ = 0; wheels_ = {}; loads_ = {}; voltages_ = {}; brake_ = config_.brake; mechanisms_ = {}; lift_target_m_ = 0; profile_ = {};
+  ticks_ = 0; wheels_.assign(wheels_.size(), {}); std::fill(loads_.begin(), loads_.end(), 0.); std::fill(voltages_.begin(), voltages_.end(), 0.); brake_ = config_.brake; mechanisms_ = {}; lift_target_m_ = 0; profile_ = {};
   if (claw_qpos_ >= 0) data_->qpos[claw_qpos_] = radians(config_.claw.start_angle_deg);
   claw_target_rad_=radians(config_.claw.start_angle_deg);
   for (size_t i = 0; i < imported_.size(); ++i) {
@@ -336,11 +347,14 @@ void Simulation::reset() {
     imported_target_[i] = start;
     imported_voltage_[i] = 0;
     imported_driven_[i] = false;
+    piston_pressed_[i] = 0;
+    const auto& spec = config_.bodies[entry.body];
+    piston_extended_[i] = spec.start > (spec.min + spec.max) / 2;
   }
-  release_piece();field_state_={};std::fill(zone_counts_.begin(),zone_counts_.end(),0);
+  release_piece();guide_until_s_.assign(piece_body_.size(),-1);field_state_={};std::fill(zone_counts_.begin(),zone_counts_.end(),0);
   true_rotation_deg_=imu_reading_deg_=imu_sampled_deg_=0;imu_ticks_=0;
   odometry_ticks_=0;odometry_state_={};odometry_state_.enabled=config_.odometry.enabled;odometry_heading_deg_=0;
-  encoder_previous_rad_={};encoder_tare_rad_={};
+  std::fill(encoder_previous_rad_.begin(),encoder_previous_rad_.end(),0.);std::fill(encoder_tare_rad_.begin(),encoder_tare_rad_.end(),0.);
   imu_random_=config_.imu.seed;imu_state_={};previous_heading_rad_=radians(config_.start_heading_deg);
   for(size_t i=0;i<piece_active_.size();++i)piece_active_[i]=!config_.field.pieces[i].match_load;
   for(size_t index:match_pairs_)data_->eq_active[nested_pairs_[index].equality]=0;
@@ -355,7 +369,7 @@ void Simulation::apply_contacts() {
   for (int k = 0; k < d->ncon; ++k) {
     const auto& contact = d->contact[k];
     if (contact.efc_address < 0 || contact.dist > 0) continue;
-    for (size_t i = 0; i < 4; ++i) {
+    for (size_t i = 0; i < geom_.size(); ++i) {
       if (!((contact.geom[0] == floor_ && contact.geom[1] == geom_[i]) ||
             (contact.geom[1] == floor_ && contact.geom[0] == geom_[i]))) continue;
       const double load = loads_[i];
@@ -383,10 +397,10 @@ void Simulation::apply_contacts() {
       // This friction is integrated explicitly. During a wall jam the previous
       // normal impulse can be enormous; never let one step of slip correction
       // reverse the slip and inject energy. Include wheel rotational inertia.
-      const double effective_mass=1/(4/config_.mass_kg+config_.wheel_radius_m*config_.wheel_radius_m/
+      const double effective_mass=1/(double(geom_.size())/config_.mass_kg+config_.wheel_radius_m*config_.wheel_radius_m/
         (config_.wheel_axial_inertia_kg_m2+config_.reflected_inertia_kg_m2));
       const double driven_limit=.5*effective_mass*std::abs(slip)/config_.timestep_s;
-      const double roller_limit=.125*config_.mass_kg*std::abs(roller_speed)/config_.timestep_s;
+      const double roller_limit=.5/double(geom_.size())*config_.mass_kg*std::abs(roller_speed)/config_.timestep_s;
       driven=std::clamp(driven,-driven_limit,driven_limit);
       roller=std::clamp(roller,-roller_limit,roller_limit);
       mjtNum force[3]{driven*wx - roller*wy, driven*wy + roller*wx, 0};
@@ -405,11 +419,11 @@ void Simulation::apply_contacts() {
   }
 }
 void Simulation::capture_loads() {
-  loads_ = {};
+  std::fill(loads_.begin(), loads_.end(), 0.);
   for (int k = 0; k < data_->ncon; ++k) {
     const auto& contact = data_->contact[k];
     if (contact.efc_address < 0) continue;
-    for (size_t i = 0; i < 4; ++i) if (
+    for (size_t i = 0; i < geom_.size(); ++i) if (
       (contact.geom[0] == floor_ && contact.geom[1] == geom_[i]) ||
       (contact.geom[1] == floor_ && contact.geom[0] == geom_[i])) {
       mjtNum f[6]{}; mj_contactForce(model_.get(), data_.get(), k, f);
@@ -422,7 +436,7 @@ void Simulation::step(Command command) {
   if (ticks_ % static_cast<std::uint64_t>(config_.control_ticks()) == 0) {
     voltages_ = mix_drive(config_, command);
     // A reversed drive motor drives its corner backwards, exactly as miswiring would.
-    for (size_t i = 0; i < 4; ++i) voltages_[i] *= config_.supply_voltage_v*config_.wheel_sign[i];
+    for (size_t i = 0; i < voltages_.size(); ++i) voltages_[i] *= config_.supply_voltage_v*config_.wheel_sign[i];
   }
   if(config_.controls.coupled_intakes){command.gripper=command.intake;command.toggle_roller=command.intake;}
   data_->userdata[0]=grasp_userdata_tag;
@@ -432,10 +446,13 @@ void Simulation::step(Command command) {
   mj_step1(model_.get(), data_.get());
   profile_.collision_s+=std::chrono::duration<double>(std::chrono::steady_clock::now()-step1_start).count();
   mju_zero(data_->qfrc_applied, model_->nv);
-  for (size_t i = 0; i < 4; ++i) {
+  for (size_t i = 0; i < wheels_.size(); ++i) {
     wheels_[i] = {};
     wheels_[i].voltage_v = voltages_[i];
-    wheels_[i].torque_nm = motor_torque(config_, voltages_[i], data_->qvel[dof_[i]], brake_, config_.wheel_motors[i]);
+    // A wheel with no motor of its own rides its chain and only drags.
+    wheels_[i].torque_nm = config_.wheel_motors[i] > 0 ?
+      motor_torque(config_, voltages_[i], data_->qvel[dof_[i]], brake_, config_.wheel_motors[i]) :
+      -config_.bearing_drag_nm_per_rad_s * data_->qvel[dof_[i]];
     data_->qfrc_applied[dof_[i]] = wheels_[i].torque_nm;
   }
   for(size_t i=0;i<piece_active_.size();++i)if(!piece_active_[i] && !(model_->opt.enableflags & mjENBL_SLEEP))
@@ -492,6 +509,7 @@ void Simulation::step(Command command) {
   apply_imported(command);
   profile_.mechanism_s+=since(phase);phase=mark();
   apply_grip(command);
+  apply_stack_posture();
   profile_.grip_s+=since(phase);phase=mark();
   apply_contacts();
   profile_.traction_s+=since(phase);phase=mark();
@@ -587,6 +605,23 @@ void Simulation::apply_imported(const Command& command) {
     const ActionCommand* request = nullptr;
     for (const auto& action : command.actions) if (action.name == body.command) { request = &action; break; }
     imported_driven_[i] = request != nullptr;
+    if (body.actuator == "pneumatic") {
+      // A double-acting cylinder: full pressure one way or the other, never between.
+      // A toggle flips on the press; a held button sets the end its sign names.
+      const bool pressed = request && request->toggle;
+      if (pressed && !piston_pressed_[i]) piston_extended_[i] = !piston_extended_[i];
+      piston_pressed_[i] = pressed;
+      if (request && !request->toggle && request->latch) piston_extended_[i] = request->target * entry.scale > (low + high) / 2;
+      else if (request && !request->toggle && std::abs(request->value) > 1e-9) piston_extended_[i] = request->value > 0;
+      const double push = body.pneumatic_force > 0 ? body.pneumatic_force : (body.joint == "slide" ? 50. : 3.);
+      imported_target_[i] = piston_extended_[i] ? high : low;
+      // Exhaust flow limits the stroke speed. Damping sized so an unloaded stroke tops
+      // out near 1.5 m/s (15 rad/s on a hinge): a VEX cylinder fires in a tenth of a second.
+      const double top_speed = body.joint == "slide" ? 1.5 : 15.;
+      data_->qfrc_applied[entry.dof] += (piston_extended_[i] ? push : -push) - push * speed / top_speed;
+      imported_voltage_[i] = 0;
+      continue;
+    }
     const double stall = cartridge_stall(body.cartridge_rpm);
     const double capacity = stall * body.motors * body.efficiency;
     const double free_speed = body.cartridge_rpm * 2 * pi / 60;
@@ -625,9 +660,53 @@ void Simulation::release_piece(bool eject) {
       eject_direction_[slot]=local[2]<config_.claw.aperture_frame.position_m[2]?-1:1;
     }
     if(started)eject_started_s_=data_->time;
+    guide_until_s_.resize(piece_body_.size(),-1);
+    for(const auto& held:held_)if(held.index>=0)guide_until_s_[held.index]=data_->time+.6;
   }else ejecting_={-1,-1};
   held_={};
   for(int slot=0;slot<2;++slot)data_->userdata[slot+1]=ejecting_[slot]>=0?piece_body_[ejecting_[slot]]+1:0;
+}
+void Simulation::apply_stack_posture() {
+  // Standing Pins, Cups and the stacks built from them stand straight or fall;
+  // they do not come to rest at a lean. Only a piece that has nearly stopped is
+  // touched, so how a hit plays out is still the contact physics alone. At rest
+  // within 10 degrees of vertical - inside both pieces' own balance angles (Pin
+  // 12.2, Cup about 20) - a gentle damped torque finishes standing it up, which
+  // removes the few-degree lean a payload kept after seating on a Goal. At rest
+  // between 20 and 60 degrees it can only be propped on something, so a small
+  // push carries it on over. Pieces on the robot are left alone.
+  std::vector<char> on_robot(piece_body_.size(),0);
+  std::vector<int> piece_of(model_->nbody,-1);
+  for(size_t i=0;i<piece_body_.size();++i)piece_of[piece_body_[i]]=int(i);
+  const int robot=model_->body_rootid[chassis_];
+  for(int k=0;k<data_->ncon;++k){const auto& contact=data_->contact[k];
+    const int b1=model_->geom_bodyid[contact.geom[0]],b2=model_->geom_bodyid[contact.geom[1]];
+    const bool r1=model_->body_rootid[b1]==robot,r2=model_->body_rootid[b2]==robot;
+    if(r1==r2)continue;
+    const int piece=piece_of[r1?b2:b1];if(piece>=0)on_robot[piece]=1;}
+  const double straighten=radians(10),propped=radians(20),lying=radians(60);
+  for(size_t i=0;i<piece_body_.size();++i){
+    if(!piece_active_[i]||on_robot[i]||is_held(int(i))||ejecting_[0]==int(i)||ejecting_[1]==int(i))continue;
+    const int body=piece_body_[i];const auto* r=data_->xmat+9*body;
+    const double sign=r[8]<0?-1:1;const double axis[3]{sign*r[2],sign*r[5],sign*r[8]};
+    const double tilt=std::acos(std::clamp(axis[2],-1.,1.));
+    if(tilt<radians(.3)||tilt>lying||(tilt>straighten&&tilt<propped))continue;
+    mjtNum velocity[6]{};mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,body,velocity,0);
+    if(std::hypot(velocity[0],velocity[1])>.5||std::hypot(velocity[3],velocity[4])>.05)continue;
+    const auto* type=config_.field.find_type(config_.field.pieces[i].type);
+    const double weight_moment=model_->body_mass[body]*config_.gravity_m_s2*type->height_m;
+    // axis x z is the horizontal torque that turns the axis back toward vertical.
+    const mjtNum lean[3]{axis[1],-axis[0],0};mjtNum torque[3]{};
+    if(tilt<=straighten){
+      const double inertia=model_->body_mass[body]*type->height_m*type->height_m/3;
+      const double damping=2*std::sqrt(weight_moment*inertia);
+      for(int a=0;a<2;++a)torque[a]=weight_moment*lean[a]-damping*velocity[a];
+    }else{
+      const double length=std::hypot(lean[0],lean[1]);
+      for(int a=0;a<2;++a)torque[a]=-.5*weight_moment*lean[a]/length;
+    }
+    mj_applyFT(model_.get(),data_.get(),nullptr,torque,data_->xipos+3*body,body,data_->qfrc_applied);
+  }
 }
 void Simulation::apply_grip(const Command& command) {
   if(grip_site_<0 || piece_body_.empty())return;
@@ -682,6 +761,26 @@ void Simulation::apply_grip(const Command& command) {
     mj_applyFT(model_.get(),data_.get(),force,nullptr,position,body,data_->qfrc_applied);
     for(auto& value:force)value=-value;
     mj_applyFT(model_.get(),data_.get(),force,nullptr,position,claw_body_,data_->qfrc_applied);
+  }
+  // Release guide. A payload let go within 35 mm of a Goal socket used to catch
+  // the rim and perch or topple: a lone Pin seated only within 10 mm of the low
+  // Goal's axis, a nested Pin+Cup within 10 mm of any. For a short window after
+  // B, a bounded, critically damped sideways pull centres it over the socket so a
+  // near miss drops in. Nothing is pulled once it is already centred.
+  for(size_t i=0;i<guide_until_s_.size();++i){
+    if(data_->time>guide_until_s_[i])continue;
+    const int body=piece_body_[i];const auto* p=data_->xipos+3*body;
+    int best=-1;double best_offset=.035;
+    for(size_t g=0;g<goal_body_.size();++g){const auto* goal=data_->xpos+3*goal_body_[g];
+      const double offset=std::hypot(p[0]-goal[0],p[1]-goal[1]),above=p[2]-goal_top_m_[g];
+      if(offset<best_offset&&above>-.03&&above<.25){best=int(g);best_offset=offset;}}
+    if(best<0)continue;
+    const auto* goal=data_->xpos+3*goal_body_[best];
+    mjtNum velocity[6]{};mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,body,velocity,0);
+    const double mass=model_->body_mass[body],limit=3*mass*config_.gravity_m_s2;
+    mjtNum force[3]{std::clamp(mass*(1600*(goal[0]-p[0])-80*velocity[3]),-limit,limit),
+                    std::clamp(mass*(1600*(goal[1]-p[1])-80*velocity[4]),-limit,limit),0};
+    mj_applyFT(model_.get(),data_.get(),force,nullptr,p,body,data_->qfrc_applied);
   }
   double grip_lever=.025;
   if(wrist_rollers){
@@ -1225,23 +1324,59 @@ void Simulation::update_odometry() {
   const double dt = static_cast<double>(period) * config_.timestep_s;
   // Encoder deltas in metres of wheel-surface travel, exactly what the team's
   // odometry derives from motor degrees through wheel diameter and gear ratio.
-  std::array<double,4> travel{};
-  for (size_t i = 0; i < 4; ++i) {
+  std::vector<double> travel(qpos_.size());
+  for (size_t i = 0; i < qpos_.size(); ++i) {
     const double position = data_->qpos[qpos_[i]];
     travel[i] = (position - encoder_previous_rad_[i]) * config_.wheel_radius_m;
     encoder_previous_rad_[i] = position;
   }
-  // The team's X-drive kinematics matrix, wheel order front-left, front-right,
-  // rear-left, rear-right: strafe differences one way, forward the sum.
-  const double diagonal = std::sqrt(.5);          // sin and cos of the 45 degree mount.
-  const double local_x = (travel[0] - travel[1] - travel[2] + travel[3]) / (4 * diagonal);
-  const double local_y = (travel[0] + travel[1] + travel[2] + travel[3]) / (4 * diagonal);
+  double local_x = 0, local_y = 0, turn = 0;
+  if (config_.drivetrain_type == "x_drive" && travel.size() == 4) {
+    // The team's X-drive kinematics matrix, wheel order front-left, front-right,
+    // rear-left, rear-right: strafe differences one way, forward the sum.
+    const double diagonal = std::sqrt(.5);          // sin and cos of the 45 degree mount.
+    local_x = (travel[0] - travel[1] - travel[2] + travel[3]) / (4 * diagonal);
+    local_y = (travel[0] + travel[1] + travel[2] + travel[3]) / (4 * diagonal);
+    const double radius = (config_.width_m + config_.length_m) / 2;
+    turn = (travel[0] - travel[1] + travel[2] - travel[3]) / (4 * diagonal * radius);
+  } else {
+    // Any other layout: least squares on each wheel's rolling equation
+    // travel = d . (v + w x r). A tank base cannot observe sideways motion, so it
+    // solves for forward and turn only, which is what tracking-wheel-free tank
+    // odometry does.
+    const bool tank = config_.drivetrain_type == "tank";
+    const int n = tank ? 2 : 3;
+    double normal[3][3]{}, rhs[3]{};
+    for (size_t i = 0; i < travel.size(); ++i) {
+      const auto& w = config_.wheels[i];
+      const double dx = std::cos(radians(w.drive_angle_deg)), dy = std::sin(radians(w.drive_angle_deg));
+      const double lever = w.x_m * dy - w.y_m * dx;
+      const double full[3]{dy, lever, dx};
+      for (int r = 0; r < n; ++r) { rhs[r] += full[r] * travel[i]; for (int k = 0; k < n; ++k) normal[r][k] += full[r] * full[k]; }
+    }
+    double solution[3]{};
+    if (n == 2) {
+      const double det = normal[0][0]*normal[1][1] - normal[0][1]*normal[1][0];
+      if (std::abs(det) > 1e-12) {
+        solution[0] = (rhs[0]*normal[1][1] - rhs[1]*normal[0][1]) / det;
+        solution[1] = (normal[0][0]*rhs[1] - normal[1][0]*rhs[0]) / det;
+      }
+    } else {
+      const double det = normal[0][0]*(normal[1][1]*normal[2][2]-normal[1][2]*normal[2][1])
+        - normal[0][1]*(normal[1][0]*normal[2][2]-normal[1][2]*normal[2][0])
+        + normal[0][2]*(normal[1][0]*normal[2][1]-normal[1][1]*normal[2][0]);
+      if (std::abs(det) > 1e-12) for (int col = 0; col < 3; ++col) {
+        double m[3][3]; for (int r = 0; r < 3; ++r) for (int k = 0; k < 3; ++k) m[r][k] = k == col ? rhs[r] : normal[r][k];
+        solution[col] = (m[0][0]*(m[1][1]*m[2][2]-m[1][2]*m[2][1]) - m[0][1]*(m[1][0]*m[2][2]-m[1][2]*m[2][0])
+          + m[0][2]*(m[1][0]*m[2][1]-m[1][1]*m[2][0])) / det;
+      }
+    }
+    local_y = solution[0]; turn = solution[1]; local_x = solution[2];  // turn is counterclockwise
+  }
   if (odometry.use_imu_heading && config_.imu.enabled) {
     // Their EKF lets the IMU dominate heading, so the estimate inherits its drift.
     odometry_heading_deg_ = imu_state_.rotation_deg;
   } else {
-    const double radius = (config_.width_m + config_.length_m) / 2;
-    const double turn = (travel[0] - travel[1] + travel[2] - travel[3]) / (4 * diagonal * radius);
     odometry_heading_deg_ -= turn * 180 / pi;     // Clockwise, like a V5 heading.
   }
   // Back to the simulator's counterclockwise maths frame to integrate.
@@ -1381,7 +1516,11 @@ State Simulation::state() const {
     // payloads from well over 100 mm up and still seats them. Bounding the height
     // on the free-fall numbers made that regression fail, which is the evidence
     // that the two cases are not the same.
-    s.field.goal_aligned=s.field.nearest_goal_offset_m<=(s.field.nearest_goal_occupied?.015:.035)&&
+    // Without help a motor-driven single Pin released 15 mm off the low-Goal axis
+    // settled on its rim. The release guide in apply_grip now seats every payload
+    // on every Goal from 30 mm off axis (scoring_tests), so READY means that.
+    const double window=s.field.nearest_goal_occupied?.015:.030;
+    s.field.goal_aligned=s.field.nearest_goal_offset_m<=window&&
       s.field.nearest_goal_clearance_m>=.003&&!s.field.goal_release_blocked;
   }
   s.imu = imu_state_;
@@ -1409,7 +1548,7 @@ State Simulation::state() const {
     }
     s.joints.push_back(std::move(joint));
   }
-  for (size_t i = 0; i < 4; ++i) {
+  for (size_t i = 0; i < s.wheels.size(); ++i) {
     s.wheels[i].position_rad = data_->qpos[qpos_[i]];
     s.wheels[i].speed_rad_s = data_->qvel[dof_[i]];
     // What a V5 program reads: motor-shaft degrees past the external reduction,
@@ -1419,11 +1558,11 @@ State Simulation::state() const {
   }
   return s;
 }
-void csv_header(std::ostream& out) {
+void csv_header(std::ostream& out, size_t wheels) {
   out << "time_s,x_m,y_m,z_m,heading_rad,vx_m_s,vy_m_s,yaw_rate_rad_s"
       << ",lift_m,lift_speed_m_s,lift_voltage_v,claw_deg,claw_speed_deg_s,intake,held"
       << ",points_red,points_blue,pieces_scored";
-  for (int i = 0; i < 4; ++i) for (const char* field : {"voltage_v","position_rad","speed_rad_s","torque_nm","load_n","force_n","slip_m_s","encoder_deg","encoder_rpm"})
+  for (size_t i = 0; i < wheels; ++i) for (const char* field : {"voltage_v","position_rad","speed_rad_s","torque_nm","load_n","force_n","slip_m_s","encoder_deg","encoder_rpm"})
     out << ",wheel" << i << '_' << field;
   // Sensor readings last, and kept clearly distinct from the ground-truth columns
   // at the front: these are what the robot's own code would see. The encoder and

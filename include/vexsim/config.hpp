@@ -8,6 +8,9 @@
 namespace vexsim {
 struct WheelConfig {
   double x_m{}, y_m{}, drive_angle_deg{};
+  // Index of a wheel this one is chained or geared to 1:1, or -1. A tank side of
+  // three wheels on one chain turns as one; a coupled wheel may carry no motor.
+  int coupled_to{-1};
 };
 struct CameraConfig {
   double distance_m{1.15}, elevation_deg{-20}, target_height_m{0.07};
@@ -64,6 +67,9 @@ struct ActionBinding {
   // units: degrees for a hinge, metres for a slide.
   bool latch{};
   double target{};
+  // Each press flips the joint between its two ends, the way teams wire a piston to
+  // one button. Only meaningful for a pneumatic body.
+  bool toggle{};
 };
 struct Controls {
   std::string device{"auto"};     // auto, keyboard or gamepad.
@@ -160,6 +166,10 @@ struct BodySpec {
   // nothing drives it, which is the honest representation of a linkage whose
   // motor has not been identified yet.
   std::string command;
+  // "motor", or "pneumatic": a solenoid-fed cylinder that drives the joint to one end
+  // of its travel or the other with a fixed push and needs no motor at all.
+  std::string actuator{"motor"};
+  double pneumatic_force{};   // N for a slide, N m for a hinge; zero takes a typical VEX value.
   int motors{1};
   double cartridge_rpm{600};
   // Joint output per motor revolution: revolutions for a hinge, metres for a
@@ -232,8 +242,11 @@ struct Config {
   std::vector<BodySpec> bodies;
   std::vector<MotorConfig> motors;
   // Drive motors per wheel and their wiring sign; defaults are one forward motor each.
-  std::array<int,4> wheel_motors{1,1,1,1};
-  std::array<double,4> wheel_sign{1,1,1,1};
+  std::vector<int> wheel_motors{1,1,1,1};
+  std::vector<double> wheel_sign{1,1,1,1};
+  // "x_drive" (four wheels spanning X, Y and yaw) or "tank" (two to eight wheels
+  // all driving fore-aft; a strafe command does nothing, as on the real base).
+  std::string drivetrain_type{"x_drive"};
   Controls controls;
   std::string name;
   double mass_kg{}, width_m{}, length_m{}, height_m{}, wheel_radius_m{}, wheel_width_m{};
@@ -246,7 +259,7 @@ struct Config {
   double drive_friction{}, roller_friction{}, slip_speed_m_s{}, roller_slip_speed_m_s{};
   double rolling_resistance{}, resistance_speed_m_s{};
   double start_x_m{}, start_y_m{}, start_z_m{}, start_heading_deg{};
-  std::array<WheelConfig, 4> wheels{};
+  std::vector<WheelConfig> wheels{4};
   std::array<int, 6> drive_keys{}; // forward, reverse, right, left, CCW, CW
   // lift up/down, claw up/down, intake, eject, grip, release.
   std::array<int, 8> mechanism_keys{'I','K','J','L','G','H','Z','X'};

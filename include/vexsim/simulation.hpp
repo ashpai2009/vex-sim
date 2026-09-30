@@ -22,6 +22,7 @@ struct ActionCommand {
   double value{};
   bool latch{};
   double target{};
+  bool toggle{};   // A toggle binding is held; the body flips on the press, not while held.
 };
 struct Command {
   double forward{}, strafe{}, turn{};
@@ -105,14 +106,14 @@ struct FieldState {
 };
 struct State {
   double time_s{}, x_m{}, y_m{}, z_m{}, heading_rad{}, vx_m_s{}, vy_m_s{}, yaw_rate_rad_s{};
-  std::array<WheelState, 4> wheels{};
+  std::vector<WheelState> wheels;
   MechanismState mechanisms{};
   std::vector<JointState> joints;
   FieldState field{};
   ImuState imu{};
   OdometryState odometry{};
 };
-std::array<double, 4> mix_drive(const Config& config, Command command);
+std::vector<double> mix_drive(const Config& config, Command command);
 // Linear gearing of a spool lift: motor radians per metre of carriage travel.
 double lift_leverage(const LiftConfig& lift);
 // `motors` is the number of motors geared to that wheel; their torques add.
@@ -136,7 +137,7 @@ class Simulation {
   std::uint64_t ticks() const { return ticks_; }
   const StepProfile& step_profile() const { return profile_; }
   // Zero the encoders where they stand, as a V5 program's tare does.
-  void tare_encoders() { for (size_t i = 0; i < 4; ++i) encoder_tare_rad_[i] = data_->qpos[qpos_[i]]; }
+  void tare_encoders() { for (size_t i = 0; i < qpos_.size(); ++i) encoder_tare_rad_[i] = data_->qpos[qpos_[i]]; }
   // Pieces currently inside each scoring zone, in field definition order.
   const std::vector<int>& zone_counts() const { return zone_counts_; }
   bool introduce_match_load(int loader, bool cup, bool flipped=false);
@@ -169,7 +170,7 @@ class Simulation {
   // Continuous truth, the sensor's own accumulated reading, and its sample clock.
   double true_rotation_deg_{}, previous_heading_rad_{}, imu_reading_deg_{}, imu_sampled_deg_{};
   std::uint64_t imu_ticks_{}, odometry_ticks_{};
-  std::array<double,4> encoder_previous_rad_{}, encoder_tare_rad_{};
+  std::vector<double> encoder_previous_rad_, encoder_tare_rad_;
   OdometryState odometry_state_{};
   double odometry_heading_deg_{};
   void update_odometry();
@@ -201,11 +202,14 @@ class Simulation {
   void release_piece(bool eject=false);
   std::array<int,2> ejecting_{-1,-1}, eject_direction_{-1,-1};
   double eject_started_s_{};
+  // Per piece: until when a payload let go with B is steered onto a Goal socket.
+  std::vector<double> guide_until_s_;
   std::vector<bool> piece_active_;
   std::vector<int> loader_body_, loader_dof_, loader_qpos_;
   std::vector<double> loader_target_;
   FieldState field_state_{};
   void apply_grip(const Command& command);
+  void apply_stack_posture();
   void update_score();
   void apply_mechanisms(const Command& command);
   // Imported bodies, in profile order. A passive or fixed joint still appears in
@@ -215,16 +219,17 @@ class Simulation {
   std::vector<double> imported_target_;   // SI: radians for a hinge, metres for a slide.
   std::vector<double> imported_voltage_;
   std::vector<bool> imported_driven_;
+  std::vector<char> piston_extended_, piston_pressed_;   // Pneumatic bodies: which end, and last tick's toggle.
   void apply_imported(const Command& command);
-  std::array<int, 4> body_{}, geom_{}, dof_{}, qpos_{};
-  std::array<WheelState, 4> wheels_{};
-  std::array<double, 4> loads_{}, voltages_{};
+  std::vector<int> body_, geom_, dof_, qpos_;
+  std::vector<WheelState> wheels_;
+  std::vector<double> loads_, voltages_;
   std::vector<mjtNum> jacobian_;
   std::uint64_t ticks_{};
   bool brake_{};
   void apply_contacts();
   void capture_loads();
 };
-void csv_header(std::ostream& output);
+void csv_header(std::ostream& output, size_t wheels = 4);
 void csv_row(std::ostream& output, const State& state);
 }

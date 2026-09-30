@@ -695,6 +695,13 @@ int main(int argc,char** argv){
           for(int r=0;r<3;++r)for(int c=0;c<3;++c)trace+=rest_rotations[i][3*r+c]*max_rotations[i][3*r+c];
           change=180/vexsim::pi*std::acos(std::clamp((trace-1)/2,-1.,1.));
           units="degrees of rotation";
+          // A roller whose travel is a whole number of turns ends where it started, by
+          // design; the mechanisms proof checks that it actually spins.
+          const double turns=std::abs(bodies[i].max-bodies[i].start)/360;
+          if(turns>=.99&&std::abs(turns-std::round(turns))<.01){
+            std::cout<<"     "<<bodies[i].name<<" spins whole turns; its rest and maximum poses match by design\n";
+            continue;
+          }
           if(change<1)throw std::runtime_error("body "+bodies[i].name+" does not turn between rest and its maximum");
         }
         std::cout<<"     "<<bodies[i].name<<" changed by "<<change<<' '<<units<<" between rest and maximum\n";
@@ -930,13 +937,21 @@ int main(int argc,char** argv){
           const auto& m=s.mechanisms;
           const char* held=m.held==2?"Pin + Cup":m.held_pin?"Pin":m.held_cup?"Cup":"Empty";
           char goal_status[64];
+          const double ready_window=s.field.nearest_goal_occupied?.015:.030;
           if(s.field.nearest_goal_offset_m<0)std::snprintf(goal_status,sizeof(goal_status),"--");
-          else if(s.field.goal_release_blocked && s.field.nearest_goal_offset_m<=.025)
-            std::snprintf(goal_status,sizeof(goal_status),"CUP BLOCKED BY CLAW");
-          else if(s.field.nearest_goal_offset_m<=.025&&s.field.nearest_goal_clearance_m<.003)
+          else if(s.field.goal_release_blocked && s.field.nearest_goal_offset_m<=ready_window)
+            std::snprintf(goal_status,sizeof(goal_status),"PAYLOAD BLOCKED BY CLAW");
+          else if(s.field.nearest_goal_offset_m>ready_window){
+            const double forward=s.field.nearest_goal_forward_m,side=s.field.nearest_goal_strafe_m;
+            const bool sideways=std::abs(side)>std::abs(forward);
+            const double remaining=sideways?side:forward;
+            std::snprintf(goal_status,sizeof(goal_status),"%s  %.1f in",
+              sideways?(remaining>0?"RIGHT":"LEFT"):(remaining>0?"FORWARD":"BACK"),
+              std::abs(remaining)/.0254);
+          }
+          else if(s.field.nearest_goal_clearance_m<.003)
             std::snprintf(goal_status,sizeof(goal_status),"RAISE  %.1f in",(.003-s.field.nearest_goal_clearance_m)/.0254);
-          else std::snprintf(goal_status,sizeof(goal_status),"%s  %.1f in",
-            s.field.goal_aligned?"READY":"CENTER",s.field.nearest_goal_offset_m/.0254);
+          else std::snprintf(goal_status,sizeof(goal_status),"READY  %.1f in",s.field.nearest_goal_offset_m/.0254);
           std::snprintf(robot_status,sizeof(robot_status),"ROBOT STATUS\nFRONT    %s\nLIFT     %.1f in\nWRIST    %+.1f deg\nCLAW     %s\nINTAKE   %s\nGOAL     %s",
             a.intake_forward?"Intake":"Claw",m.lift_height_m/.0254,m.claw_angle_deg,held,m.intake_command>0?"In":m.intake_command<0?"Out":"Off",
             goal_status);
@@ -1037,6 +1052,7 @@ int main(int argc,char** argv){
         }
         if(a.show_telemetry) {
           char details[600];
+          auto wheel=[&](size_t i){return i<s.wheels.size()?s.wheels[i]:vexsim::WheelState{};};
           std::snprintf(details,sizeof(details),
             "TELEMETRY  (F4 closes)\n"
             "Position %+.3f / %+.3f m\n"
@@ -1055,10 +1071,10 @@ int main(int argc,char** argv){
             s.x_m,s.y_m,s.heading_rad*180/vexsim::pi,std::hypot(s.vx_m_s,s.vy_m_s),
             s.odometry.x_m+sim.config().start_x_m,s.odometry.y_m+sim.config().start_y_m,
             s.odometry.error_m,s.imu.rotation_deg,
-            s.wheels[0].encoder_rpm,s.wheels[0].voltage_v,s.wheels[0].load_n,
-            s.wheels[1].encoder_rpm,s.wheels[1].voltage_v,s.wheels[1].load_n,
-            s.wheels[2].encoder_rpm,s.wheels[2].voltage_v,s.wheels[2].load_n,
-            s.wheels[3].encoder_rpm,s.wheels[3].voltage_v,s.wheels[3].load_n,
+            wheel(0).encoder_rpm,wheel(0).voltage_v,wheel(0).load_n,
+            wheel(1).encoder_rpm,wheel(1).voltage_v,wheel(1).load_n,
+            wheel(2).encoder_rpm,wheel(2).voltage_v,wheel(2).load_n,
+            wheel(3).encoder_rpm,wheel(3).voltage_v,wheel(3).load_n,
             1/sim.config().timestep_s,1/sim.config().control_period_s,a.lag_s,visible_contacts,s.field.scored,s.field.pieces);
           card({18,104,std::min(ui_width-36,620),ui_height-218},details,{.19f,.82f,.72f});
           // A second card rather than more lines in the first: MuJoCo's overlay

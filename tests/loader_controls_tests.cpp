@@ -23,5 +23,21 @@ int main(int argc, char** argv) {
     for (int loader = 0; loader < 4; ++loader)
       require(sim.state().field.loader_height_m[loader] < .01, "Loader must return to its lowered stop");
     std::cout << "PASS all four Loaders lift and lower; Cup and Pin feed separately\n";
+    // Robot driven up to the Loader with its claw under the raised chute, as when
+    // taking a match load. The chute used to land on the claw 45 mm up and stay.
+    auto against = load_config(argv[1], true);
+    against.start_x_m = -1.40; against.start_y_m = -1.4926; against.start_heading_deg = 90;
+    Simulation parked(against);
+    Command push; push.forward = .3; push.wrist_pose = WristPose::MatchLoading;
+    for (int i = 0; i < 2000; ++i) parked.step(push);
+    for (int cycle = 0; cycle < 2; ++cycle) {
+      parked.toggle_loader(0);
+      for (int i = 0; i < 800; ++i) parked.step(push);
+      require(parked.state().field.loader_height_m[0] > .21, "Loader rises with the robot against it");
+      parked.toggle_loader(0);
+      for (int i = 0; i < 800; ++i) parked.step(push);
+      require(parked.state().field.loader_height_m[0] < .01, "Loader lowers past a claw parked beneath it");
+    }
+    std::cout << "PASS Loader lifts and lowers with the robot parked against it\n";
   } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

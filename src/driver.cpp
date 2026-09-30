@@ -73,7 +73,8 @@ std::vector<ActionCommand> resolve_actions(const Controls& controls,
     auto existing=std::find_if(requests.begin(),requests.end(),
                                [&](const ActionCommand& r){return r.name==binding.action;});
     if(existing==requests.end()){requests.push_back({binding.action,0,false,0});existing=requests.end()-1;}
-    if(binding.latch){existing->latch=true;existing->target=binding.target;}
+    if(binding.toggle)existing->toggle=true;
+    else if(binding.latch){existing->latch=true;existing->target=binding.target;}
     else if(!binding.axis.empty()){
       // An axis is proportional: how far the stick is pushed is how hard the joint
       // runs. The deadband is already past, so the travel beyond it is rescaled to

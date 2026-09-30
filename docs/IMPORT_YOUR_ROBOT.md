@@ -33,9 +33,12 @@ after it runs on a plain `python3`.
 
 ## What is supported
 
-- **Drivetrain: four-wheel X-drive only.** `drivetrain_type` must be `x_drive` and there must be
-  exactly four wheels whose rolling directions span X, Y and yaw. A tank base cannot be imported
-  yet; the profile is refused rather than approximated.
+- **Drivetrain: four-wheel X-drive, or a tank of two to eight wheels.** Tank wheels on one chain
+  or gear train are coupled and turn together; the program's left and right motors drive their
+  own side.
+- **Onshape assemblies are imported from their mates** with one command -- see
+  [ONSHAPE_IMPORT.md](ONSHAPE_IMPORT.md). This page is the manual path for a STEP file.
+- **Pistons.** A body can be `pneumatic`: driven end to end by a solenoid, with a toggle button.
 - **Mechanisms: any tree of hinge and slide joints.** A joint may hang off the chassis or off
   another joint, to any depth. A joint may be driven by one to four motors, left passive, or
   rigidly coupled to another joint at a fixed ratio — which is how a cascade stage, a chained

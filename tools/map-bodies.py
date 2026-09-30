@@ -115,6 +115,7 @@ def straddles(component, region):
 
 BODY_KEYS = {'name', 'parent', 'joint', 'axis', 'pivot_m', 'rest_rotation_deg', 'min', 'max',
              'start', 'command', 'motors', 'cartridge_rpm', 'output_per_motor_rev', 'efficiency',
+             'actuator', 'pneumatic_force',
              'damping', 'hold', 'linked_to', 'link_ratio', 'pivot_from_proposal', 'region',
              'components', 'name_patterns'}
 
@@ -280,7 +281,8 @@ def pivot_from_proposal(proposal, ids):
     return None
 
 
-BUILTIN_BODIES = ('chassis', 'wheel0', 'wheel1', 'wheel2', 'wheel3')
+# The chassis and up to eight drive wheels (a tank base has six or eight).
+BUILTIN_BODIES = ('chassis',) + tuple(f'wheel{i}' for i in range(8))
 
 
 def build_joint(body, proposal, report):
@@ -340,10 +342,10 @@ def build_joint(body, proposal, report):
     joint['start'] = body.get('start', joint['min'])
     sources['travel'] = 'measured on the robot'
     for key in ('command', 'motors', 'cartridge_rpm', 'output_per_motor_rev', 'efficiency',
-                'damping', 'hold', 'linked_to', 'link_ratio'):
+                'damping', 'hold', 'linked_to', 'link_ratio', 'actuator', 'pneumatic_force'):
         if body.get(key) is not None:
             joint[key] = body[key]
-    if joint.get('command') and body.get('output_per_motor_rev') is None:
+    if joint.get('command') and body.get('output_per_motor_rev') is None and body.get('actuator') != 'pneumatic':
         report.problem(f'{name}: driven but no output_per_motor_rev. Count the teeth, or turn the '
                        'motor one revolution and measure what the joint did')
     return joint, sources
@@ -607,12 +609,12 @@ def build(assembly_path, spec, proposal, report):
     # drivetrain defines without anyone choosing it; otherwise the assembly origin
     # stands, and is recorded as such rather than presented as measured.
     wheel_centres = ((proposal or {}).get('drivetrain') or {}).get('centres_m') or []
-    if len(wheel_centres) == 4:
-        origin = [sum(c[a] for c in wheel_centres) / 4 for a in range(3)]
+    if len(wheel_centres) >= 2:
+        origin = [sum(c[a] for c in wheel_centres) / len(wheel_centres) for a in range(3)]
         origin_source = 'mean drive-wheel centre from the CAD proposal'
     else:
         origin = [0., 0., 0.]
-        origin_source = 'the assembly origin; no four wheel centres were available to use instead'
+        origin_source = 'the assembly origin; no wheel centres were available to use instead'
     manifest = {
         'schema_version': 1,
         'mapper': VERSION,

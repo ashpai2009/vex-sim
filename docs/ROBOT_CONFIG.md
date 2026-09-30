@@ -1,6 +1,6 @@
 # Robot profile, schema version 1
 
-Copy `robots/example/robot.json` to a new robot directory and edit values; no engine recompilation is required. Core physics/input fields are required; `camera` and `visual_meshes` are optional. Unknown additional fields are ignored. Unsupported schema/drivetrain types, missing fields, malformed JSON and invalid physical values fail with the profile filename and reason. Version must be integer 1. V0 supports exactly four X-drive wheels.
+Copy `robots/example/robot.json` to a new robot directory and edit values; no engine recompilation is required. Core physics/input fields are required; `camera` and `visual_meshes` are optional. Unknown additional fields are ignored. Unsupported schema/drivetrain types, missing fields, malformed JSON and invalid physical values fail with the profile filename and reason. Version must be integer 1. `drivetrain_type` is `x_drive` (exactly four wheels spanning X, Y and yaw) or `tank` (two to eight wheels, all rolling fore-aft; a strafe command does nothing, as on the real base).
 
 The example is intentionally provisional. Apart from unit definitions and the nominal cartridge speed, its robot/motor/material values are assumptions. Mass is the whole robot including four wheels. Chassis mass is the remainder after wheel bodies, the full moving assembly and chassis-parent rollers; intermediate stages and wrist rollers are included in the moving assembly. Without `com_offset_m` and `chassis_inertia_kg_m2` a uniform box of `width_m` x `length_m` x `height_m` sets chassis inertia about the body origin.
 
@@ -12,7 +12,7 @@ The example is intentionally provisional. Apart from unit definitions and the no
 | `wheel_axial_inertia_kg_m2`, `wheel_radial_inertia_kg_m2` | Wheel rigid-body inertias, kg·m²; must satisfy triangle inequality |
 | `reflected_inertia_kg_m2` | Motor/gearing inertia reflected to each wheel hinge, kg·m²; separate from body inertia |
 | `wheel_offset_z_m` | Wheel hub height relative to chassis center |
-| `wheels` | Four entries in FL/FR/RL/RR order: hub `x_m`,`y_m`, rolling `drive_angle_deg` measured from body +X toward +Y |
+| `wheels` | X-drive: four entries in FL/FR/RL/RR order. Tank: two to eight, every `drive_angle_deg` 90. Each has hub `x_m`,`y_m`, rolling `drive_angle_deg` measured from body +X toward +Y, and optional `coupled_to`: the index of a wheel it is chained or geared to 1:1, which then turns with it and may carry no motor of its own |
 | `timestep_s`, `control_period_s` | Fixed physics/control periods; control must be an integer multiple |
 | `contact_time_s` | Contact solver reference time, >= 2 physics steps |
 | `gravity_m_s2` | Positive downward gravity magnitude |
@@ -104,7 +104,8 @@ The `mechanisms` block above is the 1516X's own lift and claw, hand-built and ca
 | `output_per_motor_rev` | Joint revolutions per motor revolution for a hinge; metres of travel per motor revolution for a slide. A 12T driving a 60T is `0.2`; a 38 mm spool through 1:1 is `0.2393` |
 | `damping`, `hold`, `hold_kp`, `hold_kd` | Joint damping, and whether the joint holds the pose it was left at. Zero gains derive them from the joint's own stall |
 | `reflected_inertia` | Rotor inertia reflected to the joint. Zero derives it from the gearing, which is almost always right |
-| `linked_to`, `link_ratio` | Rigidly tie this joint to another at a fixed ratio: a cascade stage, a chained roller, a linked four-bar side. A linked joint follows and cannot also be driven |
+| `linked_to`, `link_ratio` | Rigidly tie this joint to another at a fixed ratio: a cascade stage, a chained roller, a linked four-bar side. A linked joint follows and cannot also be driven. Between two hinges or two slides the magnitude is 0.05–20; a hinge following a slide (or the reverse) is radians per metre, 0.001–1000 |
+| `actuator`, `pneumatic_force` | `motor` (default) or `pneumatic`. A pneumatic body is a solenoid-fed cylinder: it drives to `min` or `max` with a fixed push (`pneumatic_force`, N for a slide, N m for a hinge; 0 takes 50 N / 3 N m), needs no motor, and tops out near 1.5 m/s or 15 rad/s |
 
 The derived figure is one number standing in for every V5 motor, so a joint that uses it
 is recorded as provisional and named at every run; measure and state `reflected_inertia`
@@ -118,7 +119,7 @@ Holding is done against the solver rather than against the geometry: at zero com
 - `key` — one uppercase A-Z, an **alternative** to the buttons and not a condition on them, so the same binding says "R1 on the controller, or I on the keyboard".
 - `axis` — `left_x`, `left_y`, `right_x`, `right_y`, `trigger_l` or `trigger_r`, with a `deadband` (default 0.05). The command is proportional to how far the axis is pushed, rescaled past the deadband so it does not start with a step. An axis binding is neither shadowed by a chord nor shadows one, and it cannot also be latched: an axis says how hard to run, not where to stop.
 
-A binding may also `latch` with a `target` pose in the joint's own units, which persists after the button is released.
+A binding may also `latch` with a `target` pose in the joint's own units, which persists after the button is released. On a pneumatic body a binding may instead `toggle`: each press flips the piston to its other end, and holding the button does not flip it again.
 
 The buttons a mechanism may name are the twelve a V5 Controller actually has: `a`, `b`, `x`, `y`, `l1`, `r1`, `l2`, `r2` and the four d-pad directions. `start` and `back` are deliberately excluded even though a desktop gamepad has them and the app's own brake/reset/pause/recenter may use them — a mechanism bound to a button the real controller lacks works in practice and cannot exist on the robot.
 

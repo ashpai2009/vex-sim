@@ -139,7 +139,8 @@ constexpr double v5_rotor_inertia_kg_m2 = 5e-4;
 // mass that no part of the robot weighs.
 double body_armature(const BodySpec& body){
   if(body.reflected_inertia>0)return body.reflected_inertia;
-  if(body.joint=="fixed"||body.command.empty())return 0;
+  // A piston has no rotor behind it; the cylinder's own rod and piston are in the body.
+  if(body.joint=="fixed"||body.command.empty()||body.actuator=="pneumatic")return 0;
   const double leverage=body.joint=="slide"?2*pi/body.output_per_motor_rev:1/body.output_per_motor_rev;
   return body.motors*v5_rotor_inertia_kg_m2*leverage*leverage;
 }
@@ -222,7 +223,7 @@ std::string make_model(const Config& c) {
   const double yaw = radians(c.start_heading_deg);
   double chassis_rollers=0;for(const auto& r:c.rollers)if(r.parent=="chassis")chassis_rollers+=r.mass_kg;
   double imported_mass=0;for(const auto& b:c.bodies)imported_mass+=b.mass_kg;
-  const double mass = c.mass_kg - 4 * c.wheel_mass_kg - (c.lift.enabled?c.lift.carriage_mass_kg:0) - chassis_rollers - imported_mass;
+  const double mass = c.mass_kg - double(c.wheels.size()) * c.wheel_mass_kg - (c.lift.enabled?c.lift.carriage_mass_kg:0) - chassis_rollers - imported_mass;
   x << "<body name='chassis' sleep='never' pos='" << c.start_x_m << ' ' << c.start_y_m << ' ' << c.start_z_m
     << "' quat='" << std::cos(yaw / 2) << " 0 0 " << std::sin(yaw / 2) << "'>";
   if(c.keep_upright){
@@ -250,7 +251,7 @@ std::string make_model(const Config& c) {
         << "' group='3' rgba='.16 .38 .65 .2' contype='4' conaffinity='5'/>";
   }
   x << (has_mesh(c,"chassis")?mesh_geoms(c,"chassis"):robot.geoms);
-  for (size_t i = 0; i < 4; ++i) {
+  for (size_t i = 0; i < c.wheels.size(); ++i) {
     const auto& w = c.wheels[i];
     const double dx = std::cos(radians(w.drive_angle_deg)), dy = std::sin(radians(w.drive_angle_deg));
     const double ax = -dy, ay = dx;
@@ -366,7 +367,9 @@ std::string make_model(const Config& c) {
   }
   x << "</body></worldbody><contact>";
   for(const auto& r:c.rollers){
-    for(const auto& body:{std::string("chassis"),std::string("lift"),std::string("claw"),std::string("wheel0"),std::string("wheel1"),std::string("wheel2"),std::string("wheel3")}){
+    std::vector<std::string> neighbours{"chassis","lift","claw"};
+    for(size_t i=0;i<c.wheels.size();++i)neighbours.push_back("wheel"+std::to_string(i));
+    for(const auto& body:neighbours){
       if((body=="lift"&&!c.lift.enabled)||(body=="claw"&&!c.claw.enabled))continue;
       x<<"<exclude body1='"<<r.name<<"' body2='"<<body<<"'/>";
     }
@@ -377,7 +380,7 @@ std::string make_model(const Config& c) {
   // grind against the chassis box and the wheels it is sitting above.
   for(const auto& b:c.bodies){
     if(b.parent!="chassis")x<<"<exclude body1='chassis' body2='"<<b.name<<"'/>";
-    for(int i=0;i<4;++i)x<<"<exclude body1='wheel"<<i<<"' body2='"<<b.name<<"'/>";
+    for(size_t i=0;i<c.wheels.size();++i)x<<"<exclude body1='wheel"<<i<<"' body2='"<<b.name<<"'/>";
     if(c.lift.enabled)x<<"<exclude body1='lift' body2='"<<b.name<<"'/>";
     if(c.claw.enabled)x<<"<exclude body1='claw' body2='"<<b.name<<"'/>";
     // Sibling and grandparent segments of one mechanism overlap at their joints by
@@ -390,19 +393,20 @@ std::string make_model(const Config& c) {
   if(c.lift.enabled){
     x << "<exclude body1='chassis' body2='lift'/>";
     if(c.claw.enabled)x << "<exclude body1='chassis' body2='claw'/>";
-    for(int i=0;i<4;++i){
+    for(size_t i=0;i<c.wheels.size();++i){
       x << "<exclude body1='wheel" << i << "' body2='lift'/>";
       if(c.claw.enabled)x << "<exclude body1='wheel" << i << "' body2='claw'/>";
     }
   }
-  for (size_t i = 0; i < 4; ++i)
+  for (size_t i = 0; i < c.wheels.size(); ++i)
     x << "<pair geom1='floor' geom2='support" << i << "' condim='1' solref='" << c.contact_time_s << " 1'/>";
   x << "</contact>";
   const bool chain=std::any_of(c.rollers.begin(),c.rollers.end(),[](const auto& r){return !r.linked_to.empty();});
   const auto nested=c.has_field?upright_cup_pin_pairs(c.field):std::vector<std::array<int,2>>{};
   const auto reserved=c.has_field?match_load_cup_pin_pairs(c.field):std::vector<std::array<int,2>>{};
   const bool linked=std::any_of(c.bodies.begin(),c.bodies.end(),[](const auto& b){return !b.linked_to.empty();});
-  if((c.lift.enabled&&c.lift.channels>1)||chain||linked||!nested.empty()||!reserved.empty()){
+  const bool coupled=std::any_of(c.wheels.begin(),c.wheels.end(),[](const auto& w){return w.coupled_to>=0;});
+  if((c.lift.enabled&&c.lift.channels>1)||chain||linked||coupled||!nested.empty()||!reserved.empty()){
     x << "<equality>";
     for(const auto& pair:nested)
       x << "<weld name='nested_" << pair[0] << "_" << pair[1]
@@ -425,6 +429,10 @@ std::string make_model(const Config& c) {
     for(const auto& r:c.rollers)if(!r.linked_to.empty())
       x << "<joint name='" << r.name << "_chain' joint1='" << r.name << "_hinge' joint2='" << r.linked_to
         << "_hinge' polycoef='0 " << r.chain_ratio << " 0 0 0' solref='.004 1'/>";
+    // Wheels on one chain or gear train turn together 1:1.
+    for(size_t i=0;i<c.wheels.size();++i)if(c.wheels[i].coupled_to>=0)
+      x << "<joint name='wheel" << i << "_coupling' joint1='hinge" << i << "' joint2='hinge" << c.wheels[i].coupled_to
+        << "' polycoef='0 1 0 0 0' solref='.004 1'/>";
     x << "</equality>";
   }
   x << "</mujoco>";

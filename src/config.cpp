@@ -61,18 +61,54 @@ void Config::validate() const {
     if (std::abs(w.x_m) >= field_side_m / 2 || std::abs(w.y_m) >= field_side_m / 2)
       throw std::runtime_error("wheel position is outside field bounds");
   }
-  // The wheel Jacobian must span planar X/Y/yaw motion for an X-drive.
+  if (drivetrain_type != "x_drive" && drivetrain_type != "tank")
+    throw std::runtime_error("drivetrain_type must be x_drive or tank");
+  if (drivetrain_type == "x_drive" && wheels.size() != 4)
+    throw std::runtime_error("an x_drive has exactly four wheels");
+  if (wheels.size() < 2 || wheels.size() > 8) throw std::runtime_error("a drivetrain has two to eight wheels");
+  for (size_t i = 0; i < wheels.size(); ++i) {
+    const int to = wheels[i].coupled_to;
+    if (to < -1 || to >= static_cast<int>(wheels.size()) || to == static_cast<int>(i))
+      throw std::runtime_error("wheel" + std::to_string(i) + " coupled_to must name another wheel");
+    // Follow the chain to a wheel that is not coupled onward; a loop never ends.
+    std::set<size_t> seen{i}; int at = to;
+    while (at >= 0) { if (!seen.insert(static_cast<size_t>(at)).second) throw std::runtime_error("wheel couplings form a loop");
+      at = wheels[static_cast<size_t>(at)].coupled_to; }
+    if (to >= 0 && std::abs(std::remainder(wheels[i].drive_angle_deg - wheels[static_cast<size_t>(to)].drive_angle_deg, 360.)) > 1)
+      throw std::runtime_error("coupled wheels must drive the same way");
+  }
+  if (wheel_motors.size() != wheels.size() || wheel_sign.size() != wheels.size())
+    throw std::runtime_error("wheel_motors and wheel_sign must list one entry per wheel");
+  {
+    std::vector<int> driven(wheels.size());
+    for (size_t i = 0; i < wheels.size(); ++i) {
+      if (wheel_motors[i] < 0) throw std::runtime_error("a wheel cannot have a negative motor count");
+      size_t at = i; while (wheels[at].coupled_to >= 0) at = static_cast<size_t>(wheels[at].coupled_to);
+      driven[at] += wheel_motors[i];
+    }
+    for (size_t i = 0; i < wheels.size(); ++i) {
+      size_t at = i; while (wheels[at].coupled_to >= 0) at = static_cast<size_t>(wheels[at].coupled_to);
+      if (driven[at] < 1) throw std::runtime_error("wheel" + std::to_string(i) + " has no drive motor on it or its chain");
+    }
+  }
+  // The wheel Jacobian must span the motion the base claims: X/Y/yaw for an
+  // X-drive, forward and yaw for a tank, whose wheels all drive fore-aft.
+  const int span = drivetrain_type == "tank" ? 2 : 3;
   double gram[3][3]{};
   for (const auto& w : wheels) {
     const double angle=w.drive_angle_deg*3.14159265358979323846/180;
     const double dx=std::cos(angle),dy=std::sin(angle);
-    const double row[3]{dx,dy,w.x_m*dy-w.y_m*dx};
-    for(int i=0;i<3;++i)for(int k=0;k<3;++k)gram[i][k]+=row[i]*row[k];
+    if (drivetrain_type == "tank" && std::abs(dx) > .02)
+      throw std::runtime_error("a tank wheel must drive fore-aft (drive_angle_deg 90 or -90)");
+    const double row[3]{dy,w.x_m*dy-w.y_m*dx,dx};
+    for(int i=0;i<span;++i)for(int k=0;k<span;++k)gram[i][k]+=row[i]*row[k];
   }
-  const double determinant=gram[0][0]*(gram[1][1]*gram[2][2]-gram[1][2]*gram[2][1])
+  const double determinant=span==2?gram[0][0]*gram[1][1]-gram[0][1]*gram[1][0]:
+    gram[0][0]*(gram[1][1]*gram[2][2]-gram[1][2]*gram[2][1])
     -gram[0][1]*(gram[1][0]*gram[2][2]-gram[1][2]*gram[2][0])
     +gram[0][2]*(gram[1][0]*gram[2][1]-gram[1][1]*gram[2][0]);
-  if(determinant<1e-10)throw std::runtime_error("x_drive wheel layout must span X/Y/yaw motion");
+  if(determinant<1e-10)throw std::runtime_error(drivetrain_type=="tank"?
+    "tank wheel layout must span forward and turning motion (wheels on both sides)":"x_drive wheel layout must span X/Y/yaw motion");
   for(const auto* curve:{&controls.movement,&controls.rotation}){
     if(!std::isfinite(curve->deadband)||curve->deadband<0||curve->deadband>=.5)
       throw std::runtime_error("drive curve deadband must be in [0, 0.5)");
@@ -310,8 +346,8 @@ void Config::validate() const {
   if(!motors.empty()){
     std::set<int> ports;
     std::set<std::string> names;
-    std::array<int,4> counts{};
-    std::array<int,4> reversed_count{};
+    std::vector<int> counts(wheels.size());
+    std::vector<int> reversed_count(wheels.size());
     std::map<std::string,int> assigned;
     for(const auto& motor:motors){
       if(motor.name.empty()||motor.name.size()>40)throw std::runtime_error("each motor needs a name of 1..40 characters");
@@ -321,14 +357,14 @@ void Config::validate() const {
       if(motor.cartridge_rpm!=100&&motor.cartridge_rpm!=200&&motor.cartridge_rpm!=600)
         throw std::runtime_error("cartridge_rpm must be 100, 200 or 600: "+motor.name);
       if(motor.assignment.rfind("wheel",0)==0){
-        const size_t index=static_cast<size_t>(motor.assignment[5]-'0');
-        if(motor.assignment.size()!=6||index>3)throw std::runtime_error("drive assignment must be wheel0..wheel3: "+motor.name);
+        const size_t index=motor.assignment.size()==6?static_cast<size_t>(motor.assignment[5]-'0'):99;
+        if(index>=wheels.size())throw std::runtime_error("drive assignment must be wheel0..wheel"+std::to_string(wheels.size()-1)+": "+motor.name);
         if(motor.cartridge_rpm!=free_speed_rpm)
           throw std::runtime_error("drive motor cartridge_rpm must match the profile free_speed_rpm: "+motor.name);
         ++counts[index];
         reversed_count[index]+=motor.reversed?1:0;
       } else if(motor.assignment.empty()||motor.assignment.size()>40){
-        throw std::runtime_error("motor assignment must be wheel0..wheel3 or a mechanism name: "+motor.name);
+        throw std::runtime_error("motor assignment must be a wheel (wheel0, wheel1, ...) or a mechanism name: "+motor.name);
       } else ++assigned[motor.assignment];
     }
     // Every motor has to power something the simulator actually turns. A typo in
@@ -352,7 +388,7 @@ void Config::validate() const {
         if(std::any_of(rollers.begin(),rollers.end(),[&](const auto& r){return r.command==assignment||r.name==assignment;}))continue;
         throw std::runtime_error("motor assignment '"+assignment+"' names no wheel, body, roller or built-in mechanism");
       }
-      for(const auto& body:bodies)if(!body.command.empty()&&!assigned.count(body.name))
+      for(const auto& body:bodies)if(!body.command.empty()&&body.actuator=="motor"&&!assigned.count(body.name))
         throw std::runtime_error("body '"+body.name+"' is driven but no motor in the profile is wired to it");
     }
     if(motors.size()>21)throw std::runtime_error("a V5 brain addresses at most 21 smart ports");
@@ -361,9 +397,15 @@ void Config::validate() const {
     // could put it on a port a motor already owns and nothing would object.
     if(imu.enabled&&ports.count(imu.port))
       throw std::runtime_error("imu.port "+std::to_string(imu.port)+" is already used by a motor");
-    for(size_t i=0;i<4;++i){
-      if(counts[i]<1)throw std::runtime_error("wheel"+std::to_string(i)+" has no drive motor");
-      if(counts[i]!=counts[0])throw std::runtime_error("every wheel needs the same number of drive motors");
+    // A coupled chain of wheels shares its motors: a wheel with none is fine as
+    // long as something on its chain is driven.
+    auto root=[&](size_t i){while(wheels[i].coupled_to>=0)i=static_cast<size_t>(wheels[i].coupled_to);return i;};
+    std::vector<int> chain_motors(wheels.size());
+    for(size_t i=0;i<wheels.size();++i)chain_motors[root(i)]+=counts[i];
+    const bool any_coupling=std::any_of(wheels.begin(),wheels.end(),[](const auto& w){return w.coupled_to>=0;});
+    for(size_t i=0;i<wheels.size();++i){
+      if(chain_motors[root(i)]<1)throw std::runtime_error("wheel"+std::to_string(i)+" has no drive motor");
+      if(!any_coupling&&counts[i]!=counts[0])throw std::runtime_error("every wheel needs the same number of drive motors");
       if(reversed_count[i]!=0&&reversed_count[i]!=counts[i])
         throw std::runtime_error("motors on wheel"+std::to_string(i)+" disagree on reversed; they would fight each other");
     }
@@ -386,7 +428,8 @@ void Config::validate() const {
     // An imported robot that has a lift naturally calls it a lift, and refusing
     // that name on a profile with no built-in lift would be a collision with
     // nothing at all.
-    std::set<std::string> reserved{"chassis","field","wheel0","wheel1","wheel2","wheel3"};
+    std::set<std::string> reserved{"chassis","field"};
+    for(size_t i=0;i<wheels.size();++i)reserved.insert("wheel"+std::to_string(i));
     if(lift.enabled)reserved.insert("lift");
     if(claw.enabled){reserved.insert("claw");reserved.insert("wrist_mount");}
     double body_mass=0;
@@ -436,7 +479,15 @@ void Config::validate() const {
       if(body.joint=="slide"&&(body.max-body.min)>2)
         throw std::runtime_error("slide travel must be at most 2 m"+where);
       if(!std::isfinite(body.damping)||body.damping<0)throw std::runtime_error("body damping must be finite and nonnegative"+where);
-      if(!body.command.empty()){
+      if(body.actuator!="motor"&&body.actuator!="pneumatic")
+        throw std::runtime_error("body actuator must be motor or pneumatic"+where);
+      if(body.actuator=="pneumatic"){
+        if(body.command.empty())throw std::runtime_error("a pneumatic body needs a command for its button to fire"+where);
+        if(body.joint!="hinge"&&body.joint!="slide")throw std::runtime_error("a pneumatic body needs a hinge or slide joint"+where);
+        if(!std::isfinite(body.pneumatic_force)||body.pneumatic_force<0||body.pneumatic_force>2000)
+          throw std::runtime_error("body pneumatic_force must be finite and in [0, 2000]"+where);
+      }
+      if(!body.command.empty()&&body.actuator=="motor"){
         if(body.command.size()>40)throw std::runtime_error("body command must be 1..40 characters"+where);
         if(body.motors<1||body.motors>4)throw std::runtime_error("body motors must be 1..4"+where);
         if(body.cartridge_rpm!=100&&body.cartridge_rpm!=200&&body.cartridge_rpm!=600)
@@ -483,8 +534,17 @@ void Config::validate() const {
         parent=next->parent;
       }
       if(body.linked_to.empty())continue;
-      if(!std::isfinite(body.link_ratio)||std::abs(body.link_ratio)<.05||std::abs(body.link_ratio)>20)
-        throw std::runtime_error("body link_ratio magnitude must be in [0.05, 20]: "+body.name);
+      {
+        // Same-kind links (hinge to hinge, slide to slide) are gear ratios. A hinge
+        // following a slide, or the reverse, is radians per metre: a 19 mm sprocket
+        // turns 52 rad per metre of lift, so that pairing gets a wider range.
+        const auto leader=std::find_if(bodies.begin(),bodies.end(),[&](const auto& b){return b.name==body.linked_to;});
+        const bool mixed=leader!=bodies.end()&&leader->joint!=body.joint;
+        const double low=mixed?.001:.05,high=mixed?1000.:20.;
+        if(!std::isfinite(body.link_ratio)||std::abs(body.link_ratio)<low||std::abs(body.link_ratio)>high)
+          throw std::runtime_error(mixed?"body link_ratio between a hinge and a slide must be in [0.001, 1000] rad per metre: "+body.name
+                                        :"body link_ratio magnitude must be in [0.05, 20]: "+body.name);
+      }
       std::set<std::string> visited{body.name};
       const BodySpec* current=&body;
       while(!current->linked_to.empty()){
@@ -587,8 +647,8 @@ void Config::validate() const {
     const bool imported=std::any_of(bodies.begin(),bodies.end(),[&](const auto& b){return b.name==mesh.body;});
     const bool stage=mesh.body.rfind("lift_stage",0)==0 && mesh.body.size()==11 && mesh.body[10]>='1' && mesh.body[10]<='7';
     if(mesh.body!="chassis" && mesh.body!="field" && mesh.body!="lift" && mesh.body!="claw" && mesh.body!="wrist_mount" && !stage && !roller && !imported &&
-       mesh.body!="wheel0" && mesh.body!="wheel1" && mesh.body!="wheel2" && mesh.body!="wheel3")
-      throw std::runtime_error("visual mesh body '"+mesh.body+"' is not a body of this robot: expected chassis, field, wheel0..wheel3, a name from `bodies`, or the built-in lift, claw, wrist_mount, lift_stage1..7 and roller bodies");
+       !(mesh.body.size()==6 && mesh.body.rfind("wheel",0)==0 && mesh.body[5]>='0' && static_cast<size_t>(mesh.body[5]-'0')<wheels.size()))
+      throw std::runtime_error("visual mesh body '"+mesh.body+"' is not a body of this robot: expected chassis, field, wheel0..wheelN, a name from `bodies`, or the built-in lift, claw, wrist_mount, lift_stage1..7 and roller bodies");
     // These only speak about the built-in mechanism. An imported robot may well
     // have a body of its own called "lift", and once `bodies` declares one the
     // mesh belongs to that body rather than to a mechanism the profile does not have.
@@ -652,9 +712,10 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
     }
     if (!j.at("schema_version").is_number_integer() || j.at("schema_version").get<int>() != 1)
       throw std::runtime_error("unsupported schema_version; expected integer 1");
-    if (j.at("drivetrain_type").get<std::string>() != "x_drive")
-      throw std::runtime_error("V0 supports x_drive only");
     Config c;
+    c.drivetrain_type = j.at("drivetrain_type").get<std::string>();
+    if (c.drivetrain_type != "x_drive" && c.drivetrain_type != "tank")
+      throw std::runtime_error("drivetrain_type must be x_drive or tank");
     c.cad_preview=j.value("cad_preview",false);
     c.asset_root=std::filesystem::canonical(path).parent_path();
     c.name = j.at("name").get<std::string>();
@@ -800,7 +861,7 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
         if(!entry.is_object())throw std::runtime_error("each bodies entry must be an object");
         static const std::set<std::string> understood_body{"axis","cartridge_rpm","collision_boxes",
           "com_offset_m","command","damping","efficiency","hold","hold_kd","hold_kp","inertia_size_m",
-          "joint","link_ratio","linked_to","mass_kg","max","min","motors","name","output_per_motor_rev",
+          "joint","link_ratio","linked_to","mass_kg","max","min","motors","name","output_per_motor_rev","actuator","pneumatic_force",
           "parent","pivot_m","reflected_inertia","rest_rotation_deg","start"};
         for(const auto& field:entry.items()){
           if(!field.key().empty()&&field.key().front()=='_')continue;
@@ -826,6 +887,8 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
             box.at("position_m").get<std::array<double,3>>(),box.value("heading_deg",0.)});
         }
         body.command=entry.value("command",std::string{});
+        body.actuator=entry.value("actuator",body.actuator);
+        body.pneumatic_force=entry.value("pneumatic_force",body.pneumatic_force);
         body.motors=entry.value("motors",body.motors);
         body.cartridge_rpm=entry.value("cartridge_rpm",body.cartridge_rpm);
         body.output_per_motor_rev=entry.value("output_per_motor_rev",body.output_per_motor_rev);
@@ -851,14 +914,6 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
         c.motors.push_back({entry.at("name").get<std::string>(), entry.at("assignment").get<std::string>(),
                             entry.at("port").get<int>(), entry.value("reversed",false),
                             entry.at("cartridge_rpm").get<double>()});
-      c.wheel_motors={};
-      for(const auto& motor:c.motors){
-        if(motor.assignment.size()!=6||motor.assignment.rfind("wheel",0)!=0)continue;
-        const size_t index=static_cast<size_t>(motor.assignment[5]-'0');
-        if(index>3)continue;
-        ++c.wheel_motors[index];
-        c.wheel_sign[index]=motor.reversed?-1.0:1.0;
-      }
     }
     if(j.contains("controls")){
       const auto& v=j.at("controls");
@@ -925,6 +980,7 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
           binding.deadband=entry.value("deadband",binding.deadband);
           binding.value=entry.value("value",binding.value);
           binding.latch=entry.value("latch",false);
+          binding.toggle=entry.value("toggle",false);
           binding.target=entry.value("target",0.);
           c.controls.actions.push_back(std::move(binding));
         }
@@ -965,10 +1021,27 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
         c.visual_meshes.push_back(std::move(mesh));
       }
     }
-    if (j.at("wheels").size() != 4) throw std::runtime_error("wheels must have exactly four entries");
-    for (size_t i = 0; i < 4; ++i) {
-      const auto& w = j.at("wheels").at(i);
-      c.wheels[i] = {w.at("x_m").get<double>(), w.at("y_m").get<double>(), w.at("drive_angle_deg").get<double>()};
+    const auto& wheel_entries = j.at("wheels");
+    if (!wheel_entries.is_array() || wheel_entries.size() < 2 || wheel_entries.size() > 8)
+      throw std::runtime_error("wheels must list two to eight wheels");
+    c.wheels.clear();
+    for (const auto& w : wheel_entries) {
+      for (const auto& entry : w.items())
+        if (entry.key() != "x_m" && entry.key() != "y_m" && entry.key() != "drive_angle_deg" && entry.key() != "coupled_to" && entry.key().front() != '_')
+          throw std::runtime_error("unknown wheel key '" + entry.key() + "'");
+      c.wheels.push_back({w.at("x_m").get<double>(), w.at("y_m").get<double>(), w.at("drive_angle_deg").get<double>(),
+                          w.value("coupled_to", -1)});
+    }
+    // Drive motors per wheel and their wiring sign. Without a motors block every
+    // wheel has one forward motor, the historical default.
+    c.wheel_motors.assign(c.wheels.size(), c.motors.empty() ? 1 : 0);
+    c.wheel_sign.assign(c.wheels.size(), 1.0);
+    for(const auto& motor:c.motors){
+      if(motor.assignment.size()!=6||motor.assignment.rfind("wheel",0)!=0)continue;
+      const size_t index=static_cast<size_t>(motor.assignment[5]-'0');
+      if(index>=c.wheels.size())continue;
+      ++c.wheel_motors[index];
+      c.wheel_sign[index]=motor.reversed?-1.0:1.0;
     }
     if (j.contains("mechanism_keys")) {
       if (j.at("mechanism_keys").size() != 8) throw std::runtime_error("mechanism_keys must contain eight entries: lift up/down, claw up/down, intake, eject, grip, release");

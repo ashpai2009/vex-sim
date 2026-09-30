@@ -83,6 +83,9 @@ if(BUILD_TESTING)
   add_executable(loader-controls-tests tests/loader_controls_tests.cpp)
   target_link_libraries(loader-controls-tests PRIVATE vexsim_core)
   add_test(NAME loader-controls COMMAND loader-controls-tests "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json")
+  add_executable(tank-tests tests/tank_tests.cpp)
+  target_link_libraries(tank-tests PRIVATE vexsim_core)
+  add_test(NAME tank COMMAND tank-tests "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json")
   add_executable(nested-pair-tests tests/nested_pair_tests.cpp)
   target_link_libraries(nested-pair-tests PRIVATE vexsim_core)
   add_test(NAME nested-pair COMMAND nested-pair-tests "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json")
@@ -119,6 +122,11 @@ if(BUILD_TESTING)
              "$<TARGET_FILE:vex-sim-headless>")
     add_test(NAME import-failures COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_failure_tests.py")
+    # The Onshape path: mates, relations and a program in, a driven robot out, with
+    # no Onshape account -- the fixtures are fetched-document folders built in the test.
+    add_test(NAME onshape-import COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/onshape_import_tests.py"
+             "$<TARGET_FILE:vex-sim-headless>")
   endif()
   add_executable(config-tests tests/config_tests.cpp)
   target_link_libraries(config-tests PRIVATE vexsim_config)

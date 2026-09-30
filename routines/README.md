@@ -95,6 +95,17 @@ out to 35–40 mm, an occupied one only out to 15 mm and only from within 30 mm 
 rim, which this robot's carriage cannot reach — it bottoms out about 70 mm above a
 tall Goal's rim.
 
+For a single Pin carried by the 1516X claw, the target is tighter than a free
+drop: the editor's `score` action drives within 8 mm of the socket axis and
+lowers to about 20 mm of bottom clearance. In the physical scoring regression,
+a Pin released 15 mm off the low Goal axis perched on its rim even when the
+bottom was only 14 mm above it. The on-screen READY cue therefore requires a
+10 mm offset and at least 3 mm of clearance for a single Pin; otherwise it shows the
+direction to move or how far to raise. A centered floor-fed Pin also seated from
+131 mm of clearance, so height alone is not a reliable reason to refuse READY.
+These are simulator measurements pending
+real-robot scoring trials, not official game dimensions.
+
 `score` refuses to release when the sim reports `goal_release_blocked`: the payload
 is resting on the upper face of the claw plate, whose 63.5 mm opening is narrower
 than both an Override Pin's 80.3 mm mid flange and a Cup's 80.2 mm rim, so letting go
