@@ -298,6 +298,12 @@ def export_archive(work):
     except fetch.OnshapeError:
         check((output / 'model' / 'robot.gltf').exists(),
               'a damaged replacement cannot erase the last complete CAD export')
+    try:
+        fetch.save_export(b'glTF' + b'\x00' * 12, output)
+        check(False, 'a glTF magic prefix alone cannot replace a valid export')
+    except fetch.OnshapeError:
+        check((output / 'model' / 'robot.gltf').exists(),
+              'a glTF magic prefix alone cannot replace a valid export')
     bad = io.BytesIO()
     with zipfile.ZipFile(bad, 'w') as archive:
         archive.writestr('../outside.glb', b'glTF')

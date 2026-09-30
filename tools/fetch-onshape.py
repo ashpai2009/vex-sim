@@ -121,6 +121,9 @@ def save_export(data, directory):
         elif data[:2] == b'PK':
             try:
                 with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                    if len(archive.infolist()) > 10_000 or \
+                            sum(item.file_size for item in archive.infolist()) > 2_000_000_000:
+                        raise OnshapeError('Onshape geometry archive is too large to extract safely')
                     seen = set()
                     for member in archive.infolist():
                         if member.is_dir():
@@ -142,8 +145,23 @@ def save_export(data, directory):
             except (ValueError, TypeError) as error:
                 raise OnshapeError(f'Onshape returned an unrecognized geometry export: {error}')
             (staged / 'assembly.gltf').write_bytes(data)
-        if not any(p.suffix.lower() in ('.glb', '.gltf') for p in staged.rglob('*') if p.is_file()):
+        models = [p for p in staged.rglob('*') if p.is_file() and p.suffix.lower() in ('.glb', '.gltf')]
+        if not models:
             raise OnshapeError('Onshape export archive has no glTF geometry')
+        for model in models:
+            if model.suffix.lower() == '.glb':
+                header = model.read_bytes()[:12]
+                if len(header) != 12 or header[:4] != b'glTF' or \
+                        int.from_bytes(header[4:8], 'little') != 2 or \
+                        int.from_bytes(header[8:12], 'little') != model.stat().st_size:
+                    raise OnshapeError(f'Onshape returned an invalid glTF binary: {model.name}')
+            else:
+                try:
+                    document = json.loads(model.read_text())
+                    if document.get('asset', {}).get('version') != '2.0':
+                        raise ValueError('missing glTF 2.0 asset header')
+                except (ValueError, TypeError) as error:
+                    raise OnshapeError(f'Onshape returned invalid glTF JSON in {model.name}: {error}')
         if backup.exists():
             raise OnshapeError(f'prior export backup still exists at {backup}; preserve or remove it first')
         if directory.exists():
