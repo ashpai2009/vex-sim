@@ -13,13 +13,25 @@ From this repository:
 ./sim example         # explicitly choose the example robot
 ./sim preview         # static CAD inspection, driving disabled
 ./sim controller      # check direct V5 Controller USB inputs
-./sim test            # build and run all twelve native suites
+./sim test            # build and run the native and import suites
 ./sim smoke           # automatic native rendering/motion/reset check
 ./sim audit /tmp/poses # five motor-driven lift/wrist pose captures
 ./sim bench --runs 3 --variant= --variant=--overlap-render
 ```
 
-Double-click `run-1516X.command` for the same default launch. Close an older simulator window first. On the ready screen, press Enter, press Controller A, or click Start Driving; the physics clock stays at zero until then. P/Space pauses and Enter/A resumes. Private CAD assets must exist locally: the active profile is `robots/1516X/robot.json`, using `local-assets/articulated-v4`. A fresh clone does not contain private STEP files or generated meshes; see [CAD import](docs/CAD_IMPORT.md).
+Double-click `run-1516X.command` for the same default launch. Close an older simulator window first. On the ready screen, choose **Free Practice**, **Skills**, or **Auton Simulator** with the on-screen buttons or keys 1–3. Enter (or Controller A) starts driving; Auton Simulator opens the built-in routine editor. The physics clock stays at zero until a drive or routine starts. P/Space pauses and Enter/A resumes. Private CAD assets must exist locally: the active profile is `robots/1516X/robot.json`, using `local-assets/articulated-v4`. A fresh clone does not contain private STEP files or generated meshes; see [CAD import](docs/CAD_IMPORT.md).
+
+## Import and share a different robot
+
+A mated Onshape assembly can supply the rigid groups, moving joints, limits and gear relations. The importer reads a local PROS/VEXcode project for motor ports and Controller bindings, then builds and checks a driveable profile. It **reads** team code; it does not compile or execute an arbitrary library. For custom frameworks, provide the same ports and bindings in a small `--controls-file` JSON instead.
+
+```sh
+./sim import robots/myteam --url "ONSHAPE_ASSEMBLY_LINK" --program-root ~/robot-code
+./sim drive robots/myteam
+./sim bundle robots/myteam
+```
+
+The bundle is a portable zip with the profile and required render assets; private CAD and code are excluded unless `--include-source` is requested. An unchanged live workspace requires one API call to confirm its revision; a complete cached version or microversion can be reused offline with zero calls. The synthetic end-to-end fixture uses nine calls for a first fetch, but real assemblies and export polling vary. Set a hard call cap with `--max-calls`. See [Onshape import](docs/ONSHAPE_IMPORT.md) for API-key setup, CAD mate requirements, measured versus estimated values, the source-code fallback and bundle details. This import path is tested on synthetic mated assemblies; the team's next live Onshape assembly has not yet been validated.
 
 The balanced setting keeps the complete active CAD pack, contact shadows and two-sample edge smoothing, reduces the scene raster in large windows, and leaves planar reflections off. The HUD remains at native resolution; F5 restores native scene resolution; F3 cycles fast lighting, studio shadows and reflections. F1 opens three compact controls pages; Tab moves between drive, pickup/loading and view/session help. A neutral gray studio background and outer floor are cosmetic and non-colliding, matching the reference recording’s uncluttered field presentation. Physics runs at 500 Hz with 100 Hz control, while normal display pacing targets 60 FPS. The default response mode steps before preparing the displayed scene; F6 or `--overlap-render` trades one pre-step frame of state age for render/physics overlap. Benchmark results are host dependent.
 

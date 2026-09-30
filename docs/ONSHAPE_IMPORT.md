@@ -1,9 +1,10 @@
 # Import a robot from Onshape
 
-A mated Onshape assembly already says what moves: a revolute mate is a hinge, a slider
-is a slide, a fastened mate holds parts together, a gear relation ties two joints at a
-ratio. Your program says which motor is on which port and which button moves it. This
-import reads both and builds a robot you can drive, with nothing typed in by hand.
+A mated Onshape assembly says much of what moves: a revolute mate is a hinge, a slider
+is a slide, a fastened mate holds parts together, and a gear relation ties two joints
+at a ratio. Your program says which motor is on which port and which button moves it.
+The importer turns those facts into a driveable proposal, then reports geometry,
+transmission and control decisions that need human review.
 
 ```sh
 export ONSHAPE_ACCESS_KEY=...  ONSHAPE_SECRET_KEY=...     # from dev-portal.onshape.com
@@ -86,18 +87,20 @@ An import is built to spend as few as possible:
 |---|---|
 | the assembly: parts, placements, mates -- and whether anything changed | 1 |
 | mate limits and gear/rack relations | 1, plus 1 per sub-assembly with moving mates |
-| where each mate currently sits | 1 |
+| where each mate currently sits on a live workspace | 1 |
 | assembly variables, only if a limit is written in terms of one | 0-1 |
 | the robot's total mass | 1 |
 | every part's mesh and colour, as one glTF export of the whole robot | 3-6 |
 
-**A whole robot is usually 8-15 calls; the tests measure 9.** Importing again from a
+**The synthetic test assembly takes 9 calls on a first fetch.** A live robot may take
+more or fewer, especially while an export is being prepared. Importing again from a
 live workspace when the CAD has not changed costs **1** call (to learn that it has
 not). A complete cached version or microversion URL costs **0** calls on later
 imports, because that CAD state cannot change. Changing only your program, or
 `--rebuild`, also costs **none**. The importer checks source identity and required
-snapshot files before reusing a cache. Every import prints its estimate before
-spending anything and refuses to go past `--max-calls` (default 40).
+snapshot files before reusing a cache. For a new assembly, it spends one discovery
+call to count parts and moving sub-assemblies, then prints the estimate before the
+remaining calls. It refuses to go past `--max-calls` (default 40).
 
 Masses come from Onshape's total, shared between parts by their volume, because
 per-part masses would cost a call per part; the report says so, and a weighed
@@ -114,7 +117,8 @@ place; nested glTF archives keep their buffer paths.
 ## What the CAD needs (the checklist for whoever is building it)
 
 The import is only as good as the mates. A robot where every moving thing is mated the
-way it really moves imports with nothing else said. In order of importance:
+way it really moves needs less manual mapping, but the generated report and physical
+motion still require review. In order of importance:
 
 1. **Fix the frame.** Right-click one drivetrain channel -> *Fix*. That part, and
    everything fastened to it, is the chassis.
