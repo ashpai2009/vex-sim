@@ -103,6 +103,8 @@ if(BUILD_TESTING)
   target_include_directories(sample-auton-plugin PRIVATE include)
   add_library(arm-auton-plugin MODULE tests/fixtures/arm_auton_plugin.cpp)
   target_include_directories(arm-auton-plugin PRIVATE include)
+  add_library(wheel-auton-plugin MODULE tests/fixtures/wheel_auton_plugin.cpp)
+  target_include_directories(wheel-auton-plugin PRIVATE include)
   add_library(old-abi-auton-plugin MODULE tests/fixtures/invalid_auton_plugin.cpp)
   target_include_directories(old-abi-auton-plugin PRIVATE include)
   target_compile_definitions(old-abi-auton-plugin PRIVATE VEXSIM_TEST_OLD_ABI)
@@ -117,6 +119,8 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json" auton-plugin "$<TARGET_FILE:sample-auton-plugin>" 5)
   add_test(NAME auton-plugin-mechanism COMMAND vex-sim-headless
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles/arm.json" auton-plugin "$<TARGET_FILE:arm-auton-plugin>" 5)
+  add_test(NAME auton-plugin-wheels COMMAND vex-sim-headless
+    "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json" auton-plugin "$<TARGET_FILE:wheel-auton-plugin>" 5)
   add_executable(start-placement-tests tests/start_placement_tests.cpp)
   target_link_libraries(start-placement-tests PRIVATE vexsim_core)
   add_test(NAME start-placement COMMAND start-placement-tests

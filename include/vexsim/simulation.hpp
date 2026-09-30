@@ -35,6 +35,10 @@ struct Command {
   // Imported mechanisms, one entry per action the driver is asking for. Empty on
   // a robot whose mechanisms are all built-in.
   std::vector<ActionCommand> actions;
+  // A desktop autonomous controller can output each configured wheel directly.
+  // Empty means mix forward/strafe/turn; otherwise one normalized value per
+  // wheel replaces that mixing, and the profile's motor reversal still applies.
+  std::vector<double> wheel_effort;
 };
 struct WheelState {
   double voltage_v{}, position_rad{}, speed_rad_s{}, torque_nm{}, load_n{}, force_n{}, slip_m_s{};

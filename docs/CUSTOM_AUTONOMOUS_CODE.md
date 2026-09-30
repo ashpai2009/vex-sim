@@ -47,8 +47,10 @@ assignments and moving CAD bodies. A plug-in cannot infer those from a C++
 repository. Import a mated Onshape assembly first if necessary, then review its
 robot profile and motor map. The plug-in sees simulated IMU, wheel encoders,
 odometry, lift/claw state, imported joint state and debugging ground truth.
-It returns normalized `forward`, `strafe` and `turn` effort, built-in mechanism
-effort, named imported-body actions, or a Match Load request. Named actions must
+It returns normalized `forward`, `strafe` and `turn` effort, or direct effort for
+each configured wheel when the team's motion controller already does the wheel
+mixing. It can also request built-in mechanism effort, named imported-body
+actions, or a Match Load. Named actions must
 match the robot profile; pose targets must stay within its measured joint travel.
 The host rejects non-finite or out-of-range commands before applying them.
 

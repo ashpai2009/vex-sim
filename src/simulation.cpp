@@ -456,7 +456,14 @@ void Simulation::capture_loads() {
 void Simulation::step(Command command) {
   if(config_.cad_preview)throw std::runtime_error("CAD preview has no verified physics mapping; stepping is disabled");
   if (ticks_ % static_cast<std::uint64_t>(config_.control_ticks()) == 0) {
-    voltages_ = mix_drive(config_, command);
+    if(command.wheel_effort.empty())voltages_ = mix_drive(config_, command);
+    else{
+      if(command.wheel_effort.size()!=config_.wheels.size())
+        throw std::runtime_error("direct wheel command must provide one effort per configured wheel");
+      for(double effort:command.wheel_effort)if(!std::isfinite(effort)||std::abs(effort)>1)
+        throw std::runtime_error("direct wheel efforts must be finite and in [-1, 1]");
+      voltages_=command.wheel_effort;
+    }
     // A reversed drive motor drives its corner backwards, exactly as miswiring would.
     for (size_t i = 0; i < voltages_.size(); ++i) voltages_[i] *= config_.supply_voltage_v*config_.wheel_sign[i];
   }

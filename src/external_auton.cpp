@@ -79,12 +79,20 @@ std::optional<Command> ExternalAuton::advance(const State& state,double dt_s){
     throw std::runtime_error("autonomous plug-in returned invalid Match Load request");
   if(out.load_kind!=0&&!profile_.has_field)
     throw std::runtime_error("autonomous plug-in requested a Match Load without a field");
+  if(out.wheel_override_count!=0){
+    if(out.wheel_override_count!=profile_.wheels.size()||
+       out.wheel_override_count>VEXSIM_AUTON_MAX_WHEELS)
+      throw std::runtime_error("autonomous plug-in direct wheel count does not match the robot profile");
+    for(uint32_t i=0;i<out.wheel_override_count;++i)effort(out.wheel_effort[i],"direct wheel");
+  }
   load_request_={out.load_kind,out.load_loader};
   Command command{};
   command.forward=out.forward;command.strafe=out.strafe;command.turn=out.turn;
   command.lift=out.lift;command.claw=out.claw;command.intake=out.intake;
   command.gripper=out.gripper;command.toggle_roller=out.toggle_roller;
   command.wrist_pose=static_cast<WristPose>(out.wrist_pose);
+  if(out.wheel_override_count)
+    command.wheel_effort.assign(out.wheel_effort,out.wheel_effort+out.wheel_override_count);
   for(uint32_t i=0;i<out.action_count;++i){
     const auto& action=out.actions[i];
     if(!std::memchr(action.name,'\0',VEXSIM_AUTON_NAME_BYTES)||!action.name[0])
