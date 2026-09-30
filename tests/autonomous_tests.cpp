@@ -1,4 +1,5 @@
 #include "vexsim/autonomous.hpp"
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -46,6 +47,38 @@ int main(int argc,char** argv){
       auto invalid=program;invalid.steps[0].value=9;bool refused=false;
       try{save_auton(invalid,file);}catch(const std::exception&){refused=true;}
       require(refused&&load_auton(file).steps[0].value==.4,"invalid edit leaves the previous saved file intact");
+    });
+
+    test("imported joint and timed motor steps round-trip and drive the selected robot",[&]{
+      const auto here=std::filesystem::path(argv[1]).parent_path().parent_path().parent_path();
+      auto config=load_config(here/"tests/profiles/arm.json");
+      config.visual_meshes.clear();config.has_field=false;config.field={};config.field_side_m=12;
+      Simulation sim(config);
+      const auto program=parse_auton(R"({"schema_version":1,"name":"generic mechanisms","steps":[
+        {"action":"joint","joint":"arm","value":30,"timeout_s":5},
+        {"action":"joint","joint":"extension","value":0.1,"timeout_s":5},
+        {"action":"motor","joint":"turret","value":0.25,"timeout_s":0.25}]})","generic fixture");
+      const auto file=std::filesystem::temp_directory_path()/"vex-sim-generic-auton.json";
+      struct Remove{std::filesystem::path path;~Remove(){std::error_code ignored;std::filesystem::remove(path,ignored);}} cleanup{file};
+      save_auton(program,file);
+      const auto loaded=load_auton(file);
+      require(loaded.steps.size()==3&&loaded.steps[0].joint=="arm"&&loaded.steps[1].joint=="extension"&&
+              loaded.steps[2].joint=="turret","named commands survive saving");
+      const auto result=run_auton(sim,loaded);
+      require(result.steps.size()==3&&result.ok(),"all imported steps reached their targets");
+      const auto state=sim.state();
+      const auto arm=std::find_if(state.joints.begin(),state.joints.end(),[](const JointState& j){return j.name=="arm";});
+      const auto extension=std::find_if(state.joints.begin(),state.joints.end(),[](const JointState& j){return j.name=="extension";});
+      const auto turret=std::find_if(state.joints.begin(),state.joints.end(),[](const JointState& j){return j.name=="turret";});
+      require(arm!=state.joints.end()&&extension!=state.joints.end()&&turret!=state.joints.end(),"profile bodies have state");
+      require(std::abs(arm->position-30)<6&&std::abs(extension->position-.1)<.025,"pose commands moved both joints");
+      require(turret->position>2,"timed motor command rotated the turret");
+      auto invalid=loaded;invalid.steps[0].joint="absent";bool rejected=false;
+      try{AutonRunner runner(invalid,sim.state(),&sim.config());(void)runner;}catch(const std::exception&){rejected=true;}
+      require(rejected,"profile mismatch is rejected before the routine starts");
+      invalid=loaded;invalid.steps[0].value=120;rejected=false;
+      try{AutonRunner runner(invalid,sim.state(),&sim.config());(void)runner;}catch(const std::exception&){rejected=true;}
+      require(rejected,"out-of-range target is rejected before the routine starts");
     });
 
     test("a bad routine is refused with the file and the reason",[&]{

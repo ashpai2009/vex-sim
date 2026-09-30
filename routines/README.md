@@ -64,10 +64,22 @@ quietly clamped. Leave the block out and the routine starts from the profile pos
 | `collect` | drive direction, -1 (default) for the intake end | the claw actually holds something — a physical fact, not a number |
 | `score` | — (a value is rejected) | the payload has been released over a Goal socket |
 | `wait` | — | the step's `timeout_s` elapses |
+| `joint` | target pose of an imported body, degrees for hinges or metres for slides | that body's measured position is within `tolerance` (default 3 degrees or 10 mm) |
+| `motor` | signed motor effort from -1 to 1 on an imported body | the step's `timeout_s` elapses |
 
 Every step also takes `timeout_s` (default 3, max 30), `power` for drive and turn
 (default 0.5), and a free-text `note` that is carried into the report. Any key may be
 prefixed with `_` to leave a comment.
+
+For an imported robot, `joint` and `motor` steps also require `"joint"` set to
+the body's **command name** from its robot profile. For example,
+`{"action":"joint","joint":"arm","value":45}` moves a geared arm to 45 degrees;
+`{"action":"motor","joint":"intake_roller","value":1,"timeout_s":0.8}`
+runs an intake for 0.8 seconds. A `joint` pose requires a holding motor or a
+pneumatic cylinder; a pneumatic target must be exactly one of its two end stops.
+The simulator checks command names, travel limits and actuator type against the
+selected profile before running the routine, so a teammate's routine cannot
+silently drive a different mechanism with a guessed name.
 
 `load` takes `loader` (0..3, or -1 for the nearest) and chooses one of the three things
 a Loader can dispense: a bare Pin by default, a bare Cup with `"cups": true`, or a Pin

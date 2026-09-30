@@ -15,7 +15,8 @@ namespace vexsim {
 // rather than silently treated as success, because an autonomous that quietly
 // skipped its intake is worse than one that reports it.
 struct AutonStep {
-  std::string action;        // drive, strafe, turn, lift, claw, intake, load, score, wait
+  std::string action;        // built-in action, joint (pose), or motor (timed effort)
+  std::string joint;         // imported body's command name for joint or motor
   double value{};            // metres, degrees, height in metres, or a command level
   double timeout_s{3};
   double tolerance{};        // metres or degrees; defaults per action when zero
@@ -67,7 +68,7 @@ AutonResult run_auton(Simulation& sim, const AutonProgram& program);
 // instead of running it to completion. Returns false once the routine is over.
 class AutonRunner {
  public:
-  AutonRunner(const AutonProgram& program, const State& start);
+  AutonRunner(const AutonProgram& program, const State& start, const Config* profile=nullptr);
   bool running() const { return step_ < program_.steps.size(); }
   size_t step_index() const { return step_; }
   const AutonProgram& program() const { return program_; }
@@ -78,6 +79,8 @@ class AutonRunner {
  private:
   void begin(const State& now);
   AutonProgram program_;
+  const Config* profile_{};
+  std::vector<size_t> body_indices_; // per step; checked against the active profile at construction
   AutonResult result_;
   size_t step_{};
   double elapsed_{}, start_x_{}, start_y_{}, start_heading_{};

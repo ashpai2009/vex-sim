@@ -11,7 +11,7 @@
 namespace vexsim {
 namespace {
 const std::set<std::string>& actions() {
-  static const std::set<std::string> known{"drive","strafe","turn","lift","claw","intake","load","collect","score","wait"};
+  static const std::set<std::string> known{"drive","strafe","turn","lift","claw","intake","load","collect","score","wait","joint","motor"};
   return known;
 }
 // Defaults chosen so a routine can leave tolerance out and still behave sensibly.
@@ -39,7 +39,7 @@ void AutonProgram::validate() const {
     const auto where=" (step "+std::to_string(i+1)+", "+step.action+")";
     if(!actions().count(step.action))
       throw std::runtime_error("unknown action '"+step.action+"'; use drive, strafe, turn, lift, claw, "
-        "intake, load, collect, score or wait");
+        "intake, load, collect, score, wait, joint or motor");
     if(!std::isfinite(step.value))throw std::runtime_error("value must be finite"+where);
     if(!std::isfinite(step.timeout_s)||step.timeout_s<=0||step.timeout_s>30)
       throw std::runtime_error("timeout_s must be in (0, 30]"+where);
@@ -52,6 +52,11 @@ void AutonProgram::validate() const {
     if(step.action=="lift"&&(step.value<0||step.value>1.5))throw std::runtime_error("lift height must be in [0, 1.5] m"+where);
     if(step.action=="claw"&&std::abs(step.value)>180)throw std::runtime_error("claw angle must be within +/-180 degrees"+where);
     if(step.action=="intake"&&std::abs(step.value)>1)throw std::runtime_error("intake level must be within +/-1"+where);
+    if(step.action=="motor"&&std::abs(step.value)>1)throw std::runtime_error("motor level must be within +/-1"+where);
+    if(step.action=="joint"||step.action=="motor"){
+      if(step.joint.empty()||step.joint.size()>40)
+        throw std::runtime_error("joint must name an imported body command (1..40 characters)"+where);
+    } else if(!step.joint.empty())throw std::runtime_error("joint only applies to joint or motor steps"+where);
     if(step.action=="collect"&&std::abs(step.value)>1)
       throw std::runtime_error("collect value is a drive direction within +/-1; leave it out for the intake end"+where);
     // score works out its own approach from the field, so a value would be
@@ -113,13 +118,14 @@ AutonProgram parse_auton(const std::string& text, const std::string& where) {
     if(!j.contains("steps")||!j.at("steps").is_array())throw std::runtime_error("steps must be an array");
     for(const auto& entry:j.at("steps")){
       if(!entry.is_object())throw std::runtime_error("each step must be an object");
-      static const std::set<std::string> step_keys{"action","value","timeout_s","tolerance","power","loader","cups","pair","note"};
+      static const std::set<std::string> step_keys{"action","joint","value","timeout_s","tolerance","power","loader","cups","pair","note"};
       for(const auto& field:entry.items()){
         if(!field.key().empty()&&field.key().front()=='_')continue;
         if(!step_keys.count(field.key()))throw std::runtime_error("unknown step key '"+field.key()+"'");
       }
       AutonStep step;
       step.action=entry.value("action",std::string{});
+      step.joint=entry.value("joint",std::string{});
       step.value=entry.value("value",0.0);
       step.timeout_s=entry.value("timeout_s",3.0);
       step.tolerance=entry.value("tolerance",0.0);
@@ -154,6 +160,7 @@ void save_auton(const AutonProgram& program, const std::filesystem::path& path) 
   for(const auto& step:program.steps){
     nlohmann::json item={{"action",step.action},{"value",step.value},{"timeout_s",step.timeout_s},
                          {"power",step.power}};
+    if(!step.joint.empty())item["joint"]=step.joint;
     if(step.tolerance>0)item["tolerance"]=step.tolerance;
     if(step.loader>=0)item["loader"]=step.loader;
     if(step.cups)item["cups"]=true;
@@ -171,8 +178,29 @@ void save_auton(const AutonProgram& program, const std::filesystem::path& path) 
   }catch(...){std::error_code ignored;std::filesystem::remove(pending,ignored);throw;}
 }
 
-AutonRunner::AutonRunner(const AutonProgram& program, const State& start) : program_(program) {
+AutonRunner::AutonRunner(const AutonProgram& program, const State& start, const Config* profile)
+  : program_(program), profile_(profile) {
   program_.validate();
+  body_indices_.assign(program_.steps.size(),0);
+  for(size_t i=0;i<program_.steps.size();++i){
+    const auto& step=program_.steps[i];
+    if(step.action!="joint"&&step.action!="motor")continue;
+    if(!profile_)throw std::runtime_error("step "+std::to_string(i+1)+" needs a robot profile for '"+step.joint+"'");
+    const auto found=std::find_if(profile_->bodies.begin(),profile_->bodies.end(),
+      [&](const BodySpec& body){return body.command==step.joint;});
+    if(found==profile_->bodies.end())throw std::runtime_error("step "+std::to_string(i+1)+
+      " names unknown joint command '"+step.joint+"' in this robot profile");
+    body_indices_[i]=static_cast<size_t>(found-profile_->bodies.begin());
+    if(step.action=="joint"){
+      if(found->actuator=="motor"&&!found->hold)throw std::runtime_error("step "+std::to_string(i+1)+
+        " cannot position '"+step.joint+"': its motor has hold disabled; use a timed motor step");
+      if(step.value<found->min||step.value>found->max)throw std::runtime_error("step "+std::to_string(i+1)+
+        " targets '"+step.joint+"' outside its measured travel");
+      if(found->actuator=="pneumatic"&&step.value!=found->min&&step.value!=found->max)
+        throw std::runtime_error("step "+std::to_string(i+1)+" targets a pneumatic joint between its end stops");
+    } else if(found->actuator!="motor")throw std::runtime_error("step "+std::to_string(i+1)+
+      " cannot time-drive pneumatic joint '"+step.joint+"'; use a joint end-stop step");
+  }
   begin(start);
 }
 
@@ -318,6 +346,20 @@ Command AutonRunner::advance(const State& now, double dt, int* loader, bool* cup
     error=step.value-now.mechanisms.claw_angle_deg;
     done=std::abs(error)<=step.tolerance;
     if(!done)command.claw=error>0?1:-1;
+  } else if(step.action=="joint"){
+    const auto& body=profile_->bodies[body_indices_[step_]];
+    const auto found=std::find_if(now.joints.begin(),now.joints.end(),
+      [&](const JointState& joint){return joint.name==body.name;});
+    if(found==now.joints.end())throw std::runtime_error("joint '"+body.name+"' is missing from the robot state");
+    error=step.value-found->position;
+    const double tolerance=step.tolerance>0?step.tolerance:(body.joint=="slide"?.01:3.);
+    done=std::abs(error)<=tolerance;
+    if(!done)command.actions.push_back(ActionCommand{.name=body.command,.latch=true,.target=step.value});
+  } else if(step.action=="motor"){
+    const auto& body=profile_->bodies[body_indices_[step_]];
+    command.actions.push_back(ActionCommand{.name=body.command,.value=step.value});
+    done=elapsed_>=step.timeout_s;
+    error=0;
   } else if(step.action=="intake"){
     command.intake=std::clamp(step.value,-1.0,1.0);
     // An intake step runs for its whole timeout on purpose: it is how a routine
@@ -336,7 +378,7 @@ Command AutonRunner::advance(const State& now, double dt, int* loader, bool* cup
   const bool expired=elapsed_>=step.timeout_s;
   if(done||expired){
     AutonStepResult outcome;
-    outcome.action=step.action;outcome.note=step.note;
+    outcome.action=step.joint.empty()?step.action:step.action+":"+step.joint;outcome.note=step.note;
     outcome.seconds=elapsed_;
     outcome.error=(step.action=="drive"||step.action=="strafe")?std::max(0.0,error):std::abs(error);
     // An intake or wait step that runs out its timeout has done its job; every
@@ -353,7 +395,7 @@ AutonResult run_auton(Simulation& sim, const AutonProgram& program) {
   // The start pose is applied before the first step, so a routine's distances are
   // measured from where it says the robot was set down.
   if(program.start.set)sim.place_robot(program.start.x_m,program.start.y_m,program.start.heading_deg);
-  AutonRunner runner(program,sim.state());
+  AutonRunner runner(program,sim.state(),&sim.config());
   const double dt=sim.config().timestep_s;
   // Every routine is bounded by the sum of its own timeouts, which validate()
   // already caps, so this loop cannot run away.
