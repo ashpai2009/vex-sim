@@ -833,7 +833,8 @@ int main(int argc,char** argv){
           a.notice_until=now+5;a.auton_finished=true;a.auton.reset();command={};
         }
       }
-      if(smoke&&(!smoke_menu||!a.ready_screen))command=sim.state().time_s>.25?vexsim::Command{.4,.15,.05}:vexsim::Command{};
+      if(smoke&&(!smoke_menu||!a.ready_screen))command=sim.state().time_s>.25?
+        vexsim::Command{.forward=.4,.strafe=.15,.turn=.05}:vexsim::Command{};
       if(a.ready_screen)command={};
       if(a.skills){
         const bool moving=std::abs(command.forward)>.02||std::abs(command.strafe)>.02||std::abs(command.turn)>.02
@@ -1016,16 +1017,57 @@ int main(int argc,char** argv){
           card({ui_width-304,ui_height-344,286,128},loading,{.18f,.55f,.98f});
         }
         const bool focused=glfwGetWindowAttrib(r.window,GLFW_FOCUSED);
-        std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [F7] AUTON EDITOR   [O] CAMERA: %s   [P] PAUSE\n%s  |  %s  |  Practice placements %d%s%s",
+        std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [F7] AUTON EDITOR   [O] CAMERA: %s   [P] PAUSE\n%s  |  %s  |  %s%s%s",
           a.view_name(),
-          focused?"Click / drag to look around":"Click simulator window to drive",a.native_resolution?"Native scene resolution":a.lighting==2?"Studio reflections":a.lighting==1?"Studio shadows":"Fast lighting",s.field.scored,
+          focused?"Click / drag to look around":"Click simulator window to drive",a.native_resolution?"Native scene resolution":a.lighting==2?"Studio reflections":a.lighting==1?"Studio shadows":"Fast lighting",
+          (sim.config().has_field?(std::string("Practice placements ")+std::to_string(s.field.scored)):"No field loaded").c_str(),
           now<a.notice_until?"\n":"",now<a.notice_until?a.notice.c_str():"");
         card({18,18,std::min(ui_width-36,820),now<a.notice_until?82:56},footer,{.96f,.69f,.13f});
         if(a.show_help) {
           if(smoke&&controls_open)a.help_page=std::min(2,int(s.time_s/2));
           const auto& drive=sim.config().drive_keys;const auto& keys=sim.config().mechanism_keys;
           char help[600];
-          if(a.help_page==0)std::snprintf(help,sizeof(help),
+          if(!sim.config().bodies.empty()&&a.help_page==0){
+            const auto& controls=sim.config().controls;
+            std::string content="01 / DRIVE + BINDINGS  [Tab] Next  [F1] Close\n\n";
+            content+="DRIVE AXES\nForward "+controls.forward.axis+"  Strafe "+controls.strafe.axis+
+                     "  Turn "+controls.turn.axis+"\n";
+            char keyboard[96];
+            std::snprintf(keyboard,sizeof(keyboard),"Keyboard %c/%c drive  %c/%c strafe  %c/%c turn",
+              drive[0],drive[1],drive[2],drive[3],drive[4],drive[5]);
+            content+=keyboard;
+            content+="\n\nMECHANISM BINDINGS";
+            size_t shown=0;
+            for(const auto& binding:controls.actions){
+              if(shown++>=5)break;
+              std::string gesture=binding.axis;
+              for(const auto& button:binding.buttons)gesture+=(gesture.empty()?"":"+")+button;
+              if(binding.key)gesture+=" / "+std::string(1,char(binding.key));
+              content+="\n"+gesture+"  ->  "+binding.action+
+                (binding.toggle?" toggle":binding.latch?" pose":binding.value<0?" reverse":" forward");
+            }
+            if(controls.actions.empty())content+="\nNo mechanism bindings in this profile";
+            if(controls.actions.size()>5)content+="\n+more actions in the robot profile";
+            std::snprintf(help,sizeof(help),"%s",content.c_str());
+          }
+          else if(!sim.config().bodies.empty()&&a.help_page==1){
+            std::string content="02 / THIS ROBOT  [Tab] Next  [F1] Close\n\n";
+            content+="MOVING BODIES / TRAVEL";
+            size_t shown=0;
+            for(const auto& body:sim.config().bodies){
+              if(shown++>=7)break;
+              char line[100];
+              std::snprintf(line,sizeof(line),"\n%-15.15s %-5.5s %+4.1f to %+4.1f %s",
+                body.name.c_str(),body.joint.c_str(),body.min,body.max,
+                body.joint=="slide"?"m":"deg");
+              content+=line;
+            }
+            if(sim.config().bodies.size()>7)content+="\n+more bodies in [F4] Data";
+            content+="\n\n[F4] Live joints, motor load and estimated values\n";
+            content+="[V] Show collision shapes for clearance checks";
+            std::snprintf(help,sizeof(help),"%s",content.c_str());
+          }
+          else if(a.help_page==0)std::snprintf(help,sizeof(help),
             "01 / DRIVE + ROBOT     [Tab] Next     [F1] Close\n\n"
             "KEYBOARD\n"
             "[%c/%c] Drive  [%c/%c] Strafe  [%c/%c] Turn\n"
@@ -1050,20 +1092,32 @@ int main(int argc,char** argv){
             "[M] Pin/Cup   [,] Flip next load\n"
             "Clear the chute before adding another piece.\n"
             "Skills uses red Loaders only. Stock is finite.");
+          else if(!sim.config().bodies.empty())std::snprintf(help,sizeof(help),
+            "03 / VIEW + SESSION  [Tab] Next  [F1] Close\n\n"
+            "[O] Cycle Follow / Driver / Overhead / Orbit\n"
+            "[T] Driver POV  [F] Follow  [C] Orbit\n"
+            "Drag to look, right-drag to pan, scroll to zoom\n\n"
+            "[P/Space] Pause  [N] Step  [R] Reset\n"
+            "[B] Brake/coast  [F2] Input source\n"
+            "[F3] Lighting  [F5] Resolution\n"
+            "[F4] Telemetry  [F7] Autonomous editor\n"
+            "[Y] Run or stop a loaded routine  [V] Colliders\n\n"
+            "Joint masses and contact values may be estimates.");
           else std::snprintf(help,sizeof(help),
             "03 / VIEW + SESSION   [Tab] Next     [F1] Close\n\n"
             "[O] Cycle Follow / Driver / Overhead / Orbit\n"
             "[T] Driver POV   [F] Follow   [C] Orbit\n"
             "Mouse: drag to look, right-drag to pan, scroll zoom\n\n"
             "[P/Space] Pause   [N] Step   [R] Reset\n"
-            "[B] Brake/coast   [F2] Auto/keyboard input\n"
+            "[B] Brake/coast   [F2] Input source\n"
             "[F3] Lighting: fast/studio/reflections   [F5] Resolution\n"
             "[F4] Telemetry   [F7] Autonomous editor\n"
             "[Y] Run or stop the loaded routine\n"
             "[V] Collision shapes\n\n"
             "Placements are practice diagnostics.\n"
-            "Real mass, friction and grip calibration pending.");
-          if(std::string(help).size()>=500)throw std::runtime_error("Controls page exceeds the renderer text limit");
+            "Physics calibration pending.");
+          if(std::string(help).size()>=500)throw std::runtime_error("Controls page "+std::to_string(a.help_page+1)+
+            " exceeds the renderer text limit ("+std::to_string(std::string(help).size())+" characters)");
           card({18,104,std::min(ui_width-36,760),ui_height-218},help,
             a.help_page==1?std::array<float,3>{.18f,.55f,.98f}:std::array<float,3>{.20f,.83f,.67f});
           if(smoke&&controls_open&&s.time_s>=2*a.help_page+1&&!captured_help[a.help_page]){
@@ -1179,7 +1233,9 @@ int main(int argc,char** argv){
           label({panel.left+24,panel.bottom+200,panel.width-48,32},mjFONT_NORMAL,
             input_label.c_str(),{.045f,.066f,.094f},{.88f,.92f,.99f});
           label({panel.left+24,panel.bottom+168,panel.width-48,28},mjFONT_NORMAL,
-            "STICKS DRIVE  /  R1-R2 LIFT  /  Y-B INTAKE",{.045f,.066f,.094f},{.76f,.83f,.92f});
+            sim.config().bodies.empty()?"STICKS DRIVE  /  R1-R2 LIFT  /  Y-B INTAKE":
+              "STICKS DRIVE  /  F1 SHOWS THIS ROBOT'S BINDINGS",
+            {.045f,.066f,.094f},{.76f,.83f,.92f});
           const int half=(panel.width-60)/2;
           label({panel.left+24,panel.bottom+105,half,40},mjFONT_NORMAL,
             "F1  /  CONTROLS",{.066f,.096f,.137f},{.94f,.96f,.99f});
@@ -1306,7 +1362,12 @@ int main(int argc,char** argv){
           const auto camera_ticks=sim.ticks();a.key(GLFW_KEY_F);
           for(int cycle=0;cycle<3;++cycle){
             a.key(GLFW_KEY_O);
-            if(a.view!=App::View::Driver||a.third_person||a.camera.elevation<-30||a.camera.distance>3.5)throw std::runtime_error("driver station camera cycle failure");
+            // A station camera follows a robot across the field: its distance to
+            // the target grows, while the driver's eye stays in one place.
+            if(a.view!=App::View::Driver||a.third_person||a.camera.elevation<-30||
+               !std::isfinite(a.camera.distance)||a.camera.distance<.5||
+               a.camera.distance>sim.config().field_side_m*2)
+              throw std::runtime_error("driver station camera cycle failure");
             a.key(GLFW_KEY_O);
             if(a.view!=App::View::Overhead||a.third_person||a.camera.elevation!=-90)throw std::runtime_error("overhead camera cycle failure");
             a.key(GLFW_KEY_O);
