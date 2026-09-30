@@ -1257,8 +1257,10 @@ int main(int argc,char** argv){
           char goal_status[64];
           const double ready_window=s.field.nearest_goal_occupied?.015:.030;
           if(s.field.nearest_goal_offset_m<0)std::snprintf(goal_status,sizeof(goal_status),"--");
-          else if(s.field.goal_release_blocked && s.field.nearest_goal_offset_m<=ready_window)
-            std::snprintf(goal_status,sizeof(goal_status),"PAYLOAD BLOCKED BY CLAW");
+          else if(s.field.goal_release_blocked && s.field.nearest_goal_offset_m<=.04)
+            std::snprintf(goal_status,sizeof(goal_status),"UPPER FACE - BLOCKED");
+          else if(s.field.goal_aligned)
+            std::snprintf(goal_status,sizeof(goal_status),"READY  %.1f in",s.field.nearest_goal_offset_m/.0254);
           else if(s.field.nearest_goal_offset_m>ready_window){
             const double forward=s.field.nearest_goal_forward_m,side=s.field.nearest_goal_strafe_m;
             const bool sideways=std::abs(side)>std::abs(forward);
