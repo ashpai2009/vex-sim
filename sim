@@ -15,6 +15,8 @@
 #   ./sim fast         1516X with fast lighting for lower render latency
 #   ./sim audit DIR    capture five motor-driven lift/wrist poses
 #   ./sim auton FILE   drive a saved autonomous routine, then report each step
+#   ./sim auton-plugin PROFILE LIBRARY [LIMIT_S]
+#                      run compiled desktop robot code on a selected robot
 #   ./sim controller   check direct V5 Controller USB input
 #   ./sim import DIR --url ONSHAPE_LINK --program main.cpp
 #                      import a robot from its mated Onshape assembly and program,
@@ -86,6 +88,12 @@ case "$mode" in
     routine="${1:-routines/skills-opener.json}"
     shift || true
     exec ./build/vex-sim-headless "$robot" auton "$routine" "$@"
+    ;;
+  auton-plugin)
+    profile="${1:?usage: ./sim auton-plugin PROFILE LIBRARY [LIMIT_S]}"
+    library="${2:?usage: ./sim auton-plugin PROFILE LIBRARY [LIMIT_S]}"
+    shift 2
+    exec ./build/vex-sim-headless "$profile" auton-plugin "$library" "$@"
     ;;
   controller) exec ./build/vex-controller-check "$@" ;;
   import)  exec python3 tools/import-onshape.py "$@" ;;
