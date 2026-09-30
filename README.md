@@ -29,6 +29,7 @@ A mated Onshape assembly can supply the rigid groups, moving joints, limits and 
 ./sim import robots/myteam --url "ONSHAPE_ASSEMBLY_LINK" --program-root ~/robot-code
 ./sim drive robots/myteam
 ./sim bundle robots/myteam
+./sim install robots/myteam.vexrobot.zip robots/teammate-copy
 ```
 
 The bundle is a portable zip with the profile and required render assets; private CAD and code are excluded unless `--include-source` is requested. An unchanged live workspace requires one API call to confirm its revision; a complete cached version or microversion can be reused offline with zero calls. The synthetic end-to-end fixture uses nine calls for a first fetch, but real assemblies and export polling vary. Set a hard call cap with `--max-calls`. See [Onshape import](docs/ONSHAPE_IMPORT.md) for API-key setup, CAD mate requirements, measured versus estimated values, the source-code fallback and bundle details. This import path is tested on synthetic mated assemblies; the team's next live Onshape assembly has not yet been validated.

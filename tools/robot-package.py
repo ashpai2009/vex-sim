@@ -26,6 +26,7 @@ profile actually from" has an answer a year later.
     robot-package.py verify robots/myteam
     robot-package.py seal robots/myteam --reviewed-by "your name"
     robot-package.py bundle robots/myteam [--include-source]
+    robot-package.py install myteam.vexrobot.zip robots/myteam-copy
 """
 import argparse
 import datetime
@@ -34,6 +35,7 @@ import json
 import math
 import shutil
 import subprocess
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -384,7 +386,62 @@ def bundle(args):
     print(f'{VERSION}\nportable robot bundle: {destination}\n'
           f'  {len(entries)} files, {destination.stat().st_size / 1_000_000:.1f} MB; '
           f'source {"included" if args.include_source else "excluded"}')
-    print('unzip it into a robot folder, then run: ./sim drive THAT_FOLDER')
+    print(f'install it with: ./sim install {destination} robots/NEW-NAME')
+    return 0
+
+
+def install(args):
+    """Verify a shared bundle and extract it without touching an existing robot."""
+    destination = args.directory.resolve()
+    if destination.exists():
+        raise SystemExit(f'{destination} already exists; choose a new robot folder')
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    staged = Path(tempfile.mkdtemp(prefix='.vexrobot-install-', dir=destination.parent))
+    try:
+        with zipfile.ZipFile(args.archive) as archive:
+            infos = [info for info in archive.infolist() if not info.is_dir()]
+            if len(infos) > 10_000 or sum(info.file_size for info in infos) > 2_000_000_000:
+                raise ValueError('bundle is too large (10,000 files or 2 GB uncompressed)')
+            names = [info.filename for info in infos]
+            if len(names) != len(set(names)) or 'bundle.json' not in names:
+                raise ValueError('bundle has duplicate names or no bundle.json manifest')
+            manifest = json.loads(archive.read('bundle.json'))
+            if manifest.get('bundle_version') != 1 or not isinstance(manifest.get('files'), dict):
+                raise ValueError('bundle manifest has an unsupported version or no files table')
+            if set(names) != set(manifest['files']) | {'bundle.json'}:
+                raise ValueError('bundle files do not match its manifest')
+            for info in infos:
+                name = info.filename
+                path = Path(name)
+                mode = info.external_attr >> 16
+                if path.is_absolute() or '..' in path.parts or '\\' in name or not path.parts or \
+                        (mode & 0o170000) == 0o120000:
+                    raise ValueError(f'unsafe path or symbolic link in bundle: {name}')
+                output = staged / path
+                output.parent.mkdir(parents=True, exist_ok=True)
+                h = hashlib.sha256()
+                count = 0
+                with archive.open(info) as source, output.open('wb') as target:
+                    for block in iter(lambda: source.read(1 << 20), b''):
+                        count += len(block)
+                        h.update(block)
+                        target.write(block)
+                if name != 'bundle.json':
+                    recorded = manifest['files'][name]
+                    if count != recorded.get('bytes') or h.hexdigest() != recorded.get('sha256'):
+                        raise ValueError(f'file hash or size differs from the bundle manifest: {name}')
+        problems = []
+        check_paths(staged, problems)
+        if problems:
+            raise ValueError('; '.join(problems))
+        staged.rename(destination)
+    except (OSError, ValueError, zipfile.BadZipFile, KeyError) as error:
+        raise SystemExit(f'robot bundle could not be installed: {error}')
+    finally:
+        if staged.exists():
+            shutil.rmtree(staged)
+    print(f'installed {manifest.get("robot", "robot")} at {destination}\n'
+          f'  drive it: ./sim drive {destination}')
     return 0
 
 
@@ -411,8 +468,11 @@ def main():
     bundler.add_argument('--out', type=Path, help='destination zip (default: next to the robot folder)')
     bundler.add_argument('--include-source', action='store_true',
                          help='also include CAD, Onshape snapshot and program source; may be private and large')
+    installer = sub.add_parser('install', help='verify and install a shared robot bundle')
+    installer.add_argument('archive', type=Path)
+    installer.add_argument('directory', type=Path, help='new robot folder to create')
     args = parser.parse_args()
-    return {'new': create, 'verify': verify, 'seal': seal, 'bundle': bundle}[args.action](args)
+    return {'new': create, 'verify': verify, 'seal': seal, 'bundle': bundle, 'install': install}[args.action](args)
 
 
 if __name__ == '__main__':

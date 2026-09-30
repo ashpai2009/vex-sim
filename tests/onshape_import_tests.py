@@ -219,8 +219,7 @@ def custom_controls(work, simulator):
     archive_path = work / 'portable.zip'
     load_tool('robot-package').bundle(SimpleNamespace(directory=work / 'package',
                                                        out=archive_path, include_source=False))
-    with zipfile.ZipFile(archive_path) as archive:
-        archive.extractall(work / 'portable')
+    load_tool('robot-package').install(SimpleNamespace(archive=archive_path, directory=work / 'portable'))
     if simulator:
         moved = subprocess.run([str(simulator), str(work / 'portable' / 'robot.json'), 'forward', '2'],
                                capture_output=True, text=True)
@@ -254,6 +253,19 @@ def portable_bundle(work):
         manifest = json.loads(archive.read('bundle.json'))
     check(names == {'robot.json', 'field.json', 'local-assets/body.stl', 'bundle.json'} and
           not manifest['source_included'], 'the default bundle has working assets but excludes private code')
+    installed = work / 'installed'
+    packager.install(SimpleNamespace(archive=runtime, directory=installed))
+    check((installed / 'robot.json').exists() and (installed / 'local-assets' / 'body.stl').exists() and
+          not (installed / 'program').exists(), 'a teammate can install a runtime bundle into a new folder')
+    tampered = work / 'tampered.zip'
+    with zipfile.ZipFile(runtime) as original, zipfile.ZipFile(tampered, 'w') as altered:
+        for name in original.namelist():
+            altered.writestr(name, b'changed' if name == 'local-assets/body.stl' else original.read(name))
+    try:
+        packager.install(SimpleNamespace(archive=tampered, directory=work / 'rejected'))
+        check(False, 'a changed mesh cannot be installed using an old bundle manifest')
+    except SystemExit:
+        check(not (work / 'rejected').exists(), 'a changed mesh cannot be installed using an old bundle manifest')
     source = work / 'source.zip'
     packager.bundle(SimpleNamespace(directory=robot, out=source, include_source=True))
     with zipfile.ZipFile(source) as archive:

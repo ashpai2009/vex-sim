@@ -20,6 +20,7 @@
 #                      then prove it drives (see docs/ONSHAPE_IMPORT.md)
 #   ./sim drive DIR    drive a robot imported into DIR
 #   ./sim bundle DIR   make a portable zip containing the robot and render assets
+#   ./sim install ZIP DIR verify and install a teammate's robot bundle
 #   ./sim build        build only, do not launch
 #
 # Anything after the word is passed straight through, so `./sim smoke --high-quality`
@@ -51,6 +52,7 @@ mode="${1:-run}"
 shift || true
 if [[ "$mode" == --* ]]; then set -- "$mode" "$@"; mode=run; fi
 if [[ "$mode" == bundle ]]; then exec python3 tools/robot-package.py bundle "$@"; fi
+if [[ "$mode" == install ]]; then exec python3 tools/robot-package.py install "$@"; fi
 
 # Dependency checkout and CMake configure are skipped once they are in place,
 # because re-verifying them on every launch is the slowest part of starting up.

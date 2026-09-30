@@ -222,7 +222,7 @@ will leave another teammate with missing geometry. Make a portable zip instead:
 
 ```sh
 ./sim bundle robots/myteam
-unzip robots/myteam.vexrobot.zip -d robots/teammate-copy
+./sim install robots/myteam.vexrobot.zip robots/teammate-copy
 ./sim drive robots/teammate-copy
 ```
 
@@ -233,3 +233,5 @@ code. To share those too, run
 inspect the archive before publishing it. A bundled
 Onshape snapshot lets a recipient rebuild that same CAD state without another API
 fetch; a new CAD revision still needs a fresh fetch.
+`./sim install` checks file paths and hashes, then places the robot in a new folder
+without overwriting one already there.
