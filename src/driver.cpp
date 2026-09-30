@@ -102,7 +102,8 @@ double apply_curve(const DriveCurve& curve, double axis) {
 Command to_robot_frame(double field_x, double field_y, double turn, double heading_rad) {
   const double c = std::cos(heading_rad), s = std::sin(heading_rad);
   // Robot forward is (-sin, cos) and robot right is (cos, sin) in field axes.
-  return {-field_x * s + field_y * c, field_x * c + field_y * s, turn};
+  return {.forward=-field_x * s + field_y * c,
+          .strafe=field_x * c + field_y * s,.turn=turn};
 }
 void DriverInput::reset(const State& state) {
   target_heading_ = state.heading_rad;
@@ -152,9 +153,11 @@ Command DriverInput::shape(double forward_axis, double strafe_axis, double turn_
     target_heading_ = state.heading_rad;
   }
   const double scale = config_.input_scale;
-  if (!controls.field_centric) return {forward * scale, strafe * scale, turn * scale};
+  if (!controls.field_centric) return {.forward=forward * scale,
+                                       .strafe=strafe * scale,.turn=turn * scale};
   // Field-centric: the stick points where the driver looks, not where the robot faces.
   auto command = to_robot_frame(strafe, forward, turn, state.heading_rad);
-  return {command.forward * scale, command.strafe * scale, command.turn * scale};
+  return {.forward=command.forward * scale,.strafe=command.strafe * scale,
+          .turn=command.turn * scale};
 }
 }
