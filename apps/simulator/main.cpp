@@ -795,6 +795,7 @@ int main(int argc,char** argv){
       else if(arg.rfind("--auton=",0)==0)auton_path=arg.substr(8);
       else if(arg.rfind("--auton-plugin=",0)==0)auton_plugin_path=arg.substr(15);
       else if(arg=="--smoke-plugin"){smoke=true;smoke_plugin=true;}
+      else if(arg=="--smoke-plugin-menu"){smoke=true;smoke_plugin=true;smoke_menu=true;}
       else throw std::runtime_error("Unknown option: "+arg);
     }
     if(high_quality&&fast_lighting)throw std::runtime_error("Choose either --high-quality or --fast-lighting");
@@ -1032,7 +1033,7 @@ int main(int argc,char** argv){
       a.external_auton=std::make_unique<vexsim::ExternalAuton>(auton_plugin_path,sim.config());
       std::cout<<"Desktop autonomous plug-in loaded: "<<auton_plugin_path
                <<". Choose Auton Simulator or press Y to run it.\n";
-      if(smoke_plugin)a.key(GLFW_KEY_Y);
+      if(smoke_plugin&&!smoke_menu)a.key(GLFW_KEY_Y);
     }
     if(smoke_field)a.orbit();
     a.skills=skills_mode;
@@ -1063,7 +1064,7 @@ int main(int argc,char** argv){
     double physics_total=0,render_total=0,swap_total=0,copy_total=0,scene_total=0;int measured_frames=0;
     double frame_physics=0,frame_render=0,frame_swap=0,frame_copy=0,frame_scene=0;
     int last_scene_width=0,last_scene_height=0,last_width=0,last_height=0;
-    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false,plugin_finished=false,plugin_failed=false;int smoke_editor_state=0,smoke_setup_state=0;std::array<bool,3> captured_help{};
+    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false,plugin_finished=false,plugin_failed=false;int smoke_editor_state=0,smoke_setup_state=0,smoke_plugin_setup_state=0;std::array<bool,3> captured_help{};
     bool model_skills=skills_mode;
     while(!glfwWindowShouldClose(r.window)){
       const double now=glfwGetTime(),elapsed=now-previous;previous=now;glfwPollEvents();
@@ -1753,7 +1754,21 @@ int main(int argc,char** argv){
         // Every smoke assertion below reads live simulation state or drives the
         // keyboard, so the physics task is joined before any of them run.
         if(smoke&&(s.time_s>=6||sim.config().cad_preview))finish_physics();
-        if(smoke_menu&&a.ready_screen&&measured_frames>=30){
+        if(smoke_plugin&&smoke_menu&&a.ready_screen&&measured_frames>=30){
+          if(smoke_plugin_setup_state==0)a.key(GLFW_KEY_3);
+          else if(smoke_plugin_setup_state==1)a.key(GLFW_KEY_3);
+          else if(smoke_plugin_setup_state==2)a.key(GLFW_KEY_ENTER);
+          else if(smoke_plugin_setup_state==3){
+            a.key(GLFW_KEY_ENTER);
+            if(!a.mode_start_pending&&(!a.plugin_running||a.ready_screen))
+              throw std::runtime_error("plug-in did not start at the selected wall pose");
+          }
+          ++smoke_plugin_setup_state;
+        }
+        if(smoke_plugin&&smoke_menu&&smoke_plugin_setup_state>=4&&!a.ready_screen&&
+           !a.plugin_running&&!plugin_finished)
+          throw std::runtime_error("Auton Simulator did not start the selected desktop plug-in");
+        if(smoke_menu&&!smoke_plugin&&a.ready_screen&&measured_frames>=30){
           if(sim.ticks()!=0||!a.paused)throw std::runtime_error("ready screen advanced physics before Start");
           if(smoke_setup_state==0){
             save_frame(r.context,width,height,"/private/tmp/vex-sim-menu.ppm");
@@ -1797,7 +1812,7 @@ int main(int argc,char** argv){
           }
           ++smoke_setup_state;
         }
-        if(smoke_menu&&!a.ready_screen&&smoke_editor_state<2){
+        if(smoke_menu&&!smoke_plugin&&!a.ready_screen&&smoke_editor_state<2){
           if(smoke_editor_state==0){
             if(sim.config().has_field&&sim.config().field.pieces.size()!=115)
               throw std::runtime_error("practice mode did not restore its full field inventory");
