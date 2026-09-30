@@ -1,0 +1,68 @@
+#ifndef VEXSIM_AUTON_PLUGIN_H
+#define VEXSIM_AUTON_PLUGIN_H
+
+// Stable C boundary between a desktop autonomous library and the simulator.
+// A plug-in is a native macOS dynamic library exporting the three functions
+// below. The simulator owns time and physics; plug-ins receive sampled sensors
+// and return normalized controls. Nothing in this header requires PROS/VEXcode.
+#include <stdint.h>
+
+#define VEXSIM_AUTON_ABI_VERSION 1
+#define VEXSIM_AUTON_MAX_WHEELS 8
+#define VEXSIM_AUTON_MAX_JOINTS 32
+#define VEXSIM_AUTON_MAX_ACTIONS 32
+#define VEXSIM_AUTON_NAME_BYTES 48
+
+typedef struct vexsim_auton_joint {
+  char name[VEXSIM_AUTON_NAME_BYTES];
+  double position;       // degrees for hinges, metres for slides
+  double speed;          // degrees/s for hinges, m/s for slides
+  double voltage;        // applied motor voltage
+} vexsim_auton_joint;
+
+typedef struct vexsim_auton_state {
+  double time_s;
+  double x_m, y_m, heading_deg; // ground truth for a debugging/odometry adapter
+  double vx_m_s, vy_m_s, yaw_rate_deg_s;
+  double imu_rotation_deg, imu_heading_deg; // simulated device readings
+  double odom_x_m, odom_y_m, odom_heading_deg;
+  double lift_height_m, claw_angle_deg;
+  int32_t held_pin, held_cup;
+  uint32_t wheel_count, joint_count;
+  double wheel_encoder_deg[VEXSIM_AUTON_MAX_WHEELS];
+  double wheel_encoder_rpm[VEXSIM_AUTON_MAX_WHEELS];
+  vexsim_auton_joint joints[VEXSIM_AUTON_MAX_JOINTS];
+} vexsim_auton_state;
+
+typedef struct vexsim_auton_action {
+  char name[VEXSIM_AUTON_NAME_BYTES]; // profile's controls.actions command
+  double value;        // signed motor effort, [-1, 1]
+  double target;       // degrees for hinge pose, metres for slide pose
+  int32_t latch;       // 1 for target pose, 0 for timed effort
+  int32_t toggle;      // 1 for a held pneumatic toggle binding
+} vexsim_auton_action;
+
+typedef struct vexsim_auton_command {
+  double forward, strafe, turn; // robot-frame effort, [-1, 1]
+  double lift, claw, intake, gripper, toggle_roller;
+  int32_t wrist_pose;  // 0 keep, 1 perpendicular, 2 parallel, 3 match-load
+  uint32_t action_count;
+  vexsim_auton_action actions[VEXSIM_AUTON_MAX_ACTIONS];
+} vexsim_auton_command;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+// Return VEXSIM_AUTON_ABI_VERSION. A mismatch is rejected before reset/step.
+int vexsim_auton_abi(void);
+// Called at the chosen start pose. Return 0 on success; any other value fails.
+int vexsim_auton_reset(const vexsim_auton_state* state);
+// Called once per simulator control tick. Return 1 with a command, 0 when done,
+// or a negative value on error. The command is zero-initialized by the host.
+int vexsim_auton_step(const vexsim_auton_state* state, double dt_s,
+                     vexsim_auton_command* command);
+#ifdef __cplusplus
+}
+#endif
+
+#endif

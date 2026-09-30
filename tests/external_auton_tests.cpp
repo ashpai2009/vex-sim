@@ -1,0 +1,31 @@
+#include "vexsim/external_auton.hpp"
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+int main(int argc,char** argv){
+  try{
+    if(argc!=3)throw std::runtime_error("expected profile and compiled plug-in");
+    auto profile=vexsim::load_config(argv[1]);
+    vexsim::Simulation sim(profile);
+    vexsim::ExternalAuton plugin(argv[2],sim.config());
+    const double start=sim.state().y_m;
+    plugin.reset(sim.state());
+    const int ticks=sim.config().control_ticks();
+    bool finished=false;
+    for(int cycle=0;cycle<1200;++cycle){
+      const auto command=plugin.advance(sim.state(),ticks*sim.config().timestep_s);
+      if(!command){finished=true;break;}
+      for(int tick=0;tick<ticks;++tick)sim.step(*command);
+    }
+    if(!finished||sim.state().y_m-start<.20)
+      throw std::runtime_error("team library did not drive the virtual robot to its target");
+    if(plugin.advance(sim.state(),ticks*sim.config().timestep_s))
+      throw std::runtime_error("completed plug-in resumed without reset");
+    plugin.reset(sim.state());
+    if(!plugin.advance(sim.state(),ticks*sim.config().timestep_s))
+      throw std::runtime_error("plug-in did not restart at its new pose");
+    std::cout<<"PASS: compiled team C++ library drove the simulated robot and reset cleanly\n";
+    return 0;
+  }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
+}
