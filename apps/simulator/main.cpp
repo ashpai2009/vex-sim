@@ -2,6 +2,7 @@
 #include "vexsim/frame_worker.hpp"
 #include "vexsim/chase_camera.hpp"
 #include "vexsim/autonomous.hpp"
+#include "vexsim/external_auton.hpp"
 #include "vexsim/driver.hpp"
 #include "vexsim/v5_input.hpp"
 #include "vexsim/v5_usb.hpp"
@@ -121,6 +122,9 @@ struct App {
   // path a human does, so it cannot do anything a driver could not.
   std::unique_ptr<vexsim::AutonProgram> auton_program;
   std::unique_ptr<vexsim::AutonRunner> auton;
+  std::unique_ptr<vexsim::ExternalAuton> external_auton;
+  bool plugin_selected{true},plugin_running{};
+  double plugin_last_time_s{};
   bool auton_finished{};
   bool auton_editor_open{};
   vexsim::AutonProgram auton_draft;
@@ -177,7 +181,7 @@ struct App {
         if(key==GLFW_KEY_S){vexsim::save_auton(auton_draft,auton_draft_file);
           say("Saved "+auton_draft_file.string());}
         else {auton_program=std::make_unique<vexsim::AutonProgram>(auton_draft);
-          auton_editor_open=false;begin_driving();this->key(GLFW_KEY_Y);}
+          plugin_selected=false;auton_editor_open=false;begin_driving();this->key(GLFW_KEY_Y);}
       }catch(const std::exception& e){say(std::string("Routine needs a fix: ")+e.what());}
       return;
     }
@@ -363,9 +367,13 @@ struct App {
         throw std::runtime_error("robot touches "+conflict+"; choose another wall point or heading");
       }
       if(session_mode==SessionMode::Auton){
-        key(GLFW_KEY_F7);
-        auton_draft.start={true,pose.x_m,pose.y_m,pose.heading_deg};
-        notice="Routine will start at the selected wall pose";notice_until=glfwGetTime()+4;
+        if(external_auton&&plugin_selected){
+          begin_driving();key(GLFW_KEY_Y);
+        }else{
+          key(GLFW_KEY_F7);
+          auton_draft.start={true,pose.x_m,pose.y_m,pose.heading_deg};
+          notice="Routine will start at the selected wall pose";notice_until=glfwGetTime()+4;
+        }
       }else begin_driving();
     }catch(const std::exception& e){notice=std::string("Start blocked: ")+e.what();notice_until=glfwGetTime()+5;}
   }
@@ -458,7 +466,7 @@ struct App {
     if(sim.config().cad_preview && (key==GLFW_KEY_P || key==GLFW_KEY_SPACE || key==GLFW_KEY_N || key==GLFW_KEY_B || key==GLFW_KEY_V))return;
     if(key==GLFW_KEY_P || key==GLFW_KEY_SPACE){paused=!paused;accumulator=0;}
     if(key==GLFW_KEY_N && paused)single_step=true;
-    if(key==GLFW_KEY_R){reset_requested=true;skills_running=false;skills_done=false;intake_forward=false;
+    if(key==GLFW_KEY_R){reset_requested=true;skills_running=false;skills_done=false;intake_forward=false;plugin_running=false;
       skills_remaining_s=sim.config().has_field?sim.config().field.skills_duration_s:60;}
     if(key==GLFW_KEY_B)sim.set_brake(!sim.brake());
     if(key==GLFW_KEY_C)orbit();
@@ -477,6 +485,14 @@ struct App {
     if(key==GLFW_KEY_F){save_orbit();view=View::Follow;third_person=true;chase.recenter(sim.state());camera=chase.view();}
     if(key==GLFW_KEY_V){collision_shapes=!collision_shapes;options.geomgroup[3]=collision_shapes;}
     if(key==GLFW_KEY_Y){
+      if(external_auton&&plugin_selected){
+        if(plugin_running){plugin_running=false;notice="Autonomous plug-in stopped";}
+        else try{
+          external_auton->reset(sim.state());plugin_last_time_s=sim.state().time_s;
+          plugin_running=true;auton.reset();notice="Autonomous plug-in running";
+        }catch(const std::exception& e){notice=std::string("Plug-in could not start: ")+e.what();}
+        notice_until=glfwGetTime()+4;return;
+      }
       if(!auton_program){
         notice="No autonomous routine loaded; start with --auton routines/NAME.json";
         notice_until=glfwGetTime()+3;return;
@@ -748,10 +764,10 @@ struct Resources {
 }
 int main(int argc,char** argv){
   try {
-    if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--auton=routines/NAME.json] [--smoke|--skills] [--driver-view] [--overlap-render] [--high-quality|--fast-lighting]");
+    if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--auton=routines/NAME.json|--auton-plugin=LIBRARY] [--smoke|--skills] [--driver-view] [--overlap-render] [--high-quality|--fast-lighting]");
     std::string v5_port,audit_dir;
-    std::string auton_path;
-    bool smoke_field=false,smoke=false,smoke_menu=false,skills_mode=false,high_quality=false,fast_lighting=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false,native_resolution=false,large_window=false,uncapped=false,station_view=false,overlap_render=false;
+    std::string auton_path,auton_plugin_path;
+    bool smoke_field=false,smoke=false,smoke_menu=false,smoke_plugin=false,skills_mode=false,high_quality=false,fast_lighting=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false,native_resolution=false,large_window=false,uncapped=false,station_view=false,overlap_render=false;
     for(int i=2;i<argc;++i){const std::string arg=argv[i];
       if(arg=="--v5-port"){
         if(++i>=argc)throw std::runtime_error("--v5-port requires the Brain user serial tty; see docs/V5_CONTROLLER.md");
@@ -777,9 +793,14 @@ int main(int argc,char** argv){
       else if(arg=="--overlap-render")overlap_render=true;
       else if(arg=="--uncapped")uncapped=true;
       else if(arg.rfind("--auton=",0)==0)auton_path=arg.substr(8);
+      else if(arg.rfind("--auton-plugin=",0)==0)auton_plugin_path=arg.substr(15);
+      else if(arg=="--smoke-plugin"){smoke=true;smoke_plugin=true;}
       else throw std::runtime_error("Unknown option: "+arg);
     }
     if(high_quality&&fast_lighting)throw std::runtime_error("Choose either --high-quality or --fast-lighting");
+    if(!auton_path.empty()&&!auton_plugin_path.empty())
+      throw std::runtime_error("Choose either --auton=ROUTINE or --auton-plugin=LIBRARY");
+    if(smoke_plugin&&auton_plugin_path.empty())throw std::runtime_error("--smoke-plugin needs --auton-plugin=LIBRARY");
     auto config=vexsim::load_config(argv[1]);
     config.shadow_map_size=high_quality?2048:1024;
     // Keep the practice field intact. The startup picker can switch between it
@@ -1007,6 +1028,12 @@ int main(int argc,char** argv){
                  <<a.auton_program->start.y_m<<" m facing "<<a.auton_program->start.heading_deg
                  <<" deg when it starts.\n";
     }
+    if(!auton_plugin_path.empty()){
+      a.external_auton=std::make_unique<vexsim::ExternalAuton>(auton_plugin_path,sim.config());
+      std::cout<<"Desktop autonomous plug-in loaded: "<<auton_plugin_path
+               <<". Choose Auton Simulator or press Y to run it.\n";
+      if(smoke_plugin)a.key(GLFW_KEY_Y);
+    }
     if(smoke_field)a.orbit();
     a.skills=skills_mode;
     a.session_mode=skills_mode?App::SessionMode::Skills:App::SessionMode::Practice;
@@ -1036,7 +1063,7 @@ int main(int argc,char** argv){
     double physics_total=0,render_total=0,swap_total=0,copy_total=0,scene_total=0;int measured_frames=0;
     double frame_physics=0,frame_render=0,frame_swap=0,frame_copy=0,frame_scene=0;
     int last_scene_width=0,last_scene_height=0,last_width=0,last_height=0;
-    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false;int smoke_editor_state=0,smoke_setup_state=0;std::array<bool,3> captured_help{};
+    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false,plugin_finished=false,plugin_failed=false;int smoke_editor_state=0,smoke_setup_state=0;std::array<bool,3> captured_help{};
     bool model_skills=skills_mode;
     while(!glfwWindowShouldClose(r.window)){
       const double now=glfwGetTime(),elapsed=now-previous;previous=now;glfwPollEvents();
@@ -1087,7 +1114,21 @@ int main(int argc,char** argv){
           a.notice_until=now+5;a.auton_finished=true;a.auton.reset();command={};
         }
       }
-      if(smoke&&(!smoke_menu||!a.ready_screen))command=sim.state().time_s>.25?
+      if(a.external_auton&&a.plugin_running&&!a.paused){
+        try{
+          const double sim_time=sim.state().time_s;
+          const double dt=std::clamp(sim_time-a.plugin_last_time_s,1e-4,.1);
+          a.plugin_last_time_s=sim_time;
+          const auto next=a.external_auton->advance(sim.state(),dt);
+          if(next)command=*next;
+          else{a.plugin_running=false;plugin_finished=true;command={};a.notice="Autonomous plug-in finished";
+               a.notice_until=now+5;}
+        }catch(const std::exception& e){
+          a.plugin_running=false;plugin_failed=true;command={};
+          a.notice=std::string("Autonomous plug-in stopped: ")+e.what();a.notice_until=now+6;
+        }
+      }
+      if(smoke&&!smoke_plugin&&(!smoke_menu||!a.ready_screen))command=sim.state().time_s>.25?
         vexsim::Command{.forward=.4,.strafe=.15,.turn=.05}:vexsim::Command{};
       if(a.ready_screen)command={};
       if(a.skills){
@@ -1597,7 +1638,9 @@ int main(int argc,char** argv){
             label({panel.left+24,panel.bottom+20,146,48},mjFONT_NORMAL,
               "ESC  /  BACK",{.067f,.10f,.145f},{.86f,.91f,.95f});
             label({panel.left+panel.width-254,panel.bottom+20,230,48},mjFONT_NORMAL,
-              stage==3?(a.session_mode==App::SessionMode::Auton?"OPEN AUTON EDITOR":"START SESSION"):
+              stage==3?(a.session_mode==App::SessionMode::Auton?
+                (a.external_auton&&a.plugin_selected?"START ROBOT CODE":"OPEN AUTON EDITOR"):
+                "START SESSION"):
                 "ENTER  /  CONTINUE",
               {.13f,.64f,.51f},{.98f,.99f,.99f});
             if(now<a.notice_until)label({side,map.bottom+212,side_width,54},mjFONT_NORMAL,
@@ -1624,7 +1667,9 @@ int main(int argc,char** argv){
             a.ready_screen?"READY TO DRIVE":"PAUSED",{.018f,.027f,.046f},{.96f,.97f,.99f});
           label({panel.left+24,panel.bottom+319,panel.width-48,27},mjFONT_NORMAL,
             a.session_mode==App::SessionMode::Skills?"DRIVER SKILLS  /  TIMED RUN":
-            a.session_mode==App::SessionMode::Auton?"AUTONOMOUS  /  BUILD AND RUN A ROUTINE":
+            a.session_mode==App::SessionMode::Auton?
+              (a.external_auton&&a.plugin_selected?"AUTONOMOUS  /  RUN YOUR ROBOT CODE":
+                "AUTONOMOUS  /  BUILD AND RUN A ROUTINE"):
             "FREE PRACTICE  /  DRIVE AT YOUR OWN PACE",
             {.018f,.027f,.046f},{.62f,.70f,.82f});
           const int third=(panel.width-64)/3;
@@ -1653,7 +1698,9 @@ int main(int argc,char** argv){
           label({panel.left+panel.width-24-half,panel.bottom+105,half,40},mjFONT_NORMAL,
             "T  /  DRIVER POV",{.066f,.096f,.137f},{.94f,.96f,.99f});
           label({panel.left+24,panel.bottom+26,panel.width-48,54},mjFONT_BIG,
-            a.ready_screen?(a.session_mode==App::SessionMode::Auton?"ENTER  OPEN AUTON EDITOR":"ENTER  START DRIVING"):
+            a.ready_screen?(a.session_mode==App::SessionMode::Auton?
+              (a.external_auton&&a.plugin_selected?"ENTER  START ROBOT CODE":"ENTER  OPEN AUTON EDITOR"):
+              "ENTER  START DRIVING"):
               "ENTER  RESUME DRIVING",
             {.13f,.64f,.51f},{.98f,.99f,.99f});
           if(now<a.notice_until)label({panel.left+24,panel.bottom+7,panel.width-48,18},mjFONT_NORMAL,
@@ -1761,6 +1808,8 @@ int main(int argc,char** argv){
           smoke_checked=true;glfwSetWindowShouldClose(r.window,1);
         }
         if(smoke&&!sim.config().cad_preview&&s.time_s>=6){
+          if(smoke_plugin&&(!plugin_finished||plugin_failed))
+            throw std::runtime_error("graphical autonomous plug-in did not finish cleanly");
           if(std::hypot(s.x_m-sim.config().start_x_m,s.y_m-sim.config().start_y_m)<.05)throw std::runtime_error("drive smoke failure: robot did not move");
           save_frame(r.context,width,height,"/private/tmp/vex-sim-smoke.ppm");
           std::cout<<"Smoke displacement="<<std::hypot(s.x_m-sim.config().start_x_m,s.y_m-sim.config().start_y_m)<<"m FPS="<<a.fps<<" backlog="<<a.lag_s<<"s\n";
