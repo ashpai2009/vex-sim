@@ -101,12 +101,16 @@ if(BUILD_TESTING)
   add_test(NAME autonomous COMMAND autonomous-tests "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json")
   add_library(sample-auton-plugin MODULE tests/fixtures/sample_auton_plugin.cpp)
   target_include_directories(sample-auton-plugin PRIVATE include)
+  add_library(arm-auton-plugin MODULE tests/fixtures/arm_auton_plugin.cpp)
+  target_include_directories(arm-auton-plugin PRIVATE include)
   add_executable(external-auton-tests tests/external_auton_tests.cpp)
   target_link_libraries(external-auton-tests PRIVATE vexsim_core)
   add_test(NAME external-auton COMMAND external-auton-tests
     "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json" "$<TARGET_FILE:sample-auton-plugin>")
   add_test(NAME auton-plugin-headless COMMAND vex-sim-headless
     "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json" auton-plugin "$<TARGET_FILE:sample-auton-plugin>" 5)
+  add_test(NAME auton-plugin-mechanism COMMAND vex-sim-headless
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles/arm.json" auton-plugin "$<TARGET_FILE:arm-auton-plugin>" 5)
   add_executable(start-placement-tests tests/start_placement_tests.cpp)
   target_link_libraries(start-placement-tests PRIVATE vexsim_core)
   add_test(NAME start-placement COMMAND start-placement-tests
