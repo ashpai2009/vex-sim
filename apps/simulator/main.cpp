@@ -1140,7 +1140,9 @@ int main(int argc,char** argv){
       if(a.skills){
         const bool moving=std::abs(command.forward)>.02||std::abs(command.strafe)>.02||std::abs(command.turn)>.02
           ||std::abs(command.lift)>0||std::abs(command.claw)>0||std::abs(command.intake)>0
-          ||command.wrist_pose!=vexsim::WristPose::Keep||!command.actions.empty();
+          ||command.wrist_pose!=vexsim::WristPose::Keep||!command.actions.empty()||
+          std::any_of(command.wheel_effort.begin(),command.wheel_effort.end(),
+            [](double effort){return std::abs(effort)>.02;});
         if(!a.skills_running&&!a.skills_done&&moving)a.skills_running=true;
         if(a.skills_running&&!a.paused){
           a.skills_remaining_s-=elapsed;

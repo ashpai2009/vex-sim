@@ -80,6 +80,8 @@ std::optional<Command> ExternalAuton::advance(const State& state,double dt_s){
   if(out.load_kind!=0&&!profile_.has_field)
     throw std::runtime_error("autonomous plug-in requested a Match Load without a field");
   if(out.wheel_override_count!=0){
+    if(out.forward!=0||out.strafe!=0||out.turn!=0)
+      throw std::runtime_error("autonomous plug-in cannot mix direct wheel outputs with chassis axes");
     if(out.wheel_override_count!=profile_.wheels.size()||
        out.wheel_override_count>VEXSIM_AUTON_MAX_WHEELS)
       throw std::runtime_error("autonomous plug-in direct wheel count does not match the robot profile");
