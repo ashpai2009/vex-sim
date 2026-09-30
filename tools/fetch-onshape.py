@@ -42,7 +42,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from onshape_client import BudgetExceeded, Client, OnshapeError, parse_document_url  # noqa: E402
 
-VERSION = 'vexsim fetch-onshape.py v2'
+VERSION = 'vexsim fetch-onshape.py v3'
 MOVING = ('REVOLUTE', 'SLIDER', 'CYLINDRICAL')
 UNIT_WORDS = {'mm', 'millimeter', 'millimeters', 'cm', 'centimeter', 'm', 'meter', 'meters', 'in', 'inch',
               'inches', 'ft', 'foot', 'feet', 'yd', 'yard', 'deg', 'degree', 'degrees', 'rad', 'radian',
@@ -59,6 +59,14 @@ def part_key(instance):
 
 def assembly_key(entry):
     return '|'.join(str(entry.get(k) or '') for k in ('documentId', 'documentMicroversion', 'elementId', 'configuration'))
+
+
+def file_digest(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as source:
+        for block in iter(lambda: source.read(1 << 20), b''):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def walk_instances(assembly):
@@ -163,6 +171,19 @@ def reusable_snapshot(record, target, configuration, geometry, out):
     features = record.get('features') or {}
     if 'root' not in features or any(not (out / path).is_file() for path in features.values()):
         return False
+    hashes = record.get('snapshot_sha256')
+    if hashes:
+        for name, expected in hashes.items():
+            path = Path(name)
+            if path.is_absolute() or '..' in path.parts or (out / path).is_symlink() \
+                    or not (out / path).is_file() \
+                    or file_digest(out / path) != expected:
+                return False
+        folder = out / ('export' if geometry == 'gltf' else 'parts')
+        actual = {str(path.relative_to(out)) for path in folder.rglob('*') if path.is_file()}
+        recorded = {name for name in hashes if name.startswith(folder.name + '/')}
+        if actual != recorded:
+            return False
     if geometry == 'gltf':
         export = out / 'export'
         return export.is_dir() and any(p.suffix.lower() in ('.glb', '.gltf')
@@ -190,6 +211,10 @@ def fetch(url, out, configuration='default', client=None, log=print, max_calls=4
     if previous.get('microversion') == version and snapshot_ready:
         log(f'the CAD is unchanged since the last fetch ({version[:8]}); nothing else was downloaded (1 API call)')
         return previous
+    # Optional responses from the previous CAD revision must not silently stand
+    # in for a mass or limit response that the new revision could not provide.
+    for name in ('matevalues.json', 'variables.json', 'mass.json'):
+        (out / name).unlink(missing_ok=True)
     (out / 'assembly.json').write_text(json.dumps(assembly, indent=1))
     parts, subassemblies = walk_instances(assembly)
     moving_subs = {k: v for k, v in subassemblies.items() if moving_mates(v[1])}
@@ -293,6 +318,12 @@ def fetch(url, out, configuration='default', client=None, log=print, max_calls=4
               'fetched_utc': datetime.datetime.utcnow().isoformat(timespec='seconds') + 'Z',
               'distinct_parts': len(parts), 'features': feature_index,
               'api_calls': client.calls, 'problems': problems, 'complete': not problems}
+    snapshot = [out / 'assembly.json'] + [out / path for path in feature_index.values()]
+    snapshot += [out / name for name in ('matevalues.json', 'variables.json', 'mass.json')
+                 if (out / name).is_file()]
+    folder = out / ('parts' if per_part else 'export')
+    snapshot += [path for path in folder.rglob('*') if path.is_file()]
+    record['snapshot_sha256'] = {str(path.relative_to(out)): file_digest(path) for path in snapshot}
     (out / 'fetch.json').write_text(json.dumps(record, indent=1))
     log(f'fetched into {out} with {client.calls} API call(s)')
     for problem in problems:

@@ -97,8 +97,9 @@ more or fewer, especially while an export is being prepared. Importing again fro
 live workspace when the CAD has not changed costs **1** call (to learn that it has
 not). A complete cached version or microversion URL costs **0** calls on later
 imports, because that CAD state cannot change. Changing only your program, or
-`--rebuild`, also costs **none**. The importer checks source identity and required
-snapshot files before reusing a cache. For a new assembly, it spends one discovery
+`--rebuild`, also costs **none**. The importer checks source identity, required
+snapshot files and their recorded SHA-256 hashes before reusing a cache. For a new
+assembly, it spends one discovery
 call to count parts and moving sub-assemblies, then prints the estimate before the
 remaining calls. It refuses to go past `--max-calls` (default 40).
 

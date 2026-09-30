@@ -374,6 +374,8 @@ def api_calls(work):
     check(fake.calls <= 12, f'a whole robot is fetched in at most 12 API calls (took {fake.calls})')
     check(fake.log.count('export') == 1 and 'download' in fake.log,
           'every part\'s mesh and colour comes from one glTF export of the assembly')
+    check('export/assembly.glb' in record.get('snapshot_sha256', {}),
+          'the fetched geometry is recorded with a content hash for offline reuse')
     again = FakeOnshape(work / 'source')
     fetch.fetch(url, work / 'fetched', client=again, log=lambda text: None)
     check(again.calls == 1, 'fetching an unchanged robot again costs one call, to ask whether it changed')
@@ -385,6 +387,11 @@ def api_calls(work):
     check(immutable_again.calls == 0,
           'an unchanged microversion reuses its verified snapshot without spending an API call')
     incomplete = work / 'immutable' / 'export' / 'assembly.glb'
+    incomplete.write_bytes(incomplete.read_bytes() + b'changed')
+    tampered_geometry = FakeOnshape(work / 'source')
+    fetch.fetch(immutable_url, work / 'immutable', client=tampered_geometry, log=lambda text: None)
+    check(tampered_geometry.calls > 0,
+          'a damaged geometry file is re-fetched instead of trusted just because it exists')
     incomplete.unlink()
     missing_geometry = FakeOnshape(work / 'source')
     fetch.fetch(immutable_url, work / 'immutable', client=missing_geometry, log=lambda text: None)
