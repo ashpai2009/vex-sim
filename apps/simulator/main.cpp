@@ -118,6 +118,21 @@ struct App {
   vexsim::AutonProgram auton_draft;
   size_t auton_selected{};
   std::filesystem::path auton_draft_file;
+  std::string auton_value_label(const vexsim::AutonStep& step) const {
+    if(step.action=="wait"||step.action=="score")return "--";
+    if(step.action=="load")return step.pair?"Cup+Pin":step.cups?"Cup":"Pin";
+    if(step.action=="collect")return step.value>0?"claw end":"intake end";
+    if(step.action=="intake"||step.action=="motor")return std::to_string(int(std::lround(step.value*100)))+"%";
+    if(step.action=="turn"||step.action=="claw")return std::to_string(int(std::lround(step.value)))+" deg";
+    if(step.action=="joint"){
+      const auto body=std::find_if(sim.config().bodies.begin(),sim.config().bodies.end(),
+        [&](const vexsim::BodySpec& item){return item.command==step.joint;});
+      if(body!=sim.config().bodies.end()&&body->joint=="hinge")
+        return std::to_string(int(std::lround(step.value)))+" deg";
+    }
+    char value[24];std::snprintf(value,sizeof(value),"%+.2f m",step.value);
+    return value;
+  }
   void edit_auton(int key){
     auto say=[&](std::string message){notice=std::move(message);notice_until=glfwGetTime()+4;};
     if(key==GLFW_KEY_F7||key==GLFW_KEY_ESCAPE){auton_editor_open=false;return;}
@@ -1290,17 +1305,24 @@ int main(int argc,char** argv){
         if(a.auton_editor_open){
           mjr_rectangle({0,0,width,height},.008f,.012f,.022f,.94f);
           const int panel_width=std::min(ui_width-36,760);
-          std::string rows="AUTONOMOUS EDITOR  /  "+a.auton_draft.name+"\n";
+          std::string rows="AUTONOMOUS EDITOR  /  "+a.auton_draft.name+
+            "\n    STEP  ACTION                  TARGET       TIME  POWER";
           const size_t first=a.auton_selected>3?a.auton_selected-3:0;
           const size_t last=std::min(a.auton_draft.steps.size(),first+8);
           for(size_t i=first;i<last;++i){const auto& step=a.auton_draft.steps[i];char line[120];
             const std::string action=step.joint.empty()?step.action:step.action+" "+step.joint;
-            std::snprintf(line,sizeof(line),"\n%c %02d  %-22.22s  %+6.2f  %4.1fs  %3.0f%%",
-              i==a.auton_selected?'>':' ',int(i+1),action.c_str(),step.value,step.timeout_s,step.power*100);
+            const auto target=a.auton_value_label(step);
+            char power[12];
+            if(step.action=="drive"||step.action=="strafe"||step.action=="turn"||
+               step.action=="collect"||step.action=="score")
+              std::snprintf(power,sizeof(power),"%.0f%%",step.power*100);
+            else std::snprintf(power,sizeof(power),"--");
+            std::snprintf(line,sizeof(line),"\n%c %02d  %-22.22s  %-10.10s  %4.1fs  %5s",
+              i==a.auton_selected?'>':' ',int(i+1),action.c_str(),target.c_str(),step.timeout_s,power);
             rows+=line;
           }
           if(last<a.auton_draft.steps.size())rows+="\n... more steps below";
-          const int rows_height=58+int(last-first)*21+(last<a.auton_draft.steps.size()?20:0);
+          const int rows_height=79+int(last-first)*21+(last<a.auton_draft.steps.size()?20:0);
           card({18,ui_height-18-rows_height,panel_width,rows_height},rows.c_str(),{.19f,.82f,.72f});
           const auto& selected=a.auton_draft.steps[a.auton_selected];
           const std::string selected_action=selected.joint.empty()?selected.action:selected.action+" "+selected.joint;
