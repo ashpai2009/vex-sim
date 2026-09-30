@@ -69,6 +69,7 @@ struct App {
     return load_type==LoadType::Pin?"PIN":load_type==LoadType::Cup?"CUP":"CUP+PIN";
   }
   bool paused{}, ready_screen{}, single_step{}, reset_requested{}, third_person{true}, collision_shapes{};
+  bool mode_rebuild_requested{}, mode_start_pending{};
   enum class SessionMode { Practice, Skills, Auton };
   SessionMode session_mode{SessionMode::Practice};
   enum class SetupStage { Mode, Quadrant, Position, Heading };
@@ -312,6 +313,7 @@ struct App {
       notice="Skills needs a field in this robot profile";notice_until=glfwGetTime()+4;return;
     }
     session_mode=mode;skills=mode==SessionMode::Skills;
+    mode_rebuild_requested=true;
     skills_running=false;skills_done=false;
     skills_remaining_s=sim.config().has_field?sim.config().field.skills_duration_s:60;
     setup_stage=SetupStage::Quadrant;
@@ -350,6 +352,7 @@ struct App {
     else setup_stage=SetupStage::Mode;
   }
   void confirm_start(){
+    if(mode_rebuild_requested){mode_start_pending=true;return;}
     try{
       const auto pose=selected_start();
       const auto previous=sim.state();
@@ -779,6 +782,9 @@ int main(int argc,char** argv){
     if(high_quality&&fast_lighting)throw std::runtime_error("Choose either --high-quality or --fast-lighting");
     auto config=vexsim::load_config(argv[1]);
     config.shadow_map_size=high_quality?2048:1024;
+    // Keep the practice field intact. The startup picker can switch between it
+    // and the actual RSC4 Skills inventory without changing the robot profile.
+    const auto practice_config=config;
     if(skills_mode&&config.has_field)config.field=vexsim::override_skills_field(std::move(config.field));
     vexsim::Simulation sim(std::move(config));App a(sim,v5_port);Resources r;a.lighting=fast_lighting?0:high_quality?2:1;a.low_latency=!overlap_render;if(station_view)a.driver_view();a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
     a.auton_draft_file=std::filesystem::current_path()/"routines/draft-auton.json";
@@ -1031,8 +1037,29 @@ int main(int argc,char** argv){
     double frame_physics=0,frame_render=0,frame_swap=0,frame_copy=0,frame_scene=0;
     int last_scene_width=0,last_scene_height=0,last_width=0,last_height=0;
     double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false;int smoke_editor_state=0,smoke_setup_state=0;std::array<bool,3> captured_help{};
+    bool model_skills=skills_mode;
     while(!glfwWindowShouldClose(r.window)){
       const double now=glfwGetTime(),elapsed=now-previous;previous=now;glfwPollEvents();
+      if(a.mode_rebuild_requested){
+        a.mode_rebuild_requested=false;
+        if(a.skills!=model_skills){
+          // Build before replacing the live model, so a bad profile leaves the
+          // current session usable. App and DriverInput reference `sim` itself;
+          // moving a new Simulation into it keeps those references valid.
+          auto selected=practice_config;
+          if(a.skills)selected.field=vexsim::override_skills_field(std::move(selected.field));
+          vexsim::Simulation replacement(std::move(selected));
+          mjr_freeContext(&r.context);mjv_freeScene(&r.scene);
+          sim=std::move(replacement);
+          mjv_makeScene(sim.model(),&r.scene,5000);
+          mjr_makeContext(sim.model(),&r.context,high_quality?mjFONTSCALE_200:mjFONTSCALE_100);
+          model_skills=a.skills;
+          a.accumulator=0;a.lag_s=0;a.driver.reset(sim.state());a.chase.recenter(sim.state());
+          std::cout<<(model_skills?"Skills":"Practice")<<" field ready: "
+                   <<sim.config().field.pieces.size()<<" scoring objects\n";
+        }
+      }
+      if(a.mode_start_pending){a.mode_start_pending=false;a.confirm_start();}
       if(a.reset_requested){sim.reset();a.reset_requested=false;a.accumulator=0;a.lag_s=0;a.chase.recenter(sim.state());a.driver.reset(sim.state());}
       // Driver shaping runs on render time, like a 20 ms V5 opcontrol loop does.
       vexsim::Command command=a.input(r.window,std::clamp(elapsed,1e-4,.1));
@@ -1683,6 +1710,11 @@ int main(int argc,char** argv){
                a.setup_stage!=App::SetupStage::Quadrant)
               throw std::runtime_error("mode selection did not open the start picker");
           }else if(smoke_setup_state==1){
+            if(sim.config().has_field){
+              if(sim.config().field.pieces.size()!=82||sim.match_stock(0,false)!=7||
+                 sim.match_stock(0,true)!=7||sim.match_stock(2,false)!=0)
+                throw std::runtime_error("Skills picker did not build the RSC4 field and reserve stock");
+            }
             save_frame(r.context,width,height,"/private/tmp/vex-sim-quadrant.ppm");
             a.key(GLFW_KEY_3);
             if(a.setup_stage!=App::SetupStage::Position||
@@ -1697,22 +1729,28 @@ int main(int argc,char** argv){
             save_frame(r.context,width,height,"/private/tmp/vex-sim-heading.ppm");
             a.back_setup();a.back_setup();a.back_setup();
             a.key(GLFW_KEY_3);a.key(GLFW_KEY_3);a.key(GLFW_KEY_ENTER);a.key(GLFW_KEY_ENTER);
-            if(!a.auton_editor_open||!a.ready_screen||!a.auton_draft.start.set)
-              throw std::runtime_error("Auton selection did not carry the wall start into its editor");
+            if(!a.mode_start_pending||!a.ready_screen)
+              throw std::runtime_error("Auton wall start was not queued for its field mode");
           }else if(smoke_setup_state==4){
+            if(!a.auton_editor_open||!a.auton_draft.start.set)
+              throw std::runtime_error("Auton selection did not carry the wall start into its editor");
             a.key(GLFW_KEY_F7);
             a.back_setup();a.back_setup();a.back_setup();
             a.key(GLFW_KEY_1);a.key(GLFW_KEY_3);a.key(GLFW_KEY_ENTER);
             if(a.skills||a.session_mode!=App::SessionMode::Practice)
               throw std::runtime_error("Free Practice selection did not clear the Skills timer");
             a.key(GLFW_KEY_ENTER);
-            if(a.paused||a.ready_screen||a.setup_stage!=App::SetupStage::Heading)
-              throw std::runtime_error("wall start did not begin the practice session");
+            if(!a.mode_start_pending||a.setup_stage!=App::SetupStage::Heading)
+              throw std::runtime_error("wall start was not queued after changing field modes");
           }
           ++smoke_setup_state;
         }
         if(smoke_menu&&!a.ready_screen&&smoke_editor_state<2){
-          if(smoke_editor_state==0){a.key(GLFW_KEY_F7);smoke_editor_state=1;}
+          if(smoke_editor_state==0){
+            if(sim.config().has_field&&sim.config().field.pieces.size()!=115)
+              throw std::runtime_error("practice mode did not restore its full field inventory");
+            a.key(GLFW_KEY_F7);smoke_editor_state=1;
+          }
           else {save_frame(r.context,width,height,"/private/tmp/vex-sim-auton-editor.ppm");
             a.key(GLFW_KEY_F7);a.key(GLFW_KEY_P);smoke_editor_state=2;}
         }
