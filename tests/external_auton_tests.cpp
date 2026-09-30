@@ -5,7 +5,7 @@
 
 int main(int argc,char** argv){
   try{
-    if(argc!=5)throw std::runtime_error("expected profile and three compiled plug-ins");
+    if(argc!=7)throw std::runtime_error("expected two profiles and four compiled plug-ins");
     auto profile=vexsim::load_config(argv[1]);
     vexsim::Simulation sim(profile);
     vexsim::ExternalAuton plugin(argv[2],sim.config());
@@ -34,6 +34,16 @@ int main(int argc,char** argv){
     try{(void)invalid.advance(sim.state(),ticks*sim.config().timestep_s);}
     catch(const std::exception&){rejected=true;}
     if(!rejected)throw std::runtime_error("out-of-range motor effort was accepted");
+    auto field_profile=vexsim::load_config(argv[5],true); // Physics needs no private CAD art.
+    vexsim::Simulation field(field_profile);
+    vexsim::ExternalAuton loader(argv[6],field.config());
+    const int before=field.match_pair_stock(0);
+    loader.reset(field.state());
+    const auto request=loader.advance(field.state(),field.config().control_period_s);
+    const auto load=loader.load_request();
+    if(!request||load.kind!=3||load.loader!=0||!field.introduce_match_pair(load.loader)||
+       field.match_pair_stock(0)!=before-1)
+      throw std::runtime_error("compiled autonomous code did not dispense a nested Match Load");
     std::cout<<"PASS: compiled team C++ library drove the simulated robot and reset cleanly\n";
     return 0;
   }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
