@@ -87,4 +87,6 @@ cmake --build build -j 4
 
 Bootstrap pins checksum-verified MuJoCo 3.4.0, GLFW 3.4 and JSON 3.11.3 locally. See [dependencies](DEPENDENCIES.md). CMake 3.15 CTest must run inside `build`; running it at the repository root discovers no tests. A headless-only build uses `-DVEXSIM_BUILD_GUI=OFF`.
 
+The import suite checks that every CAD mesh is attached to, and moves with, its declared MuJoCo body without requiring a desktop window. For five actual PNG/PPM pose captures on a Mac with a graphical session, run `VEXSIM_GUI_AUDIT=1 ./sim test -R import-end-to-end`. This optional pixel audit has a 120-second timeout so an unavailable macOS WindowServer cannot stall the whole suite.
+
 Read the [realism blueprint](docs/REALISM_BLUEPRINT.md) for the target experience, gaps and acceptance criteria. For implementation details, read [driver setup](docs/DRIVER_SETUP.md), [profile reference](docs/ROBOT_CONFIG.md), [physics assumptions](docs/PHYSICS.md), [validation](docs/VALIDATION.md), [validation ledger](docs/VALIDATION_LEDGER.md) and [measurement protocol](docs/MEASUREMENT_PROTOCOL.md). Native tests establish model behavior; held-out real-robot measurements are required before claiming predictive accuracy.

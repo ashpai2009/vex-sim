@@ -8,14 +8,71 @@
 #include <stdexcept>
 #include <vector>
 #include <algorithm>
+#include <array>
 int main(int argc, char** argv) {
   try {
-    if (argc < 2 || argc > 5) throw std::runtime_error("Usage: vex-sim-headless PROFILE [forward|strafe|turn|coast|brake|idle|lift|claw|intake|mechanisms|pickup|mechanics-cycle|route|score-route|field-audit|auton] [seconds|routine.json] [output.csv]");
+    if (argc < 2 || argc > 5) throw std::runtime_error("Usage: vex-sim-headless PROFILE [forward|strafe|turn|coast|brake|idle|lift|claw|intake|mechanisms|visual-poses|pickup|mechanics-cycle|route|score-route|field-audit|auton] [seconds|routine.json] [output.csv]");
     const std::string mode = argc > 2 ? argv[2] : "forward";
-    // No headless mode renders. Keep the physical profile but omit private
-    // render-only CAD meshes so every scenario works in a clean checkout.
-    auto config = vexsim::load_config(argv[1], true);
+    // Physical scenarios omit private render assets. The visual-poses audit
+    // explicitly loads them and inspects MuJoCo's prepared scene without GLFW.
+    auto config = vexsim::load_config(argv[1], mode!="visual-poses");
     if(config.cad_preview)throw std::runtime_error("CAD preview has no verified physics mapping; headless driving is disabled");
+    if(mode=="visual-poses"){
+      if(config.visual_meshes.empty())throw std::runtime_error("visual-poses needs per-body CAD meshes");
+      vexsim::Simulation sim(config);
+      mjvScene scene{};mjv_makeScene(sim.model(),&scene,5000);
+      mjvOption options{};mjv_defaultOption(&options);options.geomgroup[2]=1;
+      mjvCamera camera{};mjv_defaultCamera(&camera);camera.type=mjCAMERA_FREE;
+      camera.distance=std::max(2.,config.field_side_m);
+      auto scene_geom=[&](int id){
+        mjv_updateScene(sim.model(),sim.render_data(),&options,nullptr,&camera,mjCAT_ALL,&scene);
+        for(int i=0;i<scene.ngeom;++i)if(scene.geoms[i].objtype==mjOBJ_GEOM&&scene.geoms[i].objid==id)
+          return scene.geoms[i];
+        throw std::runtime_error("CAD geom missing from prepared scene: "+std::to_string(id));
+      };
+      std::vector<int> mesh_ids;
+      for(size_t i=0;i<config.visual_meshes.size();++i){
+        const auto& mesh=config.visual_meshes[i];
+        const int id=mj_name2id(sim.model(),mjOBJ_GEOM,("imported_geom"+std::to_string(i)).c_str());
+        const int body=mj_name2id(sim.model(),mjOBJ_BODY,mesh.body.c_str());
+        if(id<0||body<0||sim.model()->geom_bodyid[id]!=body||sim.model()->geom_type[id]!=mjGEOM_MESH)
+          throw std::runtime_error("CAD mesh is not attached to declared body: "+mesh.body);
+        (void)scene_geom(id);mesh_ids.push_back(id);
+      }
+      int moved=0;
+      for(const auto& body:config.bodies){
+        if(body.joint=="fixed")continue;
+        std::vector<int> attached;
+        const int body_id=mj_name2id(sim.model(),mjOBJ_BODY,body.name.c_str());
+        for(int id:mesh_ids)if(sim.model()->geom_bodyid[id]==body_id)attached.push_back(id);
+        if(attached.empty())throw std::runtime_error("moving body has no CAD mesh: "+body.name);
+        const int joint=mj_name2id(sim.model(),mjOBJ_JOINT,(body.name+"_joint").c_str());
+        if(joint<0)throw std::runtime_error("moving body has no joint: "+body.name);
+        const int address=sim.model()->jnt_qposadr[joint];
+        const double scale=body.joint=="slide"?1:vexsim::pi/180;
+        sim.render_data()->qpos[address]=body.start*scale;mj_forward(sim.model(),sim.render_data());
+        std::vector<mjvGeom> baseline;for(int id:attached)baseline.push_back(scene_geom(id));
+        double max_motion=0;
+        for(double target:{body.min,body.min+.25*(body.max-body.min),body.max}){
+          sim.render_data()->qpos[address]=target*scale;mj_forward(sim.model(),sim.render_data());
+          for(size_t i=0;i<attached.size();++i){
+            const auto shown=scene_geom(attached[i]);
+            double motion=0;
+            for(int axis=0;axis<3;++axis)motion+=std::pow(shown.pos[axis]-baseline[i].pos[axis],2);
+            for(int axis=0;axis<9;++axis)motion+=.01*std::pow(shown.mat[axis]-baseline[i].mat[axis],2);
+            max_motion=std::max(max_motion,std::sqrt(motion));
+          }
+        }
+        sim.render_data()->qpos[address]=body.start*scale;mj_forward(sim.model(),sim.render_data());
+        if(max_motion<1e-3)throw std::runtime_error("CAD mesh stays fixed while joint moves: "+body.name);
+        std::cout<<"PASS "<<body.name<<": CAD mesh changes pose in prepared scene\n";++moved;
+      }
+      mjv_freeScene(&scene);
+      if(!moved)throw std::runtime_error("visual-poses found no moving imported bodies");
+      std::cout<<"PASS: "<<config.visual_meshes.size()<<" render meshes attached; "<<moved
+               <<" moving bodies change visual pose without a window\n";
+      return 0;
+    }
     const double seconds = (argc > 3 && mode != "field-audit" && mode != "auton") ? std::stod(argv[3]) : 2;
     if (!std::isfinite(seconds) || seconds <= 0 || seconds > 3600) throw std::runtime_error("seconds must be in (0, 3600]");
     vexsim::Command command{};

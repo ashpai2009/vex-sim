@@ -176,6 +176,9 @@ def main():
             path.write_text(json.dumps(bad))
             result = run([headless, path, 'idle', '1'])
             check(result.returncode == 0, 'headless physics works without a private render mesh')
+            result = run([headless, path, 'visual-poses'])
+            check(result.returncode != 0 and 'not-here.stl' in result.stdout + result.stderr,
+                  'a visual audit refuses a missing CAD mesh and names it')
 
         # --- the package --------------------------------------------------------
         package = work / 'pkg'

@@ -17,6 +17,7 @@ cost the one robot that is actually calibrated.
 """
 import json
 import math
+import os
 import shutil
 import struct
 import subprocess
@@ -403,30 +404,30 @@ def main(simulator):
               'scoop: mesh paths stay relative and inside the package')
         drive_and_work(simulator, scoop, 'scoop with its render meshes')
 
-        # Rendered poses. The mechanisms sweep proves the joints move; this proves the
-        # picture moves with them. Each pose is driven by the same latched actions a
-        # driver would use, settled, checked, and written out as a frame.
+        # Prepare the actual MuJoCo visual scene without GLFW. This proves each
+        # imported mesh is attached to its named body and follows that body's
+        # joint, even in a CI or terminal session with no macOS WindowServer.
+        posed = run([simulator, scoop / 'robot.json', 'visual-poses'])
+        check(posed.returncode == 0,
+              'scoop: CAD meshes follow every moving body in the prepared visual scene')
+        check(sum(line.startswith('PASS ') and 'changes pose' in line
+                  for line in (posed.stdout or '').splitlines()) == 5,
+              'scoop: lift, stage, arm, wrist and roller each move their own mesh')
+        # Pixel output is an opt-in desktop audit: GLFW can block indefinitely
+        # when a test runner has no GUI session. The always-on check above still
+        # verifies the visual geometry and its transforms.
         renderer = Path(simulator).parent / 'vex-sim'
-        if renderer.exists():
-            posed = run([renderer, scoop / 'robot.json', '--audit-poses', work / 'scoop-poses'])
-            check(posed.returncode == 0, 'scoop: rest, halfway, both limits and a combined pose '
-                                         'all settle and render')
-            frames = sorted(p.name for p in (work / 'scoop-poses').glob('*.ppm')) \
-                if (work / 'scoop-poses').exists() else []
-            check(frames == ['at-maximum.ppm', 'at-minimum.ppm', 'combined.ppm', 'halfway.ppm',
-                             'rest.ppm'], 'scoop: one rendered frame per pose')
-            # Every driven body has to be in a genuinely different pose at its maximum.
-            # A hinge is judged on rotation and a slide on travel, because a hinge's
-            # own origin sits on its pivot and never moves however the joint turns.
-            # A roller that turns whole revolutions ends where it began by design, and
-            # says so instead; the mechanisms proof is what shows it spins.
-            moved = [line for line in (posed.stdout or '').splitlines()
-                     if 'changed by' in line or 'spins whole turns' in line]
-            check(len(moved) == 4, 'scoop: every driven body reports a pose change')
-            for line in moved:
-                print('      ' + line.strip())
-        else:
-            print('      (no windowed binary built; pose rendering not exercised)')
+        if os.environ.get('VEXSIM_GUI_AUDIT') == '1' and renderer.exists():
+            try:
+                windowed = subprocess.run([str(renderer), str(scoop / 'robot.json'),
+                                           '--audit-poses', str(work / 'scoop-poses')],
+                                          capture_output=True, text=True, timeout=120)
+                check(windowed.returncode == 0, 'scoop: graphical pose audit completes')
+                frames = sorted(p.name for p in (work / 'scoop-poses').glob('*.ppm'))
+                check(frames == ['at-maximum.ppm', 'at-minimum.ppm', 'combined.ppm',
+                                 'halfway.ppm', 'rest.ppm'], 'scoop: five rendered pose frames')
+            except subprocess.TimeoutExpired:
+                check(False, 'scoop: graphical pose audit timed out after 120 seconds')
         # Meshes in the parent directory rather than in the package: the profile would
         # render here and nowhere else, so building it is refused outright.
         (scoop / 'robot.json').unlink()
