@@ -52,13 +52,15 @@ python3 tools/check-mechanism-timestep.py --output /tmp/timestep-check
 ./sim smoke --controls
 ./sim smoke --telemetry
 ./sim smoke --smoke-field
+./build/vex-sim robots/1516X/robot.json --smoke-field --smoke-resize
+./build/vex-sim robots/1516X/robot.json --smoke-menu --smoke-resize
 ```
 
 The staged full-field cycle moves one existing loose Pin to the intake before constructing the simulation; all structures, reserves and other pieces remain. Motor/controller commands then capture, carry, rotate and release it. Acceptance requires upright presentation and >20 cm physical separation after B, not just an empty held flag. Cup/pair native fixtures similarly use direct loading on the accessible roller face and check both members' release. No runtime teleporting is used for these carrying/ejection routes.
 
 The timestep helper removes private render-only meshes, preserves the 100 Hz controller and checks the same full-field cycle at 2/1/0.5 ms. It rejects nonfinite traces and >20 mm /2° chassis or carry differences. The pose audit drives lower/middle/full-parallel/full-match-load/lower states and checks intermediate deployment before capturing native framebuffers.
 
-Smoke verifies rendering, force-driven displacement, pause, step and reset. `--controls` also exercises the minimum 760×560 window; HQ smoke checks Retina layout. Smoke runs are hidden unless `--show-smoke` is supplied. The framebuffer is `/private/tmp/vex-sim-smoke.ppm`, captured from the application itself. Direct V5 USB input discovery and all twelve physical button mappings were verified; human driving feel, physical reconnect recovery and input-to-motion latency still need acceptance checks.
+Smoke verifies rendering, force-driven displacement, pause, step and reset. `--controls` also exercises the minimum 760×560 window; HQ smoke checks Retina layout. The resize checks start at a small window, grow past the balanced renderer's 1.2 MP offscreen threshold, and verify that the field remains visible and the mode/placement menu still advances. Smoke runs are hidden unless `--show-smoke` is supplied. The framebuffer is `/private/tmp/vex-sim-smoke.ppm`, captured from the application itself. Direct V5 USB input discovery and all twelve physical button mappings were verified; human driving feel, physical reconnect recovery and input-to-motion latency still need acceptance checks.
 
 ## Performance and accuracy limits
 

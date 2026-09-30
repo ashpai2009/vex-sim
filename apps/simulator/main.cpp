@@ -760,7 +760,7 @@ int main(int argc,char** argv){
     if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--auton=routines/NAME.json|--auton-plugin=LIBRARY] [--smoke|--skills] [--driver-view] [--overlap-render] [--high-quality|--fast-lighting]");
     std::string v5_port,audit_dir;
     std::string auton_path,auton_plugin_path;
-    bool smoke_field=false,smoke=false,smoke_menu=false,smoke_plugin=false,skills_mode=false,high_quality=false,fast_lighting=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false,native_resolution=false,large_window=false,uncapped=false,station_view=false,overlap_render=false;
+    bool smoke_field=false,smoke=false,smoke_menu=false,smoke_plugin=false,smoke_resize=false,skills_mode=false,high_quality=false,fast_lighting=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false,native_resolution=false,large_window=false,uncapped=false,station_view=false,overlap_render=false;
     for(int i=2;i<argc;++i){const std::string arg=argv[i];
       if(arg=="--v5-port"){
         if(++i>=argc)throw std::runtime_error("--v5-port requires the Brain user serial tty; see docs/V5_CONTROLLER.md");
@@ -773,6 +773,7 @@ int main(int argc,char** argv){
       else if(arg=="--smoke")smoke=true;
       else if(arg=="--smoke-menu"){smoke=true;smoke_menu=true;}
       else if(arg=="--smoke-field"){smoke=true;smoke_field=true;}
+      else if(arg=="--smoke-resize"){smoke=true;smoke_resize=true;}
       else if(arg=="--controls")controls_open=true;
       else if(arg=="--telemetry")telemetry_open=true;
       else if(arg=="--skills")skills_mode=true;
@@ -809,8 +810,15 @@ int main(int argc,char** argv){
     if(!glfwInit())throw std::runtime_error("GLFW initialization failed; run from a macOS desktop session");
     mjcb_time=glfwGetTime;
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,2);glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,1);
-    // Balanced mode keeps the CAD and two-sample edge smoothing, without quadrupling pixels on Retina.
-    glfwWindowHint(GLFW_SAMPLES,high_quality?4:2);
+    // Balanced mode keeps the CAD and limits Retina pixel cost; native/HQ modes
+    // can use window MSAA because they never scale an offscreen scene into it.
+    // The balanced renderer blits a smaller, single-sample scene into the
+    // window when it grows past 1.2 MP. OpenGL cannot blit from that buffer to
+    // a multisampled default framebuffer: on macOS the blit silently fails and
+    // leaves MuJoCo's bright-red clear color across the field. Keep both sides
+    // single-sample; native/high-quality modes render directly to their MSAA
+    // windows and do not use the scaling blit.
+    glfwWindowHint(GLFW_SAMPLES,high_quality?4:native_resolution?2:0);
     // Smoke and benchmark runs are automated checks, not something to watch. They
     // render offscreen so they never steal focus from whatever you are doing, and
     // still read back their framebuffer. --show-smoke opens the window to watch one.
@@ -823,7 +831,7 @@ int main(int argc,char** argv){
     if(!r.window)throw std::runtime_error("Could not create OpenGL window");
     glfwSetWindowSizeLimits(r.window,760,560,GLFW_DONT_CARE,GLFW_DONT_CARE);
     if(large_window)glfwSetWindowSize(r.window,1600,1000);
-    if(smoke&&(controls_open||smoke_menu))glfwSetWindowSize(r.window,760,560);
+    if(smoke&&(controls_open||smoke_menu)&&!large_window)glfwSetWindowSize(r.window,760,560);
     const bool smoke_visible=show_smoke||!smoke;
     if(audit_dir.empty()&&(!smoke||show_smoke))glfwFocusWindow(r.window);
     glfwMakeContextCurrent(r.window);glfwSwapInterval(1);glfwSetWindowUserPointer(r.window,&a);
@@ -1057,10 +1065,13 @@ int main(int argc,char** argv){
     double physics_total=0,render_total=0,swap_total=0,copy_total=0,scene_total=0;int measured_frames=0;
     double frame_physics=0,frame_render=0,frame_swap=0,frame_copy=0,frame_scene=0;
     int last_scene_width=0,last_scene_height=0,last_width=0,last_height=0;
-    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false,plugin_finished=false,plugin_failed=false;int smoke_editor_state=0,smoke_setup_state=0,smoke_plugin_setup_state=0;std::array<bool,3> captured_help{};
+    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false,resize_requested=false,resize_verified=false,plugin_finished=false,plugin_failed=false;int smoke_editor_state=0,smoke_setup_state=0,smoke_plugin_setup_state=0;std::array<bool,3> captured_help{};
     bool model_skills=skills_mode;
     while(!glfwWindowShouldClose(r.window)){
       const double now=glfwGetTime(),elapsed=now-previous;previous=now;glfwPollEvents();
+      if(smoke_resize&&!resize_requested&&measured_frames>=30){
+        glfwSetWindowSize(r.window,1600,1000);resize_requested=true;
+      }
       if(a.mode_rebuild_requested){
         a.mode_rebuild_requested=false;
         if(a.skills!=model_skills){
@@ -1212,7 +1223,10 @@ int main(int argc,char** argv){
         const double scale=a.native_resolution||pixels<=1200000?1.:std::sqrt(600000./pixels);
         const int scene_width=std::max(1,int(width*scale)),scene_height=std::max(1,int(height*scale));
         last_width=width;last_height=height;last_scene_width=width;last_scene_height=height;
-        if(scale<1.&&r.context.offFBO){
+        // A single-sample scene can be scaled only into a single-sample window.
+        // Fall back to a direct render if a platform supplies a multisampled
+        // default framebuffer despite the GLFW hint.
+        if(scale<1.&&r.context.offFBO&&r.context.windowSamples==0){
           last_scene_width=scene_width;last_scene_height=scene_height;
           if(r.context.offWidth!=scene_width||r.context.offHeight!=scene_height)
             mjr_resizeOffscreen(scene_width,scene_height,&r.context);
@@ -1771,6 +1785,17 @@ int main(int argc,char** argv){
           card({18,30,panel_width,165},options,{.96f,.69f,.13f});
         }
         frame_render=frame_scene+glfwGetTime()-render_start;render_total+=frame_render;++measured_frames;
+        if(smoke_resize&&!resize_verified&&measured_frames>=80){
+          if(width<1500||height<900)throw std::runtime_error("resize smoke did not enlarge the framebuffer");
+          int red=0;
+          for(int py=1;py<=3;++py)for(int px=1;px<=3;++px){
+            unsigned char rgb[3]{};
+            mjr_readPixels(rgb,nullptr,{width*px/4,height*py/4,1,1},&r.context);
+            red+=(rgb[0]>245&&rgb[1]<10&&rgb[2]<10);
+          }
+          if(red>=5)throw std::runtime_error("large framebuffer lost its 3D scene after resize");
+          resize_verified=true;
+        }
         // Every smoke assertion below reads live simulation state or drives the
         // keyboard, so the physics task is joined before any of them run.
         if(smoke&&(s.time_s>=6||sim.config().cad_preview))finish_physics();
@@ -2036,7 +2061,9 @@ int main(int argc,char** argv){
     }
     if(smoke)std::cout<<"Response mode "<<(a.low_latency?"latest state":"overlapped pre-step state")<<"\n";
     if(smoke)std::cout<<"Scene raster "<<last_scene_width<<"x"<<last_scene_height<<" -> window "<<last_width<<"x"<<last_height
-      <<" pixels; offscreen samples="<<r.context.offSamples<<" shadow map="<<r.context.shadowSize<<"\n";
+      <<" pixels; window samples="<<r.context.windowSamples<<" offscreen samples="<<r.context.offSamples
+      <<" shadow map="<<r.context.shadowSize<<"\n";
+    if(smoke_resize&&!resize_verified)throw std::runtime_error("resize smoke ended before the large scene was verified");
     if(smoke&&!smoke_checked)throw std::runtime_error("Smoke window closed before completion");
     if(smoke&&measured_frames)std::cout<<"Frame timing (CPU + graphics submission/swap): physics="<<physics_total*1000/measured_frames
       <<"ms render="<<render_total*1000/measured_frames<<"ms swap="<<swap_total*1000/measured_frames<<"ms frames="<<measured_frames
