@@ -28,6 +28,7 @@ import sys
 import tempfile
 import urllib.error
 import zipfile
+from types import SimpleNamespace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -215,6 +216,15 @@ def custom_controls(work, simulator):
     profile = json.loads((work / 'package' / 'robot.json').read_text())
     check(len(profile['motors']) >= 8 and any(a['action'] == 'lift' for a in profile['controls']['actions']),
           'the direct mapping wires both drive and mechanism controls')
+    archive_path = work / 'portable.zip'
+    load_tool('robot-package').bundle(SimpleNamespace(directory=work / 'package',
+                                                       out=archive_path, include_source=False))
+    with zipfile.ZipFile(archive_path) as archive:
+        archive.extractall(work / 'portable')
+    if simulator:
+        moved = subprocess.run([str(simulator), str(work / 'portable' / 'robot.json'), 'forward', '2'],
+                               capture_output=True, text=True)
+        check(moved.returncode == 0, 'a bundled imported robot drives after extraction elsewhere')
     bad = dict(controls)
     bad['motors'] = [dict(controls['motors'][0], ports=[22])]
     mapping.write_text(json.dumps(bad))
@@ -223,6 +233,38 @@ def custom_controls(work, simulator):
         check(False, 'a manual mapping refuses an invalid V5 smart port')
     except ValueError:
         check(True, 'a manual mapping refuses an invalid V5 smart port')
+
+
+def portable_bundle(work):
+    packager = load_tool('robot-package')
+    robot = work / 'robot'
+    (robot / 'local-assets').mkdir(parents=True)
+    (robot / 'local-assets' / 'body.stl').write_bytes(b'mesh')
+    (robot / 'field.json').write_text('{}')
+    (robot / 'program').mkdir()
+    (robot / 'program' / 'main.cpp').write_text('// private team source\n')
+    (robot / 'robot.json').write_text(json.dumps({
+        'name': 'Portable robot', 'field_file': 'field.json',
+        'visual_meshes': [{'body': 'chassis', 'file': 'local-assets/body.stl'}]}))
+    runtime = work / 'runtime.zip'
+    check(packager.bundle(SimpleNamespace(directory=robot, out=runtime, include_source=False)) == 0,
+          'a robot can be bundled for another computer')
+    with zipfile.ZipFile(runtime) as archive:
+        names = set(archive.namelist())
+        manifest = json.loads(archive.read('bundle.json'))
+    check(names == {'robot.json', 'field.json', 'local-assets/body.stl', 'bundle.json'} and
+          not manifest['source_included'], 'the default bundle has working assets but excludes private code')
+    source = work / 'source.zip'
+    packager.bundle(SimpleNamespace(directory=robot, out=source, include_source=True))
+    with zipfile.ZipFile(source) as archive:
+        check('program/main.cpp' in archive.namelist(), 'source is shared only when explicitly requested')
+    (robot / 'local-assets' / 'body.stl').unlink()
+    (robot / 'local-assets' / 'body.stl').symlink_to(work / 'private.stl')
+    try:
+        packager.bundle(SimpleNamespace(directory=robot, out=work / 'leak.zip', include_source=False))
+        check(False, 'a bundle cannot include a mesh through a symlink outside the robot folder')
+    except SystemExit:
+        check(True, 'a bundle cannot include a mesh through a symlink outside the robot folder')
 
 
 def export_archive(work):
@@ -429,6 +471,7 @@ def main():
         client_security(Path(client_dir))
         program_project(Path(client_dir) / 'project')
         export_archive(Path(client_dir) / 'geometry')
+        portable_bundle(Path(client_dir) / 'bundle')
     program_parser()
     work = Path(tempfile.mkdtemp(prefix='vexsim-onshape-'))
     try:

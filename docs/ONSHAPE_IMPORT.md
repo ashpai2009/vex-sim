@@ -210,3 +210,22 @@ The tests (`python3 tests/onshape_import_tests.py`) run the whole path on two sy
 fetched documents -- a six-omni tank with a rack-driven lift, a claw on the lift and an
 intake mated inside a sub-assembly; and a four-wheel tank with a parallelogram four-bar
 and a piston clamp -- with no Onshape account, and drive both in the physics.
+
+## Sharing a driveable robot
+
+The generated mesh folder is normally ignored by Git, so sharing `robot.json` alone
+will leave another teammate with missing geometry. Make a portable zip instead:
+
+```sh
+./sim bundle robots/myteam
+unzip robots/myteam.vexrobot.zip -d robots/teammate-copy
+./sim drive robots/teammate-copy
+```
+
+The default bundle includes the profile, its field file and exactly the render meshes
+it uses, plus a hash manifest. It excludes private CAD, Onshape responses and robot
+code. To share those too, run
+`./sim bundle robots/myteam --include-source --out robots/myteam-full.zip` and
+inspect the archive before publishing it. A bundled
+Onshape snapshot lets a recipient rebuild that same CAD state without another API
+fetch; a new CAD revision still needs a fresh fetch.

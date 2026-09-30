@@ -25,6 +25,7 @@ profile actually from" has an answer a year later.
     robot-package.py new  robots/myteam --name "My team" --cad my.step --program opcontrol.cpp
     robot-package.py verify robots/myteam
     robot-package.py seal robots/myteam --reviewed-by "your name"
+    robot-package.py bundle robots/myteam [--include-source]
 """
 import argparse
 import datetime
@@ -33,6 +34,7 @@ import json
 import math
 import shutil
 import subprocess
+import zipfile
 from pathlib import Path
 
 VERSION = 'vexsim robot-package.py v1'
@@ -328,6 +330,64 @@ def seal(args):
     return 0
 
 
+def bundle(args):
+    """Make a portable runtime archive; private source is an explicit opt-in."""
+    package = args.directory.resolve()
+    profile_path = package / 'robot.json'
+    if not profile_path.is_file():
+        raise SystemExit(f'{package} has no robot.json to share')
+    profile = json.loads(profile_path.read_text())
+    files = {'robot.json'}
+    if profile.get('field_file'):
+        files.add(profile['field_file'])
+    for mesh in profile.get('visual_meshes') or []:
+        files.add(mesh['file'])
+    if args.include_source:
+        for name in ('cad', 'program', 'onshape'):
+            folder = package / name
+            if folder.exists():
+                files.update(str(path.relative_to(package)) for path in folder.rglob('*') if path.is_file())
+        for name in ('controls.json', 'setup.json', 'bodies.json', 'assignments.json',
+                     'proposal.json', 'IMPORT_REPORT.md', 'mechanisms.json'):
+            if (package / name).is_file():
+                files.add(name)
+    destination = (args.out or package.parent / (package.name + '.vexrobot.zip')).resolve()
+    try:
+        destination.relative_to(package)
+        raise SystemExit('put the bundle outside the robot folder so it cannot include itself')
+    except ValueError:
+        pass
+    entries = []
+    for name in sorted(files):
+        relative = Path(name)
+        if relative.is_absolute() or '..' in relative.parts or not relative.parts:
+            raise SystemExit(f'robot profile references an unsafe path: {name}')
+        path = package / relative
+        if path.is_symlink() or not path.is_file():
+            raise SystemExit(f'robot bundle needs a regular file at {name}')
+        try:
+            path.resolve().relative_to(package)
+        except ValueError:
+            raise SystemExit(f'robot bundle file leaves its folder: {name}')
+        entries.append((name, path))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists():
+        raise SystemExit(f'{destination} already exists; choose --out to avoid replacing it')
+    manifest = {'bundle_version': 1, 'robot': profile.get('name', package.name),
+                'source_included': args.include_source,
+                'files': {name: {'sha256': digest(path), 'bytes': path.stat().st_size}
+                          for name, path in entries}}
+    with zipfile.ZipFile(destination, 'x', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for name, path in entries:
+            archive.write(path, name)
+        archive.writestr('bundle.json', json.dumps(manifest, indent=2) + '\n')
+    print(f'{VERSION}\nportable robot bundle: {destination}\n'
+          f'  {len(entries)} files, {destination.stat().st_size / 1_000_000:.1f} MB; '
+          f'source {"included" if args.include_source else "excluded"}')
+    print('unzip it into a robot folder, then run: ./sim drive THAT_FOLDER')
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -346,8 +406,13 @@ def main():
     sealer.add_argument('--reviewed-by', required=True)
     sealer.add_argument('--accept-review', action='store_true',
                         help='seal even though the body manifest still lists assignments in doubt')
+    bundler = sub.add_parser('bundle', help='make a portable zip for sharing a driveable robot')
+    bundler.add_argument('directory', type=Path)
+    bundler.add_argument('--out', type=Path, help='destination zip (default: next to the robot folder)')
+    bundler.add_argument('--include-source', action='store_true',
+                         help='also include CAD, Onshape snapshot and program source; may be private and large')
     args = parser.parse_args()
-    return {'new': create, 'verify': verify, 'seal': seal}[args.action](args)
+    return {'new': create, 'verify': verify, 'seal': seal, 'bundle': bundle}[args.action](args)
 
 
 if __name__ == '__main__':
