@@ -168,13 +168,14 @@ def main():
                 message = result.stdout + result.stderr
                 check(result.returncode != 0 and expected in message,
                       f'the simulator refuses {label} and names it')
-            # A profile that names a mesh file which is not there must not load either.
+            # Headless physics ignores render-only meshes; the normal loader's
+            # missing-mesh rejection is covered by config_tests.cpp.
             bad = json.loads(json.dumps(profile))
             bad['visual_meshes'] = [{'body': 'chassis', 'file': 'not-here.stl'}]
             path = work / 'bad.json'
             path.write_text(json.dumps(bad))
             result = run([headless, path, 'idle', '1'])
-            check(result.returncode != 0, 'a profile pointing at a mesh that is not there refuses to load')
+            check(result.returncode == 0, 'headless physics works without a private render mesh')
 
         # --- the package --------------------------------------------------------
         package = work / 'pkg'

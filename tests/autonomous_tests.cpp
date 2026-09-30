@@ -266,7 +266,7 @@ int main(int argc,char** argv){
 
     test("nearest Match Loader is usable by an autonomous load step",[&]{
       const auto actual=std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json";
-      auto config=load_config(actual);config.visual_meshes.clear();
+      auto config=load_config(actual,true);config.visual_meshes.clear();
       Simulation sim(config);
       int nearest=-1,index=0;double distance=1e9;const auto state=sim.state();
       for(const auto& structure:sim.config().field.structures)if(structure.shape=="override_loader"){

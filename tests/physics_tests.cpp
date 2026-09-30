@@ -261,7 +261,7 @@ int main(int argc, char** argv) {
       require(first.x_m==second.x_m && first.y_m==second.y_m && first.heading_rad==second.heading_rad,"repeat trajectory exactly on same build/platform");
     });
     test("1516X practice response offers fine control and bounded speed", [&] {
-      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json",true);
       c.visual_meshes.clear();c.has_field=false;c.field={};c.field_side_m=12;
       c.start_x_m=c.start_y_m=c.start_heading_deg=0;
       for(bool strafe:{false,true}){
@@ -288,7 +288,7 @@ int main(int argc, char** argv) {
       // Every bound here is computed from the profile's declared hardware, not
       // from a previous run, so this catches a gearing, radius or efficiency
       // change that quietly alters how fast the practice robot is.
-      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json",true);
       c.visual_meshes.clear();c.has_field=false;c.field={};c.field_side_m=30;
       c.start_x_m=c.start_y_m=c.start_heading_deg=0;
       // external_ratio is motor revs per wheel rev, so it divides the cartridge.
@@ -343,7 +343,7 @@ int main(int argc, char** argv) {
       // magnitude stiffer now. They are still compliant, because a real stop does
       // deflect; the point of this test is that the deflection stays small and
       // cannot grow again unnoticed.
-      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json",true);
       c.visual_meshes.clear();c.has_field=false;c.field={};c.field_side_m=12;
       require(c.lift.enabled&&c.claw.enabled,"the practice profile has both mechanisms");
       double claw_high=-1e9,claw_low=1e9,lift_high=-1e9,lift_low=1e9;

@@ -277,7 +277,7 @@ int main(int argc, char** argv) {
       require(sim.held_pin()<0&&sim.held_cup()<0,"B releases both members of the pair");
     });
     test("1516X acquires floor pieces across a practical approach window", [&] {
-      auto base=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      auto base=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json",true);
       base.visual_meshes.clear();base.field.pieces.clear();base.field.structures.clear();base.field.toggles.clear();base.field.zones.clear();
       base.start_x_m=base.start_y_m=base.start_heading_deg=0;
       int failures=0;
@@ -305,7 +305,7 @@ int main(int argc, char** argv) {
       require(failures==0,"all offset/angle floor approaches capture and lift the piece; failures="+std::to_string(failures));
     });
     test("1516X floor Pin handoff respects the robot frame after a quarter turn", [&] {
-      auto base=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      auto base=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json",true);
       base.visual_meshes.clear();base.field.pieces.clear();base.field.structures.clear();base.field.toggles.clear();base.field.zones.clear();
       base.start_x_m=base.start_y_m=0;base.start_heading_deg=90;
       for(const auto& approach:std::array<std::array<double,2>,2>{{{{-.035,25}},{{.035,-25}}}}){
@@ -636,7 +636,7 @@ int main(int argc, char** argv) {
       // spinning every Toggle to 30 degrees within half a second of the model
       // loading, so every Toggle reading in a scenario was a spawn artifact
       // before the robot ever reached one.
-      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json",true);
       c.visual_meshes.clear();
       Simulation sim(c);
       require(sim.state().field.toggles>0,"the practice field defines Toggles");
@@ -651,7 +651,7 @@ int main(int argc, char** argv) {
       // Five Pins were pre-seated 5.4 mm inside their Goal sockets, so the match
       // began with the solver pushing them back out. A scan of every contact at
       // load time catches that class of authoring error wherever it appears.
-      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json",true);
       c.visual_meshes.clear();
       Simulation sim(c);
       auto deepest=[&]{
@@ -686,7 +686,7 @@ int main(int argc, char** argv) {
       require(fastest<.01,"the starting field comes to rest instead of creeping");
     });
     test("actual 1516X stays upright under full-pressure Toggle operation", [&] {
-      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json",true);
       c.visual_meshes.clear();c.field.pieces.clear();c.field.structures.clear();c.field.zones.clear();
       for(int wall=0;wall<4;++wall)for(double direction:{-1.,1.})for(bool raised:{false,true}){
         const double heading=wall*pi/2;
@@ -894,7 +894,7 @@ int main(int argc, char** argv) {
       // CAD. The robot is pinned in place, so the only force available is the
       // intake: any motion toward the robot is the wheels doing their job, and the
       // intake-off control has to show no motion at all.
-      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json");
+      auto c=load_config(std::filesystem::path(argv[1]).parent_path().parent_path()/"1516X/robot.json",true);
       c.visual_meshes.clear();
       int entry=0;for(const auto& roller:c.rollers)if(roller.name.rfind("entry",0)==0)++entry;
       require(entry==2,"the practice profile carries both front intake flexwheels");
