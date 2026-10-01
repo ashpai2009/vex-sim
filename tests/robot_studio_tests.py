@@ -37,13 +37,21 @@ def main():
         {'name': 'arm', 'ports': '5', 'cartridge': 'red',
          'positive': 'r1', 'negative': 'r2'}
     ]), layout='x_drive', x_ports={'front_left': '11', 'front_right': '12',
-                                  'rear_left': '20', 'rear_right': '19'})
+                                  'rear_left': '20', 'rear_right': '19'},
+        pneumatics_text=json.dumps([{'name': 'Clamp', 'port': 'A', 'toggle': 'a'}]))
     assert [motor['ports'][0] for motor in x_mapping['motors'][:4]] == [11, 12, 20, 19]
     assert [motor['wheel'] for motor in x_mapping['motors'][:4]] == [
         'front_left', 'front_right', 'rear_left', 'rear_right']
-    x_mapping['pistons'] = [{'name': 'Clamp', 'port': 'A'}]
-    x_mapping['piston_bindings'] = [{'piston': 'Clamp', 'button': 'a',
-                                    'action': 'toggle', 'on_press': True}]
+    assert x_mapping['pistons'] == [{'name': 'Clamp', 'port': 'A'}]
+    assert x_mapping['piston_bindings'] == [{'piston': 'Clamp', 'button': 'a',
+                                            'action': 'toggle', 'on_press': True}]
+    try:
+        studio.manual_controls('1', '2', 'blue', '[]', pneumatics_text=json.dumps([
+            {'name': 'Clamp', 'port': 'A', 'toggle': 'a'},
+            {'name': 'Gate', 'port': 'A', 'toggle': 'b'}]))
+        raise AssertionError('duplicate 3-wire port accepted')
+    except ValueError:
+        pass
     try:
         studio.manual_controls('', '', 'green', '[]', layout='x_drive',
                                x_ports={'front_left': '11', 'front_right': '11',
@@ -108,6 +116,8 @@ def main():
         assert {motor['assignment']: motor['port'] for motor in x_profile['motors']
                 if motor['assignment'].startswith('wheel')} == {
                     'wheel0': 11, 'wheel1': 12, 'wheel2': 20, 'wheel3': 19}
+        assert any(action['buttons'] == ['a'] and action.get('toggle')
+                   for action in x_profile['controls']['actions'])
         # A bad control program must still yield a clearly provisional robot
         # from the fetched CAD, while keeping the failed assembly for review.
         empty = root / 'empty.cpp'

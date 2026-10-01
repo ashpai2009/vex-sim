@@ -113,7 +113,7 @@ def copy_upload(item, target, cap):
 
 
 def manual_controls(left_text, right_text, cartridge, mechanisms_text,
-                    layout='tank', x_ports=None):
+                    layout='tank', x_ports=None, pneumatics_text='[]'):
     """Normalize user-facing port/button fields for the existing Onshape importer."""
     def ports(text):
         try:
@@ -173,10 +173,38 @@ def manual_controls(left_text, right_text, cartridge, mechanisms_text,
     all_ports = [port for motor in motors for port in motor['ports']]
     if len(set(all_ports)) != len(all_ports):
         raise ValueError('A V5 smart port is assigned to more than one motor.')
+    try:
+        pneumatics = json.loads(pneumatics_text or '[]')
+    except ValueError:
+        raise ValueError('Pneumatic controls are not valid.')
+    if not isinstance(pneumatics, list) or len(pneumatics) > 16:
+        raise ValueError('Use at most 16 pneumatic outputs.')
+    pistons, piston_bindings, three_wire = [], [], set()
+    for item in pneumatics:
+        if not isinstance(item, dict):
+            raise ValueError('Each pneumatic output needs a name, 3-wire port and button.')
+        name = str(item.get('name', '')).strip()
+        port = str(item.get('port', '')).strip().upper()
+        if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,39}', name) or name in names:
+            raise ValueError('Pneumatic names must be distinct from all motor names.')
+        if port not in 'ABCDEFGH' or len(port) != 1 or port in three_wire:
+            raise ValueError(f'{name}: choose an unused 3-wire port A–H.')
+        names.add(name)
+        three_wire.add(port)
+        pistons.append({'name': name, 'port': port})
+        for action in ('toggle', 'extend', 'retract'):
+            button = str(item.get(action, '')).strip().lower()
+            if button:
+                if button not in buttons:
+                    raise ValueError(f'{name}: {button} is not a V5 controller button.')
+                piston_bindings.append({'piston': name, 'button': button,
+                                         'action': action, 'on_press': action == 'toggle'})
+        if not any(binding['piston'] == name for binding in piston_bindings):
+            raise ValueError(f'{name}: assign a toggle, extend or retract button.')
     return {'schema_version': 1, 'reviewed': False, 'motors': motors,
             'bindings': bindings, 'axes': {'left_y': {'present': True},
                                            'right_x': {'present': True}},
-            'drivetrain': {}, 'pistons': [], 'piston_bindings': []}
+            'drivetrain': {}, 'pistons': pistons, 'piston_bindings': piston_bindings}
 
 
 class UploadedForm:
@@ -435,7 +463,8 @@ class Handler(BaseHTTPRequestHandler):
                                               field('drive_cartridge'), field('mechanisms'),
                                               field('manual_drive'),
                                               {role: field('x_' + role) for role in
-                                               ('front_left', 'front_right', 'rear_left', 'rear_right')})
+                                               ('front_left', 'front_right', 'rear_left', 'rear_right')},
+                                              field('pneumatics'))
                     target = temporary / 'manual-controls.json'
                     target.write_text(json.dumps(mapping, indent=2) + '\n')
                     # Explicit manual settings override inferred code mappings.

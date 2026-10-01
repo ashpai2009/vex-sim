@@ -110,6 +110,24 @@ def checked_controls(path):
     data.setdefault('drivetrain', {})
     data.setdefault('pistons', [])
     data.setdefault('piston_bindings', [])
+    if not isinstance(data['pistons'], list):
+        raise ValueError('pistons must be an array')
+    piston_names, piston_ports = set(), set()
+    for piston in data['pistons']:
+        if not isinstance(piston, dict) or not isinstance(piston.get('name'), str) or not piston['name'] \
+                or piston['name'] in piston_names or piston.get('port') not in tuple('ABCDEFGH') \
+                or piston['port'] in piston_ports:
+            raise ValueError('each pneumatic output needs a unique name and 3-wire port A-H')
+        piston_names.add(piston['name'])
+        piston_ports.add(piston['port'])
+    if not isinstance(data['piston_bindings'], list):
+        raise ValueError('piston_bindings must be an array')
+    for binding in data['piston_bindings']:
+        if not isinstance(binding, dict) or binding.get('piston') not in piston_names \
+                or binding.get('button') not in ('a', 'b', 'x', 'y', 'l1', 'l2', 'r1', 'r2',
+                                                'up', 'down', 'left', 'right') \
+                or binding.get('action') not in ('toggle', 'extend', 'retract'):
+            raise ValueError('each pneumatic binding needs a known piston, V5 button and action')
     data.setdefault('reviewed', False)
     return data
 
