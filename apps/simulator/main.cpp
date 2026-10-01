@@ -1234,9 +1234,13 @@ int main(int argc,char** argv){
         const double render_start=glfwGetTime();
         mjrRect viewport{0,0,width,height};
         // Bound scene pixel cost in large windows while drawing the interface
-        // at full resolution. Every CAD triangle remains in the scene.
+        // at full resolution. A 600k-pixel field stretched across a large
+        // window softens CAD edges and fine game-piece markings; keep enough
+        // pixels for a near-native 1600x1000 field without paying for a full
+        // Retina render. Every CAD triangle remains in the scene.
         const double pixels=double(width)*height;
-        const double scale=a.native_resolution||pixels<=1200000?1.:std::sqrt(600000./pixels);
+        constexpr double balanced_scene_pixel_budget=1500000.;
+        const double scale=a.native_resolution?1.:std::min(1.,std::sqrt(balanced_scene_pixel_budget/pixels));
         const int scene_width=std::max(1,int(width*scale)),scene_height=std::max(1,int(height*scale));
         last_width=width;last_height=height;last_scene_width=width;last_scene_height=height;
         // A single-sample scene can be scaled only into a single-sample window.
