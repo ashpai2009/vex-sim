@@ -889,6 +889,22 @@ int main(int argc, char** argv) {
         require(tilt==12?lowest>.95:lowest<.5,"a Pin within its balance angle recovers, while one beyond it falls instead of resting tilted");
       }
     });
+    test("airborne Pin has no artificial self-righting torque", [&] {
+      const std::string field=R"({"schema_version":1,"game":"Override",
+        "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06}},
+        "pieces":[{"type":"pin","position_m":[0.9,0.9,0]}]})";
+      Simulation sim(load_config(write_profile(field,"")));
+      auto* d=sim.render_data();const auto* m=sim.model();
+      const int joint=mj_name2id(m,mjOBJ_JOINT,"piece0_free");
+      const int qadr=m->jnt_qposadr[joint],dadr=m->jnt_dofadr[joint];
+      auto* q=d->qpos+qadr;
+      q[2]=.8;
+      q[3]=std::cos(radians(10)/2);q[4]=std::sin(radians(10)/2);q[5]=q[6]=0;
+      mju_zero(d->qvel+dadr,6);mj_forward(m,d);
+      sim.step({});
+      require(mju_norm3(d->qvel+dadr+3)<1e-5,
+              "a Pin in free fall rotated without contact or angular momentum");
+    });
     test("front intake flexwheels draw a Cup in and the intake off does not", [&] {
       // entry_left/entry_right are a deliberate addition that is not in the source
       // CAD. The robot is pinned in place, so the only force available is the

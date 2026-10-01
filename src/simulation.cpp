@@ -748,6 +748,23 @@ void Simulation::apply_stack_posture() {
     if(tilt<radians(.3)||tilt>lying)continue;
     mjtNum velocity[6]{};mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,body,velocity,0);
     if(std::hypot(velocity[0],velocity[1])>.5||std::hypot(velocity[3],velocity[4])>.05)continue;
+    // Settling torque represents the contact patch under a standing piece.
+    // Applying it in flight would rotate a Pin or Cup without any supporting
+    // surface. A lower piece in a stack also counts as support; the robot does
+    // not, since the grip and intake already model their own contact forces.
+    bool supported=false;
+    for(int k=0;k<data_->ncon&&!supported;++k){
+      const auto& contact=data_->contact[k];
+      if(contact.dist>0)continue;
+      const int b1=model_->geom_bodyid[contact.geom1],b2=model_->geom_bodyid[contact.geom2];
+      const int other=b1==body?b2:b2==body?b1:-1;
+      if(other<0||contact.pos[2]>=data_->xipos[3*body+2]-.001)continue;
+      bool robot=false;
+      for(int parent=other;parent>0;parent=model_->body_parentid[parent])
+        if(parent==chassis_){robot=true;break;}
+      supported=!robot;
+    }
+    if(!supported)continue;
     const auto* type=config_.field.find_type(config_.field.pieces[i].type);
     const double balance=type->shape=="override_pin"?radians(12.2):radians(18);
     const double weight_moment=model_->body_mass[body]*config_.gravity_m_s2*type->height_m;
