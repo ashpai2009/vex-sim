@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """Private localhost CAD uploader and robot library. No third-party web stack."""
 import argparse
-import cgi
+try:
+    import cgi  # Python <=3.12 streams large multipart files to temporary storage.
+except ImportError:
+    cgi = None  # Python 3.13+: the stdlib email parser is used below.
+import io
+from email import policy
+from email.parser import BytesParser
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -98,6 +104,103 @@ def copy_upload(item, target, cap):
     if size == 0:
         raise ValueError('Uploaded file is empty.')
     return size
+
+
+def manual_controls(left_text, right_text, cartridge, mechanisms_text):
+    """Normalize user-facing port/button fields for the existing Onshape importer."""
+    def ports(text):
+        try:
+            found = [int(part.strip()) for part in text.split(',') if part.strip()]
+        except ValueError:
+            raise ValueError('Motor ports must be numbers from 1 to 21, separated by commas.')
+        if not found or any(port < 1 or port > 21 for port in found):
+            raise ValueError('Each motor needs at least one V5 smart port from 1 to 21.')
+        return found
+
+    if cartridge not in ('red', 'green', 'blue'):
+        raise ValueError('Choose a red, green or blue drive cartridge.')
+    motors = [
+        {'name': 'left_drive', 'ports': ports(left_text), 'cartridge': cartridge, 'drive_side': 'left'},
+        {'name': 'right_drive', 'ports': ports(right_text), 'cartridge': cartridge, 'drive_side': 'right'},
+    ]
+    try:
+        mechanisms = json.loads(mechanisms_text or '[]')
+    except ValueError:
+        raise ValueError('Mechanism controls are not valid.')
+    if not isinstance(mechanisms, list) or len(mechanisms) > 16:
+        raise ValueError('Use at most 16 mechanism motor groups.')
+    buttons = {'a', 'b', 'x', 'y', 'l1', 'l2', 'r1', 'r2', 'up', 'down', 'left', 'right'}
+    bindings = []
+    names = {'left_drive', 'right_drive'}
+    for item in mechanisms:
+        if not isinstance(item, dict):
+            raise ValueError('Each mechanism needs a name, ports, cartridge and buttons.')
+        name = str(item.get('name', '')).strip()
+        if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,39}', name) or name in names:
+            raise ValueError('Mechanism names must be distinct letters/numbers/underscores.')
+        names.add(name)
+        colour = item.get('cartridge')
+        if colour not in ('red', 'green', 'blue'):
+            raise ValueError(f'{name}: choose a cartridge.')
+        motors.append({'name': name, 'ports': ports(str(item.get('ports', ''))),
+                       'cartridge': colour})
+        for key, direction in (('positive', 1), ('negative', -1)):
+            button = str(item.get(key, '')).strip().lower()
+            if button:
+                if button not in buttons:
+                    raise ValueError(f'{name}: {button} is not a V5 mechanism button.')
+                bindings.append({'motor': name, 'button': button, 'direction': direction})
+        if not any(binding['motor'] == name for binding in bindings):
+            raise ValueError(f'{name}: assign at least one controller button.')
+    all_ports = [port for motor in motors for port in motor['ports']]
+    if len(set(all_ports)) != len(all_ports):
+        raise ValueError('A V5 smart port is assigned to more than one motor.')
+    return {'schema_version': 1, 'reviewed': False, 'motors': motors,
+            'bindings': bindings, 'axes': {'left_y': {'present': True},
+                                           'right_x': {'present': True}},
+            'drivetrain': {}, 'pistons': [], 'piston_bindings': []}
+
+
+class UploadedForm:
+    def __init__(self, entries):
+        self.list = entries
+
+    def getfirst(self, name, default=''):
+        return next((item.value for item in self.list if item.name == name and
+                     item.filename is None), default)
+
+
+class UploadedItem:
+    def __init__(self, name, filename, value):
+        self.name, self.filename, self.value = name, filename, value
+        self.file = io.BytesIO(value) if filename else None
+
+
+def parse_upload(stream, content_type, length):
+    if cgi is not None:
+        cgi.maxlen = MAX_REQUEST
+        return cgi.FieldStorage(fp=stream, headers={'content-type': content_type,
+                                                      'content-length': str(length)},
+                                environ={'REQUEST_METHOD': 'POST',
+                                         'CONTENT_TYPE': content_type,
+                                         'CONTENT_LENGTH': str(length)},
+                                keep_blank_values=True)
+    # cgi was removed in Python 3.13. The fallback is bounded by MAX_REQUEST and
+    # uses the maintained stdlib email parser, so new Python releases still work.
+    raw = stream.read(length)
+    envelope = ('MIME-Version: 1.0\r\nContent-Type: ' + content_type +
+                '\r\n\r\n').encode() + raw
+    message = BytesParser(policy=policy.default).parsebytes(envelope)
+    if not message.is_multipart():
+        raise ValueError('Invalid CAD upload form.')
+    entries = []
+    for part in message.iter_parts():
+        name = part.get_param('name', header='content-disposition')
+        filename = part.get_filename()
+        payload = part.get_payload(decode=True)
+        entries.append(UploadedItem(name, filename,
+                                    payload if filename else payload.decode('utf-8')))
+    return UploadedForm(entries)
 
 
 class Jobs:
@@ -208,12 +311,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/import':
                 if not self.headers.get('Content-Type', '').startswith('multipart/form-data'):
                     raise ValueError('Import must use a file-upload form.')
-                cgi.maxlen = MAX_REQUEST
-                form = cgi.FieldStorage(fp=self.rfile, headers=self.headers,
-                                        environ={'REQUEST_METHOD': 'POST',
-                                                 'CONTENT_TYPE': self.headers['Content-Type'],
-                                                 'CONTENT_LENGTH': str(length)},
-                                        keep_blank_values=True)
+                form = parse_upload(self.rfile, self.headers['Content-Type'], length)
                 self.import_robot(form)
                 return
             if length > 4096 or not self.headers.get('Content-Type', '').startswith('application/json'):
@@ -287,8 +385,19 @@ class Handler(BaseHTTPRequestHandler):
                     target = temporary / 'controls.json'
                     copy_upload(controls[0], target, 256 * 1024)
                     command += ['--controls-file', str(target)]
-                if not programs and not controls:
-                    raise ValueError('Upload the robot code folder or controls JSON to map motors and buttons.')
+                manual = field('manual') == 'yes'
+                if manual:
+                    mapping = manual_controls(field('left_ports'), field('right_ports'),
+                                              field('drive_cartridge'), field('mechanisms'))
+                    target = temporary / 'manual-controls.json'
+                    target.write_text(json.dumps(mapping, indent=2) + '\n')
+                    # Explicit manual settings override inferred code mappings.
+                    command = [value for index, value in enumerate(command)
+                               if not (value == '--controls-file' or
+                                       (index > 0 and command[index - 1] == '--controls-file'))]
+                    command += ['--controls-file', str(target)]
+                if not programs and not controls and not manual:
+                    raise ValueError('Upload robot code, a controls JSON, or use manual controller setup.')
             identifier = JOBS.create(command, environment, destination, temporary)
             self.send(202, {'job': identifier})
         except Exception:

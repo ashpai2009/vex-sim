@@ -1,0 +1,72 @@
+"""Robot Studio's no-code port form must drive a mated tank and all its joints."""
+import importlib.util
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tests'))
+import onshape_fixture
+
+spec = importlib.util.spec_from_file_location('studio', ROOT / 'tools/robot-studio.py')
+studio = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(studio)
+
+
+def main():
+    assert studio.slug('Team 1516X!') == 'team-1516x'
+    for bad in ('../../src/main.cpp', 'other/build/main.cpp', '.hidden/src/main.cpp'):
+        try:
+            studio.project_name(bad)
+            raise AssertionError('unsafe or irrelevant source path accepted: ' + bad)
+        except ValueError:
+            pass
+    assert str(studio.project_name('robot-code/src/main.cpp')) == 'src/main.cpp'
+    mechanics = [
+        {'name': 'lift', 'ports': '7', 'cartridge': 'green', 'positive': 'r1', 'negative': 'r2'},
+        {'name': 'claw', 'ports': '8', 'cartridge': 'red', 'positive': 'l1', 'negative': 'l2'},
+        {'name': 'intake', 'ports': '9', 'cartridge': 'blue', 'positive': 'y', 'negative': 'b'},
+    ]
+    mapping = studio.manual_controls('1,2,3', '4,5,6', 'blue', json.dumps(mechanics))
+    try:
+        studio.manual_controls('1,2,3', '3,4,5', 'blue', '[]')
+        raise AssertionError('duplicate port accepted')
+    except ValueError:
+        pass
+    boundary = 'vex-studio-test'
+    content = ('--' + boundary + '\r\nContent-Disposition: form-data; name="name"\r\n\r\n'
+               'My robot\r\n--' + boundary + '\r\nContent-Disposition: form-data; '
+               'name="cad"; filename="robot.step"\r\nContent-Type: application/octet-stream\r\n\r\n'
+               'STEP\r\n--' + boundary + '--\r\n').encode()
+    parser = studio.cgi
+    for mode in ('streaming', 'modern Python fallback'):
+        if mode != 'streaming':
+            studio.cgi = None
+        form = studio.parse_upload(io.BytesIO(content), 'multipart/form-data; boundary=' + boundary,
+                                   len(content))
+        assert form.getfirst('name') == 'My robot'
+        assert next(item for item in form.list if item.name == 'cad').file.read() == b'STEP'
+    studio.cgi = parser
+    with tempfile.TemporaryDirectory(prefix='vex-studio-controls-') as directory:
+        root = Path(directory)
+        onshape_fixture.tank_robot(root / 'fetched')
+        (root / 'controls.json').write_text(json.dumps(mapping))
+        result = subprocess.run([sys.executable, str(ROOT / 'tools/import-onshape.py'),
+                                 str(root / 'robot'), '--fetched', str(root / 'fetched'),
+                                 '--controls-file', str(root / 'controls.json'),
+                                 '--field', str(ROOT / 'robots/1516X/field.json')],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        assert result.returncode == 0, result.stdout[-3000:]
+        profile = json.loads((root / 'robot/robot.json').read_text())
+        assert profile['drivetrain_type'] == 'tank'
+        assert len([motor for motor in profile['motors']
+                    if motor['assignment'].startswith('wheel')]) == 6
+        assert len(profile['controls']['actions']) >= 6
+    print('PASS: no-code controller setup drives a mated tank and its mechanisms')
+
+
+if __name__ == '__main__':
+    main()
