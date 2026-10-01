@@ -48,10 +48,16 @@ def installed():
     for identifier, profile in profiles:
         try:
             document = json.loads(profile.read_text())
+            report = profile.parent / 'IMPORT_REPORT.md'
+            report_text = report.read_text() if report.exists() else ''
+            warning = re.search(r'CAD geometry reaches ([0-9.]+) mm below the wheel contact plane',
+                                report_text)
             result.append({'id': identifier, 'name': document.get('name', identifier),
                            'drive': document.get('drivetrain_type', 'unknown'),
-                           'report': (profile.parent / 'IMPORT_REPORT.md').exists(),
-                           'quick': 'mechanism_joints' in document.get('provisional', [])})
+                           'report': report.exists(),
+                           'quick': 'mechanism_joints' in document.get('provisional', []),
+                           'warning': (f'CAD part extends {warning.group(1)} mm below the wheels; '
+                                       'inspect the report' if warning else '')})
         except (OSError, ValueError):
             continue
     return result
