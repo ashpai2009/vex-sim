@@ -56,7 +56,29 @@ def main():
                 raise AssertionError('import overwrote an existing robot')
             except ValueError as error:
                 assert 'already exists' in str(error)
-        print('PASS: tank and X-drive STEP packages compile, drive and protect existing robots')
+        # Six named CAD wheels should become six physics wheels at their measured
+        # centres, with radius estimated from geometry instead of four guesses.
+        six = dict(json.loads((source / 'assembly.json').read_text()))
+        six['components'] = []
+        for number, y in enumerate((-.12, 0, .12)):
+            for x in (-.11, .11):
+                six['components'].append({
+                    'id': len(six['components']), 'name': '3.25 inch Omni Wheel',
+                    'bounds_m': [[x - .025, y - .025, 0],
+                                 [x + .025, y + .025, .082]],
+                    'transform_mm': [[1, 0, 0, x * 1000],
+                                     [0, 1, 0, y * 1000], [0, 0, 1, 41]],
+                })
+        (source / 'assembly.json').write_text(json.dumps(six))
+        target = root / 'six-wheel-tank'
+        quick.import_step(target, assembly=source / 'assembly.json', name='Six-wheel tank',
+                          drive='tank', forward='+Y', wheel_radius_mm='auto',
+                          mass_kg=8, cartridge='blue', external_ratio=2)
+        profile = json.loads((target / 'robot.json').read_text())
+        assert len(profile['wheels']) == 6
+        assert abs(profile['wheel_radius_m'] - .041) < 1e-6
+        assert 'wheel_positions' not in profile['provisional']
+        print('PASS: tank/X-drive STEP packages drive; six CAD wheel centres and radius are inferred')
 
 
 if __name__ == '__main__':
