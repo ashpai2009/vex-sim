@@ -15,8 +15,12 @@ with tempfile.TemporaryDirectory(prefix='vexsim-pros-') as directory:
     work = Path(directory)
     team = work / 'team-program'
     bridge = work / 'bridge.dylib'
+    project = work / 'team-repo'
+    (project / 'src').mkdir(parents=True)
+    (project / 'project.pros').write_text('TARGET=V5\n')
+    (project / 'src/main.cpp').write_bytes(source.read_bytes())
     subprocess.run([sys.executable, str(root / 'tools/build-pros-program.py'),
-                    str(profile), str(source), '--output', str(team)], check=True)
+                    str(profile), str(project), '--output', str(team)], check=True)
     subprocess.run([str(root / 'tools/build-auton-plugin.sh'), str(bridge),
                     str(root / 'src/pros_bridge.cpp')], check=True)
     env = {**os.environ, 'VEXSIM_PROS_EXECUTABLE': str(team)}

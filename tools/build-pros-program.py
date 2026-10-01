@@ -47,14 +47,28 @@ def main():
     sources = []
     options = []
     for item in args.sources:
-        if item.endswith(('.cpp', '.cc', '.cxx')):
-            if not Path(item).is_file():
+        path = Path(item)
+        if path.is_dir():
+            if not (path / 'project.pros').exists():
+                parser.error(f'{path} has no project.pros; this command runs PROS projects. VEXcode/JAR/RW projects need the separate native adapter path.')
+            found = [p for folder in ('src', 'lib') for p in (path / folder).rglob('*')
+                     if p.is_file() and p.suffix.lower() in ('.cpp', '.cc', '.cxx')]
+            if not found:
+                parser.error(f'{path} has no C++ sources in src/ or lib/')
+            if len(found) > 200:
+                parser.error(f'{path} has more than 200 C++ sources; specify needed files explicitly')
+            sources.extend(map(str, sorted(found)))
+            for folder in ('include', 'src', 'lib'):
+                if (path / folder).is_dir():
+                    options.append('-I' + str(path / folder))
+        elif item.endswith(('.cpp', '.cc', '.cxx')):
+            if not path.is_file():
                 parser.error(f'source does not exist: {item}')
             sources.append(item)
         elif item.startswith(('-I', '-D', '-L', '-l')):
             options.append(item)
         else:
-            parser.error(f'expected a C++ source or compiler flag: {item}')
+            parser.error(f'expected a PROS project folder, C++ source, or compiler flag: {item}')
     if not sources:
         parser.error('at least one original C++ source file is required')
     command = [os.environ.get('CXX', 'clang++'), '-std=c++20', '-O2', '-pthread',
