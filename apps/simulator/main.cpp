@@ -122,6 +122,7 @@ struct App {
   // path a human does, so it cannot do anything a driver could not.
   std::unique_ptr<vexsim::AutonProgram> auton_program;
   std::unique_ptr<vexsim::AutonRunner> auton;
+  double auton_last_time_s{};
   std::unique_ptr<vexsim::ExternalAuton> external_auton;
   bool plugin_selected{true},plugin_running{};
   double plugin_last_time_s{};
@@ -466,6 +467,7 @@ struct App {
     if(key==GLFW_KEY_P || key==GLFW_KEY_SPACE){paused=!paused;accumulator=0;}
     if(key==GLFW_KEY_N && paused)single_step=true;
     if(key==GLFW_KEY_R){reset_requested=true;skills_running=false;skills_done=false;intake_forward=false;plugin_running=false;
+      auton.reset();auton_finished=false;auton_last_time_s=0;
       skills_remaining_s=sim.config().has_field?sim.config().field.skills_duration_s:60;}
     if(key==GLFW_KEY_B)sim.set_brake(!sim.brake());
     if(key==GLFW_KEY_C)orbit();
@@ -519,6 +521,7 @@ struct App {
         }
         try{
           auton=std::make_unique<vexsim::AutonRunner>(*auton_program,sim.state(),&sim.config());
+          auton_last_time_s=sim.state().time_s;
           auton_finished=false;notice="Autonomous running: "+auton_program->name;
         }catch(const std::exception& e){
           notice=std::string("Routine does not fit this robot: ")+e.what();
@@ -1120,7 +1123,11 @@ int main(int argc,char** argv){
       if(a.auton&&!a.paused){
         const bool loading=a.auton->running()&&a.auton->program().steps[a.auton->step_index()].action=="load";
         int auton_loader=-1;bool auton_cups=false,auton_pair=false;
-        command=a.auton->advance(sim.state(),std::clamp(elapsed,1e-4,.1),&auton_loader,&auton_cups,&auton_pair);
+        // Routine time follows simulated motion even when rendering falls behind.
+        const auto auton_state=sim.state();
+        const double auton_dt=std::max(0.0,auton_state.time_s-a.auton_last_time_s);
+        a.auton_last_time_s=auton_state.time_s;
+        command=a.auton->advance(auton_state,auton_dt,&auton_loader,&auton_cups,&auton_pair);
         if(loading){
           if(auton_loader<0)auton_loader=a.nearest_loader();
           if(auton_loader>=0){
