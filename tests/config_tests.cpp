@@ -19,6 +19,7 @@ int main(int argc, char** argv) {
     rejects([](auto& v) { v.mass_kg = -1; });
     rejects([](auto& v) { v.mass_kg = 0.1; });
     rejects([](auto& v) { v.wheel_radius_m = 0; });
+    rejects([](auto& v) { v.wheels[0].tread = "mystery"; });
     rejects([](auto& v) { v.drive_friction = std::numeric_limits<double>::quiet_NaN(); });
     rejects([](auto& v) { v.control_period_s = 0.009; });
     rejects([](auto& v) { v.drive_keys[1] = v.drive_keys[0]; });

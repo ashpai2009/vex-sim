@@ -60,6 +60,8 @@ void Config::validate() const {
   for (const auto& w : wheels) {
     if (!std::isfinite(w.x_m) || !std::isfinite(w.y_m) || !std::isfinite(w.drive_angle_deg))
       throw std::runtime_error("wheel positions and direction must be finite");
+    if(w.tread!="omni"&&w.tread!="traction")
+      throw std::runtime_error("wheel tread must be omni or traction");
     if (std::abs(w.x_m) >= field_side_m / 2 || std::abs(w.y_m) >= field_side_m / 2)
       throw std::runtime_error("wheel position is outside field bounds");
   }
@@ -1029,10 +1031,10 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
     c.wheels.clear();
     for (const auto& w : wheel_entries) {
       for (const auto& entry : w.items())
-        if (entry.key() != "x_m" && entry.key() != "y_m" && entry.key() != "drive_angle_deg" && entry.key() != "coupled_to" && entry.key().front() != '_')
+        if (entry.key() != "x_m" && entry.key() != "y_m" && entry.key() != "drive_angle_deg" && entry.key() != "coupled_to" && entry.key() != "tread" && entry.key().front() != '_')
           throw std::runtime_error("unknown wheel key '" + entry.key() + "'");
       c.wheels.push_back({w.at("x_m").get<double>(), w.at("y_m").get<double>(), w.at("drive_angle_deg").get<double>(),
-                          w.value("coupled_to", -1)});
+                          w.value("coupled_to", -1),w.value("tread",std::string("omni"))});
     }
     // Drive motors per wheel and their wiring sign. Without a motors block every
     // wheel has one forward motor, the historical default.

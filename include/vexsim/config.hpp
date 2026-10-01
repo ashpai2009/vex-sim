@@ -11,6 +11,9 @@ struct WheelConfig {
   // Index of a wheel this one is chained or geared to 1:1, or -1. A tank side of
   // three wheels on one chain turns as one; a coupled wheel may carry no motor.
   int coupled_to{-1};
+  // Omni rollers release sideways motion; traction tread scrubs across the tile.
+  // Defaults to omni so existing profiles retain their previous behavior.
+  std::string tread{"omni"};
 };
 struct CameraConfig {
   double distance_m{1.15}, elevation_deg{-20}, target_height_m{0.07};

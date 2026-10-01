@@ -82,6 +82,25 @@ int main(int argc, char** argv) {
               "a chained wheel keeps pace with the driven one");
     require(s.wheels[0].speed_rad_s < s.wheels[3].speed_rad_s, "turning left, the right side runs faster");
   });
+  test("traction tank resists a lateral shove that slides an omni tank", [&] {
+    auto shoved=[&](const std::string& tread){
+      auto config=tank(base,false);
+      for(auto& wheel:config.wheels)wheel.tread=tread;
+      Simulation sim(config);
+      run(sim,{},.2);
+      const int joint=mj_name2id(sim.model(),mjOBJ_JOINT,"chassis_free");
+      require(joint>=0,"test needs a free chassis");
+      sim.render_data()->qvel[sim.model()->jnt_dofadr[joint]]=1;
+      mj_forward(sim.model(),sim.render_data());
+      const double start=sim.state().x_m;
+      run(sim,{},.6);
+      return sim.state().x_m-start;
+    };
+    const double omni=shoved("omni"),traction=shoved("traction");
+    std::cout<<"  lateral shove: omni "<<omni<<" m, traction "<<traction<<" m\n";
+    require(omni>traction+.1,"traction tread should resist sideways motion more than omni rollers");
+    require(traction<.15,"traction tank slid too far across the tile");
+  });
   test("tank layouts that cannot work are refused", [&] {
     auto refused = [&](const std::function<void(Config&)>& edit, const char* why) {
       auto c = tank(base, true); edit(c);

@@ -447,10 +447,12 @@ void Simulation::apply_contacts() {
       }
       const double slip = -(vx*wx + vy*wy);
       const double roller_speed = -vx*wy + vy*wx;
+      const double lateral_friction=config_.wheels[i].tread=="traction"?
+        config_.drive_friction:config_.roller_friction;
       double driven = config_.drive_friction*load*std::tanh(slip/config_.slip_speed_m_s);
-      double roller = -config_.roller_friction*load*std::tanh(roller_speed/config_.roller_slip_speed_m_s);
+      double roller = -lateral_friction*load*std::tanh(roller_speed/config_.roller_slip_speed_m_s);
       const double ellipse = std::hypot(driven/(config_.drive_friction*load),
-        config_.roller_friction > 0 ? roller/(config_.roller_friction*load) : 0);
+        lateral_friction > 0 ? roller/(lateral_friction*load) : 0);
       if (ellipse > 1) { driven /= ellipse; roller /= ellipse; }
       // This friction is integrated explicitly. During a wall jam the previous
       // normal impulse can be enormous; never let one step of slip correction
