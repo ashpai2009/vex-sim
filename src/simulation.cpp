@@ -767,11 +767,15 @@ void Simulation::apply_stack_posture() {
     if(!supported)continue;
     const auto* type=config_.field.find_type(config_.field.pieces[i].type);
     const double balance=type->shape=="override_pin"?radians(12.2):radians(18);
-    const double weight_moment=model_->body_mass[body]*config_.gravity_m_s2*type->height_m;
+    // The moment arm is the centre of mass above the contacting end, not the
+    // full piece height. For a flipped piece the same COM sits above the other
+    // end. Use the compiled body's transverse inertia for critical damping.
+    const double com_height=type->height_m*(sign<0?1-type->com_fraction:type->com_fraction);
+    const double weight_moment=model_->body_mass[body]*config_.gravity_m_s2*com_height;
     // axis x z is the horizontal torque that turns the axis back toward vertical.
     const mjtNum lean[3]{axis[1],-axis[0],0};mjtNum torque[3]{};
     if(tilt<=balance){
-      const double inertia=model_->body_mass[body]*type->height_m*type->height_m/3;
+      const double inertia=(model_->body_inertia[3*body]+model_->body_inertia[3*body+1])/2;
       const double damping=2*std::sqrt(weight_moment*inertia);
       for(int a=0;a<2;++a)torque[a]=weight_moment*lean[a]-damping*velocity[a];
     }else{
