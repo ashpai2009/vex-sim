@@ -168,6 +168,9 @@ void delay(std::uint32_t milliseconds){
   shared.yielded=false;
 }
 }
+#ifdef main
+#undef main
+#endif
 int main(){
   // Team stdout may contain ordinary logging; keep the binary protocol separate.
   const int protocol_out=dup(STDOUT_FILENO);

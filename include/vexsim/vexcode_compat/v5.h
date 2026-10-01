@@ -1,0 +1,167 @@
+#pragma once
+// Desktop VEXcode subset backed by the simulator's virtual PROS device layer.
+// Unsupported hardware APIs throw explicitly when called.
+#include "pros/api.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <functional>
+#include <stdexcept>
+#include <vector>
+
+namespace vex {
+enum class gearSetting { ratio36_1=100, ratio18_1=200, ratio6_1=600 };
+inline constexpr auto ratio36_1=gearSetting::ratio36_1;
+inline constexpr auto ratio18_1=gearSetting::ratio18_1;
+inline constexpr auto ratio6_1=gearSetting::ratio6_1;
+enum class directionType { fwd=1, rev=-1 };
+inline constexpr auto fwd=directionType::fwd, forward=directionType::fwd;
+inline constexpr auto reverse=directionType::rev;
+enum class velocityUnits { pct, rpm, dps };
+inline constexpr auto pct=velocityUnits::pct, percent=velocityUnits::pct;
+enum class voltageUnits { volt };
+inline constexpr auto volt=voltageUnits::volt;
+enum class rotationUnits { deg, turns, rev=turns };
+inline constexpr auto deg=rotationUnits::deg, degrees=rotationUnits::deg;
+inline constexpr auto turns=rotationUnits::turns;
+enum class timeUnits { msec, sec };
+inline constexpr auto msec=timeUnits::msec, seconds=timeUnits::sec, sec=timeUnits::sec;
+enum class brakeType { coast, brake, hold };
+inline constexpr auto coast=brakeType::coast, brake=brakeType::brake, hold=brakeType::hold;
+enum class distanceUnits { mm, cm, inches };
+inline constexpr auto mm=distanceUnits::mm;
+enum class ledState { off, on };
+enum class color { black, green, red };
+inline constexpr auto black=color::black, green=color::green, red=color::red;
+inline constexpr int PORT1=1,PORT2=2,PORT3=3,PORT4=4,PORT5=5,PORT6=6,PORT7=7,
+  PORT8=8,PORT9=9,PORT10=10,PORT11=11,PORT12=12,PORT13=13,PORT14=14,
+  PORT15=15,PORT16=16,PORT17=17,PORT18=18,PORT19=19,PORT20=20,PORT21=21;
+inline void wait(double duration,timeUnits units){
+  if(!std::isfinite(duration)||duration<0)throw std::runtime_error("invalid VEXcode wait duration");
+  pros::delay(static_cast<unsigned>(std::lround(duration*(units==timeUnits::sec?1000.:1.))));
+}
+class motor {
+ public:
+  motor(int port,gearSetting gear=ratio18_1,bool reversed=false)
+    :device_(static_cast<std::int8_t>(reversed?-port:port),static_cast<pros::MotorGears>(static_cast<int>(gear))),
+     max_rpm_(static_cast<int>(gear)){}
+  void spin(directionType dir,double speed,voltageUnits){
+    device_.move_voltage(static_cast<int>(std::lround((dir==directionType::fwd?1.:-1.)*speed*1000)));
+  }
+  void spin(directionType dir,double speed,velocityUnits units){
+    double fraction=units==velocityUnits::pct?speed/100.:
+      units==velocityUnits::rpm?speed/max_rpm_:speed/(max_rpm_*6.);
+    device_.move_voltage(static_cast<int>(std::lround((dir==directionType::fwd?1.:-1.)*fraction*12000)));
+  }
+  void spin(directionType dir){spin(dir,velocity_percent_,velocityUnits::pct);}
+  void setVelocity(double speed,velocityUnits units){
+    velocity_percent_=units==velocityUnits::pct?speed:
+      units==velocityUnits::rpm?100*speed/max_rpm_:100*speed/(max_rpm_*6.);
+  }
+  void stop(brakeType mode=coast){
+    if(mode!=brakeType::coast)throw std::runtime_error("VEXcode brake/hold motor mode is not supported yet");
+    device_.move(0);
+  }
+  double position(rotationUnits units=degrees) const {
+    const double degrees_value=device_.get_position()+offset_degrees_;
+    return units==rotationUnits::deg?degrees_value:degrees_value/360.;
+  }
+  double velocity(velocityUnits units=velocityUnits::rpm) const {
+    const double rpm=device_.get_actual_velocity();
+    return units==velocityUnits::rpm?rpm:units==velocityUnits::pct?100*rpm/max_rpm_:6*rpm;
+  }
+  void setPosition(double position,rotationUnits units){
+    offset_degrees_=(units==rotationUnits::deg?position:position*360.)-device_.get_position();
+  }
+  void resetRotation(){setPosition(0,degrees);}
+ private:
+  pros::Motor device_;
+  double offset_degrees_{};
+  double velocity_percent_{50};
+  double max_rpm_{};
+};
+class motor_group {
+ public:
+  motor_group()=default;
+  template<class... Motors> explicit motor_group(motor& first,Motors&... other):motors_{&first,&other...}{}
+  void spin(directionType dir,double speed,voltageUnits units){for(auto* motor:motors_)motor->spin(dir,speed,units);}
+  void spin(directionType dir,double speed,velocityUnits units){for(auto* motor:motors_)motor->spin(dir,speed,units);}
+  void spin(directionType dir){for(auto* motor:motors_)motor->spin(dir);}
+  void stop(brakeType mode=coast){for(auto* motor:motors_)motor->stop(mode);}
+  double position(rotationUnits units=degrees) const {
+    if(motors_.empty())throw std::runtime_error("VEXcode motor_group has no configured motors");
+    double total=0;for(auto* motor:motors_)total+=motor->position(units);return total/motors_.size();
+  }
+  void setPosition(double position,rotationUnits units){for(auto* motor:motors_)motor->setPosition(position,units);}
+  void setVelocity(double speed,velocityUnits units){for(auto* motor:motors_)motor->setVelocity(speed,units);}
+ private:std::vector<motor*> motors_;
+};
+class inertial {
+ public:
+  explicit inertial(int port):device_(static_cast<std::uint8_t>(port)){}
+  double rotation(rotationUnits units=degrees) const {
+    const double value=device_.get_rotation();return units==rotationUnits::deg?value:value/360.;
+  }
+  double heading(rotationUnits units=degrees) const {
+    const double value=device_.get_heading();return units==rotationUnits::deg?value:value/360.;
+  }
+  void calibrate(){throw std::runtime_error("VEXcode inertial calibration is not supported yet");}
+  bool isCalibrating() const {return false;}
+ private:pros::Imu device_;
+};
+class rotation {
+ public:explicit rotation(int,bool=false){}
+  double position(rotationUnits=degrees) const {throw std::runtime_error("VEXcode rotation sensor is not mapped yet");}
+};
+class distance {
+ public:explicit distance(int){}
+  double objectDistance(distanceUnits=mm) const {throw std::runtime_error("VEXcode distance sensor is not mapped yet");}
+};
+class optical {
+ public:explicit optical(int){}
+  bool isNearObject() const {throw std::runtime_error("VEXcode optical sensor is not mapped yet");}
+  void setLight(ledState){}
+  void setLightPower(double){}
+};
+class digital_out {
+ public:explicit digital_out(int){}
+  void set(bool){throw std::runtime_error("VEXcode digital output is not mapped yet");}
+};
+class vision {public:struct signature{};struct code{};};
+class brain {
+ public:
+  struct screen {
+    void clearScreen(color=color::black){}
+    void setPenColor(color){}
+    void drawLine(double,double,double,double){}
+    bool pressing() const {return false;}
+    template<class... Values> void printAt(int,int,const char* format,Values... values){std::fprintf(stderr,format,values...);std::fputc('\n',stderr);}
+    template<class Value> void print(Value value){std::fprintf(stderr,"%g\n",double(value));}
+  } Screen;
+  struct battery {int capacity() const {return 100;}} Battery;
+  double timer(timeUnits units=timeUnits::msec) const {
+    const double ms=pros::millis();return units==timeUnits::msec?ms:ms/1000.;
+  }
+  struct triport {int A=1,B=2,C=3,D=4,E=5,F=6,G=7,H=8;} ThreeWirePort;
+};
+class controller {
+ public:enum controllerType {primary,partner};
+  explicit controller(controllerType=primary){}
+  struct axis {int value() const {return 0;}} Axis1,Axis2,Axis3,Axis4;
+  struct button {bool pressing() const {return false;}} ButtonL1,ButtonL2,ButtonR1,ButtonR2,
+    ButtonA,ButtonB,ButtonX,ButtonY,ButtonUp,ButtonDown,ButtonLeft,ButtonRight;
+};
+inline constexpr auto primary=controller::primary;
+class competition {
+ public:
+  void autonomous(void(*callback)()){autonomous_=callback;}
+  void drivercontrol(void(*callback)()){driver_=callback;}
+ private:void(*autonomous_)(){};void(*driver_)(){};
+};
+class task {public:static void sleep(unsigned ms){pros::delay(ms);}};
+class thread {
+ public:template<class Function> explicit thread(Function){throw std::runtime_error("VEXcode threads are not supported yet");}
+  void interrupt(){throw std::runtime_error("VEXcode threads are not supported yet");}
+};
+}

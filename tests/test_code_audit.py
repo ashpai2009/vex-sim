@@ -60,6 +60,21 @@ class CodeAuditTests(unittest.TestCase):
             self.assertIn('./sim pros-run --headless', (base / 'CODE_AUDIT.md').read_text())
             self.assertFalse((source / 'src/vendor/firmware/libpros.a').exists())
 
+
+    def test_vexcode_snapshot_reports_the_separate_runner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            source = base / 'team'
+            (source / 'src').mkdir(parents=True)
+            (source / 'src/main.cpp').write_text('void autonomous() {}')
+            (source / 'team.v5code').write_text('{}')
+            destination = audit.import_code(source, base / 'result')
+            report = (destination / 'CODE_AUDIT.md').read_text()
+            self.assertIn('./sim vex-run --headless', report)
+            self.assertIn(str(destination / 'source'), report)
+            self.assertNotIn('.code-audit-', report)
+            self.assertNotIn('./sim pros-run --headless', report)
+
     def test_archive_does_not_extract_traversal_or_symlinks(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)

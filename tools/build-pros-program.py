@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--sdk', choices=('pros', 'vexcode'), default='pros')
     parser.add_argument('profile', type=Path)
     parser.add_argument('sources', nargs='+', help='Original .cpp source files followed by optional -I/-D flags')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/pros-team-program')
@@ -53,8 +54,10 @@ def main():
     for item in args.sources:
         path = Path(item)
         if path.is_dir():
-            if not (path / 'project.pros').exists():
-                parser.error(f'{path} has no project.pros; this command runs PROS projects. VEXcode/JAR/RW projects need the separate native adapter path.')
+            if args.sdk == 'pros' and not (path / 'project.pros').exists():
+                parser.error(f'{path} has no project.pros; use vex-run for VEXcode/JAR/RW projects')
+            if args.sdk == 'vexcode' and not list(path.glob('*.v5code')):
+                parser.error(f'{path} has no .v5code project; use pros-run for PROS projects')
             # A PROS project includes its ARM SDK under include/pros and api.h.
             # Mirror team source into a temporary host tree, omitting those two
             # files so quoted includes resolve to the simulator facade. The
@@ -62,21 +65,22 @@ def main():
             temporary = tempfile.TemporaryDirectory(prefix='vexsim-pros-', dir=output.parent)
             temporary_projects.append(temporary)
             mirror = Path(temporary.name)
-            for folder in ('src', 'lib', 'include'):
+            for folder in ('src', 'lib', 'custom', 'include'):
                 origin = path / folder
                 if origin.is_dir():
                     def ignored(directory, names):
                         if Path(directory) == origin and folder == 'include':
-                            return {'pros', 'api.h'} & set(names)
+                            sdk_headers = {'pros', 'api.h'} if args.sdk == 'pros' else {'v5.h', 'v5_vcs.h'}
+                            return sdk_headers & set(names)
                         return {name for name in names if (Path(directory) / name).is_symlink()}
                     shutil.copytree(origin, mirror / folder, ignore=ignored)
                     options.append('-I' + str(mirror / folder))
-            nested_includes = [p for folder in ('src', 'lib') for p in (mirror / folder).rglob('include')
+            nested_includes = [p for folder in ('src', 'lib', 'custom') for p in (mirror / folder).rglob('include')
                                if p.is_dir()]
             if len(nested_includes) > 40:
                 parser.error(f'{path} has too many nested include directories')
             options.extend('-I' + str(p) for p in sorted(nested_includes))
-            found = [p for folder in ('src', 'lib') for p in (mirror / folder).rglob('*')
+            found = [p for folder in ('src', 'lib', 'custom') for p in (mirror / folder).rglob('*')
                      if p.is_file() and p.suffix.lower() in ('.cpp', '.cc', '.cxx')]
             if not found:
                 parser.error(f'{path} has no C++ sources in src/ or lib/')
@@ -94,10 +98,14 @@ def main():
     if not sources:
         parser.error('at least one original C++ source file is required')
     command = [os.environ.get('CXX', 'clang++'), '-std=c++20', '-O2', '-pthread',
+               '-I' + str(ROOT / ('include/vexsim/vexcode_compat' if args.sdk == 'vexcode' else 'include/vexsim/pros_compat')),
                '-I' + str(ROOT / 'include/vexsim/pros_compat'),
+               *(['-Dmain=vexsim_team_main'] if args.sdk == 'vexcode' else []),
                '-I' + str(ROOT / 'include'), '-I' + str(output.parent),
-               str(ROOT / 'tools/pros-runtime.cpp'), *sources, *options, '-o', str(output)]
-    print('Compiling original PROS source into', output, flush=True)
+               str(ROOT / 'tools/pros-runtime.cpp'), *sources, *options,
+               *(['-I' + str(ROOT / 'include/vexsim/vexcode_compat/fallback')] if args.sdk == 'vexcode' else []),
+               '-o', str(output)]
+    print('Compiling original', args.sdk.upper(), 'source into', output, flush=True)
     try:
         return subprocess.call(command)
     finally:

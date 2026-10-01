@@ -21,10 +21,10 @@ motor ports, controller bindings, drivetrain declarations, library references an
 `autonomous()` entry points. It does not compile or run any imported code.
 Review the proposal against your CAD profile. For a PROS project, try the
 original source with `./sim pros-run --headless PROFILE AUDIT_DIR/source` as
-described in [PROS compatibility](PROS_COMPATIBILITY.md). For VEXcode or other
-projects, adapt the portable control logic to the plug-in interface below and
-build that adapter explicitly. The sample adapter is a small, working starting point. The PROS subset does not yet cover
-HoloLib, LemLib or EZ in full; original VEXcode compilation remains unsupported.
+described in [PROS compatibility](PROS_COMPATIBILITY.md). For a VEXcode project, try `./sim vex-run --headless PROFILE AUDIT_DIR/source`
+with the current [VEXcode subset](VEXCODE_COMPATIBILITY.md). For code outside
+either subset, adapt portable control logic to the plug-in interface below. The sample adapter is a small, working starting point. The PROS subset does not yet cover HoloLib, LemLib or EZ in full; the VEXcode
+subset does not yet run JAR or RW default projects end to end.
 
 ## Edit an autonomous routine in the repository
 
@@ -107,8 +107,9 @@ programs do not compile as macOS plug-ins unchanged because the robot SDK,
 devices, competition lifecycle and task scheduling are absent from this host
 interface. Keep your original V5 project as the robot source of truth. For now,
 compile the portable motion/controller classes and write an adapter from this
-header to their sensor and motor calls. A direct PROS/VEXcode compatibility layer
-is separate work described in [PROS_COMPATIBILITY.md](PROS_COMPATIBILITY.md).
+header to their sensor and motor calls. The first limited PROS and VEXcode compatibility layers are described in
+[PROS_COMPATIBILITY.md](PROS_COMPATIBILITY.md) and
+[VEXCODE_COMPATIBILITY.md](VEXCODE_COMPATIBILITY.md).
 The plug-in interface is a real code execution path, but it is not a claim that
 arbitrary LemLib, RW-Template or JAR-Template repositories already run without
 adaptation.

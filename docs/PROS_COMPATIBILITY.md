@@ -31,8 +31,8 @@ same simulator wheel and mechanism physics as manual driving, and simulated
 sensor frames return to the team's code. Its current coverage is proven by the
 small fixture in `tests/fixtures/pros_basic.cpp`. It does **not** yet run HoloLib,
 LemLib, EZ-Template, JAR-Template or RW-Template without adapting/expanding
-their SDK calls. LemLib and EZ use PROS, while JAR and RW need a separate VEXcode
-facade. The long-term contract and acceptance criteria are in
+their SDK calls. LemLib and EZ use PROS, while JAR and RW use the separate, currently
+limited [VEXcode facade](VEXCODE_COMPATIBILITY.md). The long-term contract and acceptance criteria are in
 [TEAM_CODE_RUNTIME.md](TEAM_CODE_RUNTIME.md).
 
 ## 1516X HoloLib compatibility audit

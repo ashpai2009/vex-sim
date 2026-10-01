@@ -163,6 +163,9 @@ if(BUILD_TESTING)
     add_test(NAME pros-compat COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/pros_compat_tests.py"
              "$<TARGET_FILE:vex-sim-headless>")
+    add_test(NAME vexcode-compat COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/vexcode_compat_tests.py"
+             "$<TARGET_FILE:vex-sim-headless>")
     add_test(NAME import-failures COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_failure_tests.py")
     # The Onshape path: mates, relations and a program in, a driven robot out, with

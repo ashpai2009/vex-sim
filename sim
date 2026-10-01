@@ -20,8 +20,10 @@
 #                      run compiled desktop robot code on a selected robot
 #   ./sim controller   check direct V5 Controller USB input
 #   ./sim code-audit GITHUB_URL DIR   inspect robot code without executing it
-#   ./sim pros-run [--headless] PROFILE main.cpp [SOURCES/FLAGS...]
+#   ./sim pros-run [--headless] PROFILE PROS_PROJECT [SOURCES/FLAGS...]
 #                      compile original PROS autonomous() against virtual V5 devices
+#   ./sim vex-run [--headless] PROFILE VEXCODE_PROJECT [SOURCES/FLAGS...]
+#                      compile original VEXcode autonomous() against virtual V5 devices
 #   ./sim code-run [--headless] PROFILE ADAPTER.cpp [SOURCES/FLAGS...]
 #                      compile your adapter, then run it through simulator physics
 #   ./sim import DIR --url ONSHAPE_LINK --program main.cpp
@@ -97,13 +99,15 @@ case "$mode" in
     shift || true
     exec ./build/vex-sim-headless "$robot" auton "$routine" "$@"
     ;;
-  pros-run)
+  pros-run|vex-run)
     headless=0
     if [[ "${1:-}" == "--headless" ]]; then headless=1; shift; fi
-    profile="${1:?usage: ./sim pros-run [--headless] PROFILE main.cpp [SOURCES/FLAGS...]}"
+    profile="${1:?usage: ./sim $mode [--headless] PROFILE PROJECT_OR_SOURCE [SOURCES/FLAGS...]}"
     shift
     mkdir -p build/pros
-    python3 tools/build-pros-program.py "$profile" "$@" --output build/pros/team-program
+    sdk=pros
+    if [[ "$mode" == vex-run ]]; then sdk=vexcode; fi
+    python3 tools/build-pros-program.py --sdk "$sdk" "$profile" "$@" --output build/pros/team-program
     ./tools/build-auton-plugin.sh build/pros/bridge.dylib src/pros_bridge.cpp
     export VEXSIM_PROS_EXECUTABLE="$(pwd)/build/pros/team-program"
     if (( headless )); then exec ./build/vex-sim-headless "$profile" auton-plugin build/pros/bridge.dylib 15; fi

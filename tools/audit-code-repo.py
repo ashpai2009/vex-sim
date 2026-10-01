@@ -171,7 +171,8 @@ def control_sources(files, snapshot):
     return selected
 
 
-def analyse(files, destination, origin, revision):
+def analyse(files, destination, origin, revision, report_destination=None):
+    run_source = (report_destination or destination) / 'source'
     spec = importlib.util.spec_from_file_location('opcontrol_parser', ROOT / 'tools/parse-opcontrol.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -215,18 +216,27 @@ def analyse(files, destination, origin, revision):
     if (destination / 'source/project.pros').is_file():
         lines += ['This is a PROS project. The simulator now has a limited virtual-PROS',
                   'autonomous path. To try the original source against your reviewed robot profile:', '',
-                  '```sh', './sim pros-run --headless robots/YOUR_ROBOT/robot.json ' + str(destination / 'source'),
-                  './sim pros-run robots/YOUR_ROBOT/robot.json ' + str(destination / 'source'),
+                  '```sh', './sim pros-run --headless robots/YOUR_ROBOT/robot.json ' + str(run_source),
+                  './sim pros-run robots/YOUR_ROBOT/robot.json ' + str(run_source),
                   '```', '',
                   'The first command tests without graphics; the second opens the simulator.',
                   'PROS device coverage is currently limited; HoloLib, LemLib and EZ-Template may',
                   'fail to build until their called APIs are implemented. Read the named compiler',
                   'error rather than assuming a parsed control map makes a library runnable.',
                   'See `docs/PROS_COMPATIBILITY.md` for the exact supported calls.', '']
+    elif list((destination / 'source').glob('*.v5code')):
+        lines += ['This is a VEXcode project. The simulator has a limited virtual-VEXcode',
+                  'autonomous path. Try its original source with your reviewed robot profile:', '',
+                  '```sh', './sim vex-run --headless robots/YOUR_ROBOT/robot.json ' + str(run_source),
+                  './sim vex-run robots/YOUR_ROBOT/robot.json ' + str(run_source),
+                  '```', '',
+                  'JAR needs configured drive motors before it can move. RW’s default route',
+                  'uses threads and sensors outside the current subset. The build or runtime',
+                  'will report unsupported calls; do not treat an audit as compatibility proof.',
+                  'See `docs/VEXCODE_COMPATIBILITY.md` for exact coverage.', '']
     else:
-        lines += ['This repository has no `project.pros`, so the virtual-PROS command does',
-                  'not apply. VEXcode/JAR/RW projects need a separate VEXcode device layer.',
-                  'Portable C++ controllers can use the tested native adapter path:', '',
+        lines += ['No `project.pros` or `.v5code` project was found. Portable C++ controllers',
+                  'can use the tested native adapter path:', '',
                   '```sh', './sim code-run --headless robots/YOUR_ROBOT/robot.json PATH/TO/adapter.cpp',
                   '```', '',
                   'See `docs/CUSTOM_AUTONOMOUS_CODE.md` and the working adapter in',
@@ -256,7 +266,7 @@ def import_code(source, destination):
                 raise ValueError('Local source must be a directory.')
             revision = ''
             files = collect(local, snapshot)
-        analyse(files, work, str(source), revision)
+        analyse(files, work, str(source), revision, destination)
         work.rename(destination)
     return destination
 

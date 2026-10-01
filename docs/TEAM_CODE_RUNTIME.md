@@ -28,8 +28,10 @@ same device and physics path. All library state is reset between runs.
 - A first limited PROS host facade can run original `autonomous()` source using
   motors, wheel encoders, IMU and simulated timing via `./sim pros-run`. It is
   tested with a small competition program, not yet with HoloLib, LemLib or EZ.
-  VEXcode/JAR/RW still need a separate device facade; their native adapter
-  route remains available.
+  A separate first VEXcode facade runs a small original-source autonomous
+  program using motors, wheel encoders, IMU and timing. JAR/RW default source
+  still needs more devices and lifecycle support; the native adapter route
+  remains available.
 
 A parser is useful for setup and diagnostics; it cannot discover the behavior of
 arbitrary C++ or replace the runtime and linker that its library expects. The
