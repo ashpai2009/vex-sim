@@ -155,6 +155,25 @@ def main():
             assert (quick / 'robot.json').exists()
             assert not (failed / 'robot.json').exists()
             assert 'rigid quick-drive' in status['log']
+            code_source = root / 'team-code'
+            (code_source / 'src').mkdir(parents=True)
+            (code_source / 'src/main.cpp').write_text('void autonomous() {}\n')
+            code_destination = root / 'code-audits/team'
+            code_upload = root / 'code-upload'
+            code_upload.mkdir()
+            job_id = jobs.create([sys.executable, str(ROOT / 'tools/audit-code-repo.py'),
+                                  str(code_source), str(code_destination)], os.environ.copy(),
+                                 code_destination, code_upload,
+                                 result_file=code_destination / 'CODE_AUDIT.md',
+                                 success_message='Code audit is ready to review.')
+            for _ in range(100):
+                status = jobs.status(job_id)
+                if status['state'] != 'running':
+                    break
+                time.sleep(.1)
+            assert status['state'] == 'ready', status['log'][-1800:]
+            assert 'Code audit is ready to review.' in status['log']
+            assert 'src/main.cpp' in (code_destination / 'CODE_AUDIT.md').read_text()
         finally:
             studio.LOCAL = previous
     print('PASS: no-code controller setup drives mated tank and X-drive robots')

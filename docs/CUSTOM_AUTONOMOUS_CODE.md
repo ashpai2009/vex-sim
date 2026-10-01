@@ -11,6 +11,7 @@ mechanisms and game objects; neither moves the robot by teleporting it.
 ./sim code-audit https://github.com/OWNER/ROBOT robots/local/my-code-audit
 ```
 
+You can also paste the public repository URL into **Bring your robot code** in Robot Studio.
 This pins a public repository to the HEAD commit it read, copies a bounded source
 snapshot and writes `CODE_AUDIT.md` plus an **unreviewed**
 `controls-proposal.json`. You can give a local project folder in place of the

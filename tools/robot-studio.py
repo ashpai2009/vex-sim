@@ -256,7 +256,8 @@ class Jobs:
         self.items = {}
         self.active = False
 
-    def create(self, command, environment, destination, temporary, fallback=None):
+    def create(self, command, environment, destination, temporary, fallback=None,
+               result_file=None, success_message='Robot is ready to drive.'):
         with self.lock:
             if self.active:
                 raise ValueError('Another robot is being imported. Wait for it to finish.')
@@ -265,11 +266,12 @@ class Jobs:
                                       'robot': destination.name}
             self.active = True
         threading.Thread(target=self.run, args=(identifier, command, environment, temporary,
-                                                 destination, fallback),
+                                                 destination, fallback, result_file, success_message),
                          daemon=True).start()
         return identifier
 
-    def run(self, identifier, command, environment, temporary, destination, fallback):
+    def run(self, identifier, command, environment, temporary, destination, fallback,
+            result_file, success_message):
         def execute(task):
             try:
                 process = subprocess.Popen(task, cwd=ROOT, env=environment, text=True,
@@ -302,16 +304,16 @@ class Jobs:
                         with self.lock:
                             self.items[identifier]['robot'] = fallback_destination.name
             if result == 0:
-                ready = (LOCAL / self.items[identifier]['robot'] / 'robot.json')
+                ready = result_file or (LOCAL / self.items[identifier]['robot'] / 'robot.json')
                 if not ready.is_file():
                     result = 1
                     with self.lock:
-                        self.items[identifier]['log'] += 'Importer exited without a robot profile.\n'
+                        self.items[identifier]['log'] += 'Importer exited without its expected result.\n'
         finally:
             shutil.rmtree(temporary, ignore_errors=True)
             with self.lock:
                 self.items[identifier]['state'] = 'ready' if result == 0 else 'failed'
-                self.items[identifier]['log'] += ('Robot is ready to drive.\n' if result == 0 else
+                self.items[identifier]['log'] += (success_message + '\n' if result == 0 else
                                                    'Import stopped. Check the message above.\n')
                 self.active = False
 
@@ -369,6 +371,14 @@ class Handler(BaseHTTPRequestHandler):
                 path = profile.parent / 'IMPORT_REPORT.md'
                 self.send(200, {'report': path.read_text() if path.exists() else
                                 'No import report for this robot.'})
+            elif request.path == '/api/code-report':
+                identifier = query.get('id', [''])[0]
+                if not re.fullmatch(r'[a-z0-9-]{1,40}', identifier):
+                    raise ValueError('Unknown code audit.')
+                report = LOCAL / 'code-audits' / identifier / 'CODE_AUDIT.md'
+                if not report.is_file():
+                    raise ValueError('Code audit is not ready.')
+                self.send(200, {'report': report.read_text()})
             else:
                 self.send(404, {'error': 'Page not found.'})
         except (OSError, ValueError) as error:
@@ -395,6 +405,28 @@ class Handler(BaseHTTPRequestHandler):
                 subprocess.Popen([str(ROOT / 'build/vex-sim'), str(profile)], cwd=ROOT,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 self.send(200, {'message': 'Simulator opened.'})
+            elif self.path == '/api/code-audit':
+                name = str(data.get('name', '')).strip()
+                identifier = slug(name)
+                url = str(data.get('url', '')).strip()
+                if not re.fullmatch(r'https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?/?', url):
+                    raise ValueError('Paste a public GitHub repository URL.')
+                directory = LOCAL / 'code-audits'
+                directory.mkdir(parents=True, exist_ok=True)
+                destination = directory / identifier
+                if destination.exists():
+                    raise ValueError('This code audit name already exists. Choose another name.')
+                temporary = Path(tempfile.mkdtemp(prefix='.studio-code-', dir=directory))
+                command = [sys.executable, str(ROOT / 'tools/audit-code-repo.py'),
+                           url, str(destination)]
+                try:
+                    job = JOBS.create(command, os.environ.copy(), destination, temporary,
+                                      result_file=destination / 'CODE_AUDIT.md',
+                                      success_message='Code audit is ready to review.')
+                except Exception:
+                    shutil.rmtree(temporary, ignore_errors=True)
+                    raise
+                self.send(202, {'job': job, 'id': identifier})
             else:
                 self.send(404, {'error': 'Unknown action.'})
         except (OSError, ValueError, TypeError, KeyError) as error:
