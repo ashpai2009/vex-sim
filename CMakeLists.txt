@@ -150,6 +150,8 @@ if(BUILD_TESTING)
     add_test(NAME import-end-to-end COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_end_to_end_tests.py"
              "$<TARGET_FILE:vex-sim-headless>")
+    add_test(NAME quick-step COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/quick_step_tests.py")
     add_test(NAME import-failures COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_failure_tests.py")
     # The Onshape path: mates, relations and a program in, a driven robot out, with

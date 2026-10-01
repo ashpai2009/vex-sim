@@ -1,7 +1,8 @@
 #!/bin/bash
 # The short way to run everything. From the repository directory:
 #
-#   ./sim              drive the actual 1516X robot on the Override field
+#   ./sim              drive 1516X when its private CAD is present; otherwise open Studio
+#   ./sim studio       add STEP or mated Onshape CAD and drive without editing source
 #   ./sim skills       driver skills against the clock
 #   ./sim example      the generic example robot instead
 #   ./sim preview      static CAD inspection, physics disabled
@@ -54,6 +55,7 @@ set -- ${args[@]+"${args[@]}"}
 mode="${1:-run}"
 shift || true
 if [[ "$mode" == --* ]]; then set -- "$mode" "$@"; mode=run; fi
+if [[ "$mode" == run && $# -eq 0 && ! -d robots/1516X/local-assets ]]; then mode=studio; fi
 if [[ "$mode" == bundle ]]; then exec python3 tools/robot-package.py bundle "$@"; fi
 if [[ "$mode" == install ]]; then exec python3 tools/robot-package.py install "$@"; fi
 
@@ -96,6 +98,7 @@ case "$mode" in
     exec ./build/vex-sim-headless "$profile" auton-plugin "$library" "$@"
     ;;
   controller) exec ./build/vex-controller-check "$@" ;;
+  studio) exec python3 tools/robot-studio.py "$@" ;;
   import)  exec python3 tools/import-onshape.py "$@" ;;
   drive)
     target="${1:?usage: ./sim drive robots/NAME}"

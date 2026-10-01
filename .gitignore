@@ -19,3 +19,6 @@ __pycache__/
 /robots/*/onshape/
 /robots/*/cad/
 /robots/*/program/
+
+# Robot Studio keeps each team's imported CAD, code and profile on their Mac.
+/robots/local/
