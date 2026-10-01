@@ -118,14 +118,14 @@ def build_profile(assembly, destination, *, name, drive, forward, wheel_radius_m
     shutil.copyfile(ROOT / 'robots/1516X/field.json', destination / 'field.json')
     (destination / 'robot.json').write_text(json.dumps(profile, indent=2) + '\n')
     (destination / 'IMPORT_REPORT.md').write_text(
-        f'# {name} quick STEP import\n\n'
+        f'# {name} quick CAD import\n\n'
         f'You can drive this robot now. CAD orientation: {forward} forward, Z up. '
         f'{drive} wheels are provisional at four corners. Cartridge: {cartridge}; '
         f'external reduction: {ratio}:1.\n\n'
-        'STEP does not record mates, motor ports, chain links or button bindings. '
+        'This quick-drive path does not use mates, motor ports, chain links or button bindings. '
         'All parts are rigid on the chassis; moving mechanisms are not simulated. '
         'The chassis contact box, wheel positions, friction and mass distribution are estimates. '
-        'For articulated physics, export a mated Onshape assembly through Robot Studio.\n')
+        'For articulated physics, use a complete mated Onshape assembly through Robot Studio.\n')
     return profile
 
 

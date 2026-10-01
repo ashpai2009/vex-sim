@@ -1,6 +1,8 @@
 """Robot Studio's no-code port form must drive a mated tank and all its joints."""
 import importlib.util
 import io
+import os
+import time
 import json
 from pathlib import Path
 import subprocess
@@ -65,6 +67,39 @@ def main():
         assert len([motor for motor in profile['motors']
                     if motor['assignment'].startswith('wheel')]) == 6
         assert len(profile['controls']['actions']) >= 6
+        # A bad control program must still yield a clearly provisional robot
+        # from the fetched CAD, while keeping the failed assembly for review.
+        empty = root / 'empty.cpp'
+        empty.write_text('// no motors\n')
+        failed = root / 'failed'
+        quick = root / 'failed-quick'
+        upload = root / 'upload'
+        upload.mkdir()
+        full_command = [sys.executable, str(ROOT / 'tools/import-onshape.py'), str(failed),
+                        '--fetched', str(root / 'fetched'), '--program', str(empty),
+                        '--field', str(ROOT / 'robots/1516X/field.json')]
+        quick_command = [sys.executable, str(ROOT / 'tools/quick-step.py'), str(quick),
+                         '--assembly', str(failed / 'cad/assembly.json'), '--name', 'Fallback',
+                         '--drive', 'tank', '--forward', '+Y', '--wheel-radius-mm', '50.8',
+                         '--mass-kg', '8', '--cartridge', 'blue', '--external-ratio', '1']
+        previous = studio.LOCAL
+        studio.LOCAL = root
+        try:
+            jobs = studio.Jobs()
+            job_id = jobs.create(full_command, os.environ.copy(), failed, upload,
+                                 (quick_command, quick))
+            for _ in range(100):
+                status = jobs.status(job_id)
+                if status['state'] != 'running':
+                    break
+                time.sleep(.1)
+            assert status['state'] == 'ready', status['log'][-1800:]
+            assert status['robot'] == quick.name
+            assert (quick / 'robot.json').exists()
+            assert not (failed / 'robot.json').exists()
+            assert 'rigid quick-drive' in status['log']
+        finally:
+            studio.LOCAL = previous
     print('PASS: no-code controller setup drives a mated tank and its mechanisms')
 
 

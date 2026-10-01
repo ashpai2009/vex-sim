@@ -209,7 +209,7 @@ class Jobs:
         self.items = {}
         self.active = False
 
-    def create(self, command, environment, destination, temporary):
+    def create(self, command, environment, destination, temporary, fallback=None):
         with self.lock:
             if self.active:
                 raise ValueError('Another robot is being imported. Wait for it to finish.')
@@ -217,23 +217,49 @@ class Jobs:
             self.items[identifier] = {'state': 'running', 'log': 'Preparing robot…\n',
                                       'robot': destination.name}
             self.active = True
-        threading.Thread(target=self.run, args=(identifier, command, environment, temporary),
+        threading.Thread(target=self.run, args=(identifier, command, environment, temporary,
+                                                 destination, fallback),
                          daemon=True).start()
         return identifier
 
-    def run(self, identifier, command, environment, temporary):
+    def run(self, identifier, command, environment, temporary, destination, fallback):
+        def execute(task):
+            try:
+                process = subprocess.Popen(task, cwd=ROOT, env=environment, text=True,
+                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                           bufsize=1)
+                for line in process.stdout:
+                    with self.lock:
+                        self.items[identifier]['log'] = (self.items[identifier]['log'] + line)[-60000:]
+                return process.wait()
+            except OSError as error:
+                with self.lock:
+                    self.items[identifier]['log'] += f'Unable to launch importer: {error}\n'
+                return 1
+
         result = 1
         try:
-            process = subprocess.Popen(command, cwd=ROOT, env=environment, text=True,
-                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       bufsize=1)
-            for line in process.stdout:
-                with self.lock:
-                    self.items[identifier]['log'] = (self.items[identifier]['log'] + line)[-60000:]
-            result = process.wait()
-        except OSError as error:
-            with self.lock:
-                self.items[identifier]['log'] += f'Unable to launch importer: {error}\n'
+            result = execute(command)
+            if result and fallback:
+                # A failed articulated import may have emitted a profile before
+                # its physics proof rejected it. Never offer that file to drivers.
+                (destination / 'robot.json').unlink(missing_ok=True)
+                assembly = destination / 'cad/assembly.json'
+                if assembly.exists():
+                    with self.lock:
+                        self.items[identifier]['log'] += ('\nThe articulated import needs review. '
+                            'Building a rigid quick-drive robot from its CAD render so you can practice now.\n')
+                    fallback_command, fallback_destination = fallback
+                    result = execute(fallback_command)
+                    if result == 0:
+                        with self.lock:
+                            self.items[identifier]['robot'] = fallback_destination.name
+            if result == 0:
+                ready = (LOCAL / self.items[identifier]['robot'] / 'robot.json')
+                if not ready.is_file():
+                    result = 1
+                    with self.lock:
+                        self.items[identifier]['log'] += 'Importer exited without a robot profile.\n'
         finally:
             shutil.rmtree(temporary, ignore_errors=True)
             with self.lock:
@@ -398,7 +424,20 @@ class Handler(BaseHTTPRequestHandler):
                     command += ['--controls-file', str(target)]
                 if not programs and not controls and not manual:
                     raise ValueError('Upload robot code, a controls JSON, or use manual controller setup.')
-            identifier = JOBS.create(command, environment, destination, temporary)
+            fallback = None
+            if source == 'onshape':
+                candidate = LOCAL / (destination.name + '-quick')
+                number = 2
+                while candidate.exists():
+                    candidate = LOCAL / (destination.name + f'-quick-{number}')
+                    number += 1
+                fallback = ([sys.executable, str(ROOT / 'tools/quick-step.py'), str(candidate),
+                             '--assembly', str(destination / 'cad/assembly.json'),
+                             '--name', name + ' (quick drive)', '--drive', field('drive'),
+                             '--forward', field('forward'), '--wheel-radius-mm', field('radius'),
+                             '--mass-kg', field('mass'), '--cartridge', field('cartridge'),
+                             '--external-ratio', field('ratio')], candidate)
+            identifier = JOBS.create(command, environment, destination, temporary, fallback)
             self.send(202, {'job': identifier})
         except Exception:
             shutil.rmtree(temporary, ignore_errors=True)
