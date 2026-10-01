@@ -12,7 +12,7 @@ The example is intentionally provisional. Apart from unit definitions and the no
 | `wheel_axial_inertia_kg_m2`, `wheel_radial_inertia_kg_m2` | Wheel rigid-body inertias, kg·m²; must satisfy triangle inequality |
 | `reflected_inertia_kg_m2` | Motor/gearing inertia reflected to each wheel hinge, kg·m²; separate from body inertia |
 | `wheel_offset_z_m` | Wheel hub height relative to chassis center |
-| `wheels` | X-drive: four entries in FL/FR/RL/RR order. Tank: two to eight, every `drive_angle_deg` 90. Each has hub `x_m`,`y_m`, rolling `drive_angle_deg` measured from body +X toward +Y, and optional `coupled_to`: the index of a wheel it is chained or geared to 1:1, which then turns with it and may carry no motor of its own |
+| `wheels` | X-drive: four entries in FL/FR/RL/RR order. Tank: two to eight, every `drive_angle_deg` 90. Each has hub `x_m`,`y_m`, rolling `drive_angle_deg` measured from body +X toward +Y, optional `coupled_to` for a 1:1 chained wheel, and optional `tread`: `omni` (default) or `traction` |
 | `timestep_s`, `control_period_s` | Fixed physics/control periods; control must be an integer multiple |
 | `contact_time_s` | Contact solver reference time, >= 2 physics steps |
 | `gravity_m_s2` | Positive downward gravity magnitude |
@@ -29,6 +29,8 @@ The example is intentionally provisional. Apart from unit definitions and the no
 | `drive_keys` | Six unique uppercase letters: forward, reverse, right, left, CCW, CW; app hotkeys P/N/R/B/C/O/F/V are reserved |
 | `input_scale` | Driver command scale in (0,1] |
 | `brake` | Default electrical brake at zero command; false disconnects motor damping |
+
+For a traction tread the contact model uses `drive_friction` laterally, so a tank resists sideways movement and pays more scrub during a turn. Omni wheels use `roller_friction` laterally. These coefficients are model parameters, not measured constants for every tile or wheel. Set each wheel's tread to match the real robot; Robot Studio's STEP path offers the same choice, while X-drive requires omni rollers. Confirm coast distance, lateral shove and point turn on a dry field before claiming calibration.
 
 The four wheel Jacobian must span X/Y/yaw. Rolling direction and hinge sign are derived together. Positive command uses positive rolling speed. Reduction divides free wheel speed and multiplies torque. The motor port map, reversing, equal drive motor counts and compatible gamepad bindings are implemented; see the optional fields below.
 

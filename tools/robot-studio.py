@@ -429,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
                            '--cad', str(cad), '--name', name, '--drive', field('drive'),
                            '--forward', field('forward'), '--wheel-radius-mm', field('radius'),
                            '--mass-kg', field('mass'), '--cartridge', field('cartridge'),
-                           '--external-ratio', field('ratio')]
+                           '--external-ratio', field('ratio'), '--wheel-tread', field('tread')]
             else:
                 url = field('url')
                 if not url.startswith('https://') or '/documents/' not in url or '/e/' not in url:

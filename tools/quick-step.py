@@ -108,9 +108,11 @@ def cad_wheels(manifest, assembly, drive, forward, centre):
 
 
 def build_profile(assembly, destination, *, name, drive, forward, wheel_radius_mm,
-                  mass_kg, cartridge, external_ratio):
+                  mass_kg, cartridge, external_ratio, wheel_tread='omni'):
     if drive not in ('tank', 'x_drive') or forward not in YAW or cartridge not in TORQUE:
         raise ValueError('invalid drivetrain, forward axis or cartridge')
+    if wheel_tread not in ('omni', 'traction') or (drive == 'x_drive' and wheel_tread != 'omni'):
+        raise ValueError('choose omni or traction tread; X-drive requires omni rollers')
     mass = number(mass_kg, 'robot mass in kg', 1, 30)
     ratio = number(external_ratio, 'external reduction', .1, 20)
     manifest = json.loads(Path(assembly).read_text())
@@ -178,6 +180,8 @@ def build_profile(assembly, destination, *, name, drive, forward, wheel_radius_m
         for (x, y), angle in zip(((-sx, sy), (sx, sy), (-sx, -sy), (sx, -sy)), angles)
     ]
     profile['wheels'] = measured_wheels or guessed
+    for wheel in profile['wheels']:
+        wheel['tread'] = wheel_tread
     if measured_wheels:
         profile['provisional'].remove('wheel_positions')
     # A reduced box leaves the wheel contact patch to the wheels. It is an
@@ -218,7 +222,8 @@ def build_profile(assembly, destination, *, name, drive, forward, wheel_radius_m
         f'You can drive this robot now. CAD orientation: {forward} forward, Z up. '
         f'{drive} drivetrain selected. Cartridge: {cartridge}; '
         f'external reduction: {ratio}:1.\n\n'
-        f'Wheel placement: {wheel_note}. Wheel radius: {radius*1000:.1f} mm ({radius_note}).\n\n'
+        f'Wheel placement: {wheel_note}. Wheel radius: {radius*1000:.1f} mm ({radius_note}). '
+        f'Tread: {wheel_tread} (selected, not inferred from STEP).\n\n'
         + omission_note + low_note
         + 'This quick-drive path does not use mates, motor ports, chain links or button bindings. '
         'All parts are rigid on the chassis; moving mechanisms are not simulated. '
@@ -317,7 +322,8 @@ def cached_assembly(cad, work):
 
 
 def import_step(destination, *, cad=None, assembly=None, name, drive, forward,
-                wheel_radius_mm, mass_kg, cartridge, external_ratio, prove=True):
+                wheel_radius_mm, mass_kg, cartridge, external_ratio, prove=True,
+                wheel_tread='omni'):
     destination = Path(destination).resolve()
     if destination.exists():
         raise ValueError(f'robot already exists: {destination}')
@@ -336,7 +342,8 @@ def import_step(destination, *, cad=None, assembly=None, name, drive, forward,
             assembly = cached_assembly(local_cad, work)
         build_profile(assembly, work, name=name, drive=drive, forward=forward,
                       wheel_radius_mm=wheel_radius_mm, mass_kg=mass_kg,
-                      cartridge=cartridge, external_ratio=external_ratio)
+                      cartridge=cartridge, external_ratio=external_ratio,
+                      wheel_tread=wheel_tread)
         if prove:
             simulator = ROOT / 'build/vex-sim-headless'
             if not simulator.exists():
@@ -363,6 +370,7 @@ def main():
     parser.add_argument('--mass-kg', type=float, default=8.0)
     parser.add_argument('--cartridge', choices=tuple(TORQUE), default='blue')
     parser.add_argument('--external-ratio', type=float, default=1.0)
+    parser.add_argument('--wheel-tread', choices=('omni', 'traction'), default='omni')
     parser.add_argument('--no-prove', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
@@ -370,7 +378,7 @@ def main():
                     name=args.name, drive=args.drive, forward=args.forward,
                     wheel_radius_mm=args.wheel_radius_mm, mass_kg=args.mass_kg,
                     cartridge=args.cartridge, external_ratio=args.external_ratio,
-                    prove=not args.no_prove)
+                    prove=not args.no_prove, wheel_tread=args.wheel_tread)
     except (OSError, ValueError, RuntimeError) as error:
         parser.exit(1, f'Quick STEP import: {error}\n')
 

@@ -45,6 +45,7 @@ def main():
                               mass_kg=8, cartridge='blue', external_ratio=2)
             profile = json.loads((target / 'robot.json').read_text())
             assert profile['drivetrain_type'] == drive
+            assert all(w['tread'] == 'omni' for w in profile['wheels'])
             assert profile['cad_preview'] is False
             assert (target / profile['visual_meshes'][0]['file']).is_file()
             assert 'mechanism_joints' in profile['provisional']
@@ -56,6 +57,19 @@ def main():
                 raise AssertionError('import overwrote an existing robot')
             except ValueError as error:
                 assert 'already exists' in str(error)
+        traction = root / 'traction-tank'
+        quick.import_step(traction, assembly=source / 'assembly.json', name='Traction tank',
+                          drive='tank', forward='+Y', wheel_radius_mm=50.8,
+                          mass_kg=8, cartridge='blue', external_ratio=2, wheel_tread='traction')
+        traction_profile = json.loads((traction / 'robot.json').read_text())
+        assert all(w['tread'] == 'traction' for w in traction_profile['wheels'])
+        try:
+            quick.import_step(root / 'invalid-x', assembly=source / 'assembly.json', name='Invalid X',
+                              drive='x_drive', forward='+Y', wheel_radius_mm=50.8,
+                              mass_kg=8, cartridge='blue', external_ratio=2, wheel_tread='traction')
+            raise AssertionError('traction X-drive was accepted')
+        except ValueError as error:
+            assert 'X-drive requires omni' in str(error)
         # Six named CAD wheels should become six physics wheels at their measured
         # centres, with radius estimated from geometry instead of four guesses.
         six = dict(json.loads((source / 'assembly.json').read_text()))
