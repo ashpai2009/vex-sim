@@ -17,8 +17,10 @@
 #include <thread>
 #include <unistd.h>
 
-void initialize() __attribute__((weak_import));
-void autonomous() __attribute__((weak_import));
+void initialize() __attribute__((weak));
+void initialize() {}
+void autonomous() __attribute__((weak));
+void autonomous() { throw std::runtime_error("project has no autonomous() entry point"); }
 
 namespace {
 struct Stop {};
@@ -68,8 +70,7 @@ bool write_exact(int fd,const void* buffer,size_t bytes){
 }
 void run_team_code(){
   try {
-    if(initialize)initialize();
-    if(!autonomous)throw std::runtime_error("project has no autonomous() entry point");
+    initialize();
     autonomous();
   }catch(const Stop&){}
   catch(const std::exception& error){

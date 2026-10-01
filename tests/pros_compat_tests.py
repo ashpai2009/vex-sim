@@ -39,3 +39,15 @@ with tempfile.TemporaryDirectory(prefix='vexsim-pros-') as directory:
         assert abs(x) < 0.02 and y > 0.12 and abs(heading) < 2, (x, y, heading)
         positions.append((elapsed, x, y, heading))
     assert positions[0] == positions[1], 'PROS autonomous is not deterministic'
+
+    # A team routine that never yields must not hang the simulator indefinitely.
+    hanging = work / 'hanging.cpp'
+    hanging.write_text('void autonomous() { while (true) {} }\n')
+    hung_program = work / 'hanging-program'
+    subprocess.run([sys.executable, str(root / 'tools/build-pros-program.py'),
+                    str(profile), str(hanging), '--output', str(hung_program)], check=True)
+    failed = subprocess.run([str(headless), str(profile), 'auton-plugin', str(bridge), '3'],
+                            capture_output=True, text=True,
+                            env={**env, 'VEXSIM_PROS_EXECUTABLE': str(hung_program)}, timeout=5)
+    assert failed.returncode != 0, failed.stdout
+    assert 'autonomous plug-in step failed' in failed.stderr, failed.stderr
