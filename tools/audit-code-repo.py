@@ -71,7 +71,17 @@ def safe_name(path):
     parts = path.parts
     if len(parts) > 16 or not parts or any(part in ('', '.', '..') or part.startswith('.') or len(part) > 100 for part in parts):
         return False
-    return path.suffix.lower() in SOURCE_SUFFIXES and parts[0] in ('src', 'include', 'lib')
+    if any(part.lower() in ('firmware', 'build', '.deps', '__pycache__') for part in parts):
+        return False
+    if parts[0] in ('src', 'include', 'lib', 'custom', 'vex'):
+        return True
+    return len(parts) == 1 and (parts[0] in ('project.pros', 'Makefile', 'makefile', 'common.mk',
+                                             'README.md', 'LICENSE', 'LICENSE.md') or
+                                path.suffix.lower() == '.v5code')
+
+
+def is_code(path):
+    return path.suffix.lower() in SOURCE_SUFFIXES and path.parts[0] in ('src', 'include', 'lib', 'custom')
 
 
 def collect(source, target):
@@ -90,17 +100,18 @@ def collect(source, target):
         destination = target / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, destination)
-        picked.append(destination)
+        if is_code(relative):
+            picked.append(destination)
         count += 1
         total += size
     if not picked:
-        raise ValueError('No C/C++ files found under src/, include/ or lib/.')
+        raise ValueError('No C/C++ files found under src/, include/, lib/ or custom/.')
     return picked
 
 
 def collect_zip(archive, target):
     picked = []
-    total = 0
+    total = count = 0
     with zipfile.ZipFile(archive) as contents:
         for entry in contents.infolist():
             if entry.is_dir() or not entry.filename or entry.flag_bits & 1:
@@ -113,7 +124,7 @@ def collect_zip(archive, target):
             mode = entry.external_attr >> 16
             if stat.S_ISLNK(mode) or not safe_name(relative):
                 continue
-            if entry.file_size > MAX_SOURCE or total + entry.file_size > MAX_TOTAL or len(picked) >= MAX_FILES:
+            if entry.file_size > MAX_SOURCE or total + entry.file_size > MAX_TOTAL or count >= MAX_FILES:
                 raise ValueError('Robot source exceeds 2500 files, 2 MB per file or 32 MB total.')
             data = contents.read(entry)
             if len(data) != entry.file_size:
@@ -121,10 +132,12 @@ def collect_zip(archive, target):
             destination = target / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(data)
-            picked.append(destination)
+            if is_code(relative):
+                picked.append(destination)
             total += len(data)
+            count += 1
     if not picked:
-        raise ValueError('No C/C++ files found under src/, include/ or lib/.')
+        raise ValueError('No C/C++ files found under src/, include/, lib/ or custom/.')
     return picked
 
 
@@ -181,7 +194,7 @@ def analyse(files, destination, origin, revision):
         libraries.append('HoloLib')
     drive = proposal.get('drivetrain') or {}
     lines = [f'# Robot code audit: {origin}', '', f'Source revision: `{revision}`.' if revision else 'Source: local folder.',
-             f'Saved {len(files)} C/C++ files under `src/`, `include/` and `lib/`.',
+             f'Saved a bounded project snapshot with {len(files)} C/C++ files; build headers and metadata are retained.',
              f'Parsed {len(parsed)} likely control files (at most 80 / 384 KB); bundled libraries are retained, not inferred.',
              'This import only reads source. It does not build or execute repository code.', '',
              '## What was found', '',

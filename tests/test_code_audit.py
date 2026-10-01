@@ -40,6 +40,22 @@ class CodeAuditTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit.import_code(source, destination)
 
+    def test_build_headers_and_metadata_survive_snapshot(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            archive = base / 'repo.zip'
+            with zipfile.ZipFile(archive, 'w') as output:
+                output.writestr('robot-rev/src/main.cpp', '#include "Eigen/Core"')
+                output.writestr('robot-rev/include/Eigen/Core', 'portable header')
+                output.writestr('robot-rev/project.pros', '{"target":"v5"}')
+                output.writestr('robot-rev/src/vendor/firmware/libpros.a', 'ARM binary')
+            source = base / 'source'
+            files = audit.collect_zip(archive, source)
+            self.assertEqual([path.name for path in files], ['main.cpp'])
+            self.assertEqual((source / 'include/Eigen/Core').read_text(), 'portable header')
+            self.assertTrue((source / 'project.pros').is_file())
+            self.assertFalse((source / 'src/vendor/firmware/libpros.a').exists())
+
     def test_archive_does_not_extract_traversal_or_symlinks(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
