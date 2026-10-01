@@ -1,0 +1,62 @@
+#include "vexsim/pros_wire.hpp"
+#include <cerrno>
+#include <csignal>
+#include <cstdlib>
+#include <poll.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <cstring>
+
+namespace {
+pid_t child=-1;
+int input=-1, output=-1;
+void close_child(){
+  if(input>=0){close(input);input=-1;}
+  if(output>=0){close(output);output=-1;}
+  if(child>0){kill(child,SIGKILL);waitpid(child,nullptr,0);child=-1;}
+}
+struct Cleanup{~Cleanup(){close_child();}} cleanup;
+bool transfer(int fd,void* buffer,size_t size,bool reading){
+  auto* cursor=static_cast<unsigned char*>(buffer);
+  while(size){
+    pollfd item{fd,static_cast<short>(reading?POLLIN:POLLOUT),0};
+    if(poll(&item,1,2000)<=0 || !(item.revents&(reading?POLLIN:POLLOUT)))return false;
+    const ssize_t count=reading?read(fd,cursor,size):write(fd,cursor,size);
+    if(count<0&&errno==EINTR)continue;
+    if(count<=0)return false;
+    cursor+=count;size-=static_cast<size_t>(count);
+  }
+  return true;
+}
+}
+extern "C" int vexsim_auton_abi(){return VEXSIM_AUTON_ABI_VERSION;}
+extern "C" int vexsim_auton_reset(const vexsim_auton_state*){
+  close_child();
+  // A team program can exit between polling and writing; never let SIGPIPE end the GUI.
+  signal(SIGPIPE,SIG_IGN);
+  const char* executable=std::getenv("VEXSIM_PROS_EXECUTABLE");
+  if(!executable||access(executable,X_OK)!=0)return -1;
+  int to_child[2],from_child[2];
+  if(pipe(to_child)!=0)return -1;
+  if(pipe(from_child)!=0){close(to_child[0]);close(to_child[1]);return -1;}
+  child=fork();
+  if(child<0){close(to_child[0]);close(to_child[1]);close(from_child[0]);close(from_child[1]);return -1;}
+  if(child==0){
+    dup2(to_child[0],STDIN_FILENO);dup2(from_child[1],STDOUT_FILENO);
+    close(to_child[0]);close(to_child[1]);close(from_child[0]);close(from_child[1]);
+    execl(executable,executable,static_cast<char*>(nullptr));
+    _exit(127);
+  }
+  close(to_child[0]);close(from_child[1]);input=to_child[1];output=from_child[0];
+  return 0;
+}
+extern "C" int vexsim_auton_step(const vexsim_auton_state* state,double dt_s,vexsim_auton_command* command){
+  if(child<=0||!state||!command)return -1;
+  vexsim::pros_wire::Frame frame{};frame.sensors=*state;frame.dt_s=dt_s;
+  if(!transfer(input,&frame,sizeof(frame),false)){close_child();return -1;}
+  vexsim::pros_wire::Reply reply{};
+  if(!transfer(output,&reply,sizeof(reply),true)||reply.tag!=vexsim::pros_wire::magic){close_child();return -1;}
+  if(reply.status==1)*command=reply.command;
+  else close_child();
+  return reply.status;
+}

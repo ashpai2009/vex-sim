@@ -1,20 +1,30 @@
-# PROS desktop compatibility
+# Run PROS autonomous source on a virtual robot
 
-The intended user journey and execution design are in
-[Run a team's own V5 program](TEAM_CODE_RUNTIME.md). The first compatibility
-milestone is an ordinary PROS competition program compiled for the host against
-virtual V5 devices, without editing that program's source.
+`./sim pros-run --headless robots/YOUR_ROBOT/robot.json path/to/your/src/main.cpp`
+compiles the given original PROS C++ source for macOS and calls its
+`initialize()` and `autonomous()` functions. Omit `--headless` for the simulator
+window. Additional `.cpp` files and `-I/path/to/include` flags can follow the
+first source. The simulator profile must map each used smart motor port to its
+wheel or mechanism and give the IMU's port under `sensors.imu`.
 
-The facade must match the PROS functions used by the tested project, including
-motor commands and feedback, IMU, rotations, controller, digital outputs,
-`millis`, `delay`, competition entry points and a deliberately defined subset of
-tasks. All timing follows simulation ticks. Motor outputs feed the existing
-physics model; device reads return simulated sensor values. Missing calls fail
-at build or at runtime with a named diagnostic. Do not silently supply dummy
-sensor values or skip a library's PID/odometry logic.
+This is an **early, limited PROS autonomous path**, not general PROS
+compatibility. Implemented calls: `pros::Motor` open-loop move/voltage, wheel
+position and velocity, tare; `pros::Imu` heading/rotation;
+`pros::millis()` and `pros::delay()`. A neutral master Controller is present for
+code shared between modes, but virtual driver input and `opcontrol()` are not
+implemented. Unsupported APIs fail at compilation or throw an explicit runtime
+error. In particular brake mode, motor groups, tasks, pneumatics, rotation
+sensors, GPS, and LCD are pending. A program must yield using `pros::delay()`;
+one that does not yield for two seconds is stopped. Team code runs in a child
+process, so a crash or hang does not freeze the simulator. Only build and run
+code you trust, because this executes native C++ on your Mac.
 
-A PROS-only facade can also support libraries such as LemLib and EZ-Template when
-their source builds on macOS. VEXcode projects need a separate facade backed by
-the same simulator device layer. The native plug-in described in
-[CUSTOM_AUTONOMOUS_CODE.md](CUSTOM_AUTONOMOUS_CODE.md) remains the working path
-for portable C++ and custom adapters while original-code compatibility is built.
+The run path does not parse or translate autonomous algorithms. Source builds
+against a small host compatibility header; motor output is sent through the
+same simulator wheel and mechanism physics as manual driving, and simulated
+sensor frames return to the team's code. Its current coverage is proven by the
+small fixture in `tests/fixtures/pros_basic.cpp`. It does **not** yet run HoloLib,
+LemLib, EZ-Template, JAR-Template or RW-Template without adapting/expanding
+their SDK calls. LemLib and EZ use PROS, while JAR and RW need a separate VEXcode
+facade. The long-term contract and acceptance criteria are in
+[TEAM_CODE_RUNTIME.md](TEAM_CODE_RUNTIME.md).
