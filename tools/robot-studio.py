@@ -9,6 +9,7 @@ import io
 from email import policy
 from email.parser import BytesParser
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -439,7 +440,22 @@ class Handler(BaseHTTPRequestHandler):
                 environment['ONSHAPE_ACCESS_KEY'] = access
                 environment['ONSHAPE_SECRET_KEY'] = secret
                 command = [sys.executable, str(ROOT / 'tools/import-onshape.py'), str(destination),
-                           '--url', url, '--field', str(ROOT / 'robots/1516X/field.json')]
+                           '--url', url, '--field', str(ROOT / 'robots/1516X/field.json'),
+                           '--robot-name', name]
+                for field_name, option in (('measured_mass', '--mass-kg'),
+                                           ('drive_ratio', '--external-ratio')):
+                    value = field(field_name)
+                    if value:
+                        try:
+                            number = float(value)
+                        except ValueError:
+                            raise ValueError(f'{field_name} must be a number.')
+                        if not math.isfinite(number):
+                            raise ValueError(f'{field_name} must be a finite number.')
+                        lower, upper = (1, 30) if field_name == 'measured_mass' else (0.1, 20)
+                        if not lower <= number <= upper:
+                            raise ValueError(f'{field_name} must be between {lower} and {upper}.')
+                        command += [option, value]
                 programs = [item for item in form.list or [] if item.name == 'program' and item.filename]
                 if len(programs) > 300:
                     raise ValueError('Code upload exceeds 300 files.')

@@ -108,11 +108,17 @@ def main():
         x_result = subprocess.run([sys.executable, str(ROOT / 'tools/import-onshape.py'),
                                    str(root / 'x-robot'), '--fetched', str(root / 'x-fetched'),
                                    '--controls-file', str(root / 'x-controls.json'),
+                                   '--robot-name', 'Team X', '--mass-kg', '7.75',
+                                   '--external-ratio', '1.25',
                                    '--field', str(ROOT / 'robots/1516X/field.json')],
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         assert x_result.returncode == 0, x_result.stdout[-3000:]
         x_profile = json.loads((root / 'x-robot/robot.json').read_text())
         assert x_profile['drivetrain_type'] == 'x_drive'
+        assert x_profile['name'] == 'Team X'
+        assert x_profile['mass_kg'] == 7.75
+        assert x_profile['external_ratio'] == 1.25
+        assert 'Drive motor revolutions per wheel: 1.25' in (root / 'x-robot/IMPORT_REPORT.md').read_text()
         assert {motor['assignment']: motor['port'] for motor in x_profile['motors']
                 if motor['assignment'].startswith('wheel')} == {
                     'wheel0': 11, 'wheel1': 12, 'wheel2': 20, 'wheel3': 19}

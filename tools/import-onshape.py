@@ -26,6 +26,7 @@ after mates-to-bodies and keeps your edits.
 """
 import argparse
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -155,6 +156,10 @@ def main():
     parser.add_argument('--controls-file', type=Path,
                         help='normalized controls JSON when a custom code library cannot be parsed')
     parser.add_argument('--field', type=Path, help='a field.json to drive on (copied into the package)')
+    parser.add_argument('--robot-name', help='display name supplied in Robot Studio')
+    parser.add_argument('--mass-kg', type=float, help='measured whole-robot mass, including battery')
+    parser.add_argument('--external-ratio', type=float,
+                        help='drive motor revolutions per wheel revolution')
     parser.add_argument('--simulator', type=Path, default=ROOT / 'build' / 'vex-sim-headless')
     parser.add_argument('--max-calls', type=int, default=40,
                         help='most Onshape API calls this import may spend (default 40; a robot is usually 8-15)')
@@ -163,6 +168,16 @@ def main():
     parser.add_argument('--rebuild', action='store_true',
                         help='keep assignments.json and setup.json as edited; redo only what follows them')
     args = parser.parse_args()
+    if args.robot_name is not None and (not args.robot_name.strip() or
+                                        len(args.robot_name) > 80 or
+                                        any(ord(c) < 32 for c in args.robot_name)):
+        parser.error('--robot-name must be 1-80 printable characters')
+    if args.mass_kg is not None and (not math.isfinite(args.mass_kg) or
+                                     not 1 <= args.mass_kg <= 30):
+        parser.error('--mass-kg must be between 1 and 30')
+    if args.external_ratio is not None and (not math.isfinite(args.external_ratio) or
+                                           not 0.1 <= args.external_ratio <= 20):
+        parser.error('--external-ratio must be between 0.1 and 20')
     try:
         sources = program_sources(args.program, args.program_root)
         controls_override = checked_controls(args.controls_file) if args.controls_file else None
@@ -215,6 +230,26 @@ def main():
             print(f'\nmates-to-bodies found things it cannot decide; see {package / "IMPORT_REPORT.md"}. '
                   'Fix the CAD and re-import, or edit setup.json / assignments.json and run with --rebuild.')
             return 1
+    if args.robot_name is not None or args.mass_kg is not None or args.external_ratio is not None:
+        setup_file = package / 'setup.json'
+        setup = json.loads(setup_file.read_text())
+        changes = []
+        if args.robot_name is not None:
+            setup['name'] = args.robot_name.strip()
+            changes.append(f'- Display name: {setup["name"]}')
+        if args.mass_kg is not None:
+            setup['mass_kg'] = args.mass_kg
+            changes.append(f'- Measured mass: {args.mass_kg:g} kg')
+        if args.external_ratio is not None:
+            setup.setdefault('drivetrain', {})['external_ratio'] = args.external_ratio
+            changes.append(f'- Drive motor revolutions per wheel: {args.external_ratio:g}')
+        setup_file.write_text(json.dumps(setup, indent=2) + '\n')
+        report_file = package / 'IMPORT_REPORT.md'
+        if report_file.exists():
+            report = report_file.read_text().split('\n## Robot Studio setup\n', 1)[0]
+            report_file.write_text(report.rstrip() + '\n\n## Robot Studio setup\n\n' +
+                                   '\n'.join(changes) + '\n')
+        print('\nRobot Studio setup: ' + '; '.join(line[2:] for line in changes))
     if args.field:
         shutil.copyfile(args.field, package / 'field.json')
 
