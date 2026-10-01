@@ -16,15 +16,14 @@ import subprocess
 import sys
 import tempfile
 import urllib.parse
-import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_SUFFIXES = {'.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx'}
 MAX_ARCHIVE = 32 * 1024 * 1024
 MAX_SOURCE = 2 * 1024 * 1024
-MAX_TOTAL = 8 * 1024 * 1024
-MAX_FILES = 300
+MAX_TOTAL = 32 * 1024 * 1024
+MAX_FILES = 2500
 GITHUB = re.compile(r'https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$')
 
 
@@ -48,15 +47,23 @@ def github_snapshot(url, target):
         raise ValueError('Could not read the public repository HEAD; use a local checkout for private code.')
     revision = result.stdout.split()[0]
     address = f'https://codeload.github.com/{owner}/{repo}/zip/{revision}'
-    request = urllib.request.Request(address, headers={'User-Agent': 'vex-sim-code-audit/1'})
     archive = target / 'snapshot.zip'
-    with urllib.request.urlopen(request, timeout=30) as response, archive.open('wb') as output:
+    # macOS curl uses the system certificate store. Python.org Python may lack
+    # its own CA bundle even while the repository is perfectly reachable.
+    command = ['curl', '--fail', '--location', '--silent', '--show-error',
+               '--proto', '=https', '--proto-redir', '=https', '--max-time', '60', address]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process, archive.open('wb') as output:
         length = 0
-        while chunk := response.read(1 << 20):
+        while chunk := process.stdout.read(1 << 20):
             length += len(chunk)
             if length > MAX_ARCHIVE:
+                process.kill()
+                process.communicate()
                 raise ValueError('Repository archive exceeds the 32 MB import limit.')
             output.write(chunk)
+        error = process.stderr.read().decode(errors='replace').strip()
+        if process.wait() != 0:
+            raise ValueError(f'Could not download the public GitHub archive: {error}')
     return archive, revision
 
 
@@ -79,7 +86,7 @@ def collect(source, target):
             continue
         size = path.stat().st_size
         if size > MAX_SOURCE or total + size > MAX_TOTAL or count >= MAX_FILES:
-            raise ValueError('Robot source exceeds 300 files, 2 MB per file or 8 MB total.')
+            raise ValueError('Robot source exceeds 2500 files, 2 MB per file or 32 MB total.')
         destination = target / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, destination)
@@ -107,7 +114,7 @@ def collect_zip(archive, target):
             if stat.S_ISLNK(mode) or not safe_name(relative):
                 continue
             if entry.file_size > MAX_SOURCE or total + entry.file_size > MAX_TOTAL or len(picked) >= MAX_FILES:
-                raise ValueError('Robot source exceeds 300 files, 2 MB per file or 8 MB total.')
+                raise ValueError('Robot source exceeds 2500 files, 2 MB per file or 32 MB total.')
             data = contents.read(entry)
             if len(data) != entry.file_size:
                 raise ValueError('Repository archive contains an invalid source size.')
@@ -121,11 +128,42 @@ def collect_zip(archive, target):
     return picked
 
 
+def control_sources(files, snapshot):
+    """Keep the regex parser bounded and prioritize team entry points over SDKs."""
+    ranked = []
+    for path in files:
+        relative = path.relative_to(snapshot)
+        parts = [part.lower() for part in relative.parts]
+        name = parts[-1]
+        if any(part in ('eigen', 'pros', 'liblvgl', 'lvgl') for part in parts):
+            continue
+        score = 0
+        if parts[0] == 'src' and len(parts) == 2:
+            score += 100
+        if name in ('main.cpp', 'main.c', 'robot.cpp', 'robot-config.cpp'):
+            score += 90
+        if any(word in name for word in ('opcontrol', 'auton', 'motor', 'drive', 'robot', 'config')):
+            score += 40
+        if parts[0] == 'include' and len(parts) == 2:
+            score += 20
+        if score:
+            ranked.append((-score, str(relative), path))
+    selected, total = [], 0
+    for _, _, path in sorted(ranked):
+        size = path.stat().st_size
+        if len(selected) >= 80 or total + size > 384 * 1024:
+            continue
+        selected.append(path)
+        total += size
+    return selected
+
+
 def analyse(files, destination, origin, revision):
     spec = importlib.util.spec_from_file_location('opcontrol_parser', ROOT / 'tools/parse-opcontrol.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    text = '\n'.join(path.read_text(errors='replace') for path in files)
+    parsed = control_sources(files, destination / 'source')
+    text = '\n'.join(path.read_text(errors='replace') for path in parsed)
     proposal = module.parse(text)
     (destination / 'controls-proposal.json').write_text(json.dumps(proposal, indent=2) + '\n')
     libraries = [name for name, pattern in (
@@ -133,10 +171,18 @@ def analyse(files, destination, origin, revision):
         ('VEXcode', r'\bvex\s*::|["<]vex\.h[">]'), ('EZ-Template', r'\bez\s*::|["<]EZ-Template/'))
                  if re.search(pattern, text, re.I)]
     entry = [str(path.relative_to(destination / 'source')) for path in files
-             if re.search(r'\b(?:void|int)\s+autonomous\s*\(', path.read_text(errors='replace'))]
+             if path.relative_to(destination / 'source').parts[0] == 'src'
+             and path.suffix.lower() in ('.c', '.cc', '.cpp', '.cxx')
+             and not any(part.lower() in ('pros', 'eigen', 'lvgl', 'liblvgl')
+                         for part in path.parts)
+             and re.search(r'\b(?:void|int)\s+autonomous\s*\([^;{}]*\)\s*\{',
+                           path.read_text(errors='replace'))]
+    if any('hololib' in part.lower() for path in files for part in path.parts):
+        libraries.append('HoloLib')
     drive = proposal.get('drivetrain') or {}
     lines = [f'# Robot code audit: {origin}', '', f'Source revision: `{revision}`.' if revision else 'Source: local folder.',
-             f'Examined {len(files)} C/C++ files under `src/`, `include/` and `lib/`.',
+             f'Saved {len(files)} C/C++ files under `src/`, `include/` and `lib/`.',
+             f'Parsed {len(parsed)} likely control files (at most 80 / 384 KB); bundled libraries are retained, not inferred.',
              'This import only reads source. It does not build or execute repository code.', '',
              '## What was found', '',
              f'- Libraries: {", ".join(libraries) if libraries else "none recognized"}',
@@ -147,7 +193,8 @@ def analyse(files, destination, origin, revision):
              '## Review before driving', '',
              'The generated `controls-proposal.json` is unreviewed. Verify ports, motor reversal,',
              'cartridges, external gearing, drivetrain type, mechanism mapping and CAD joints.',
-             'The source parser cannot prove that an inferred binding matches the real robot.', '']
+             'The source parser cannot prove that an inferred binding matches the real robot.',
+             'Read the original files if important declarations live outside the selected control files.', '']
     if proposal['problems']:
         lines += ['Parser questions:', ''] + [f'- {problem}' for problem in proposal['problems']] + ['']
     lines += ['## Run this team’s autonomous code', '',
