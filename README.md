@@ -2,6 +2,8 @@
 
 Native C++20/MuJoCo practice simulator with the 1516X STEP robot, a following third-person camera, articulated lift and claw, and a drawing-based Override field. Physical geometry and motor response are modeled; mass, materials and flexwheel compliance have not been calibrated against the real robot.
 
+**Bring your own robot:** [Add your robot](docs/ADD_YOUR_ROBOT.md) walks through CAD import, `opcontrol()` configuration, driving, sharing and the limits of autonomous code support.
+
 ## Run the latest CAD robot
 
 From this repository:

@@ -1,5 +1,9 @@
 # Robot Studio: add CAD and drive
 
+For a short start-to-finish checklist covering CAD, `opcontrol()`, review, driving and
+sharing, read [Add your robot](ADD_YOUR_ROBOT.md). This page documents Studio's
+individual import paths and their limits.
+
 Double-click `Robot-Studio.command` in Finder or run `./sim studio` on macOS. A fresh clone without the team's private 1516X assets opens Studio when you run `./sim`. Nobody needs to fork the simulator or edit its C++ source to add a robot. Studio stores imported robots under `robots/local/<name>/`, which Git ignores.
 
 ## Local STEP file
