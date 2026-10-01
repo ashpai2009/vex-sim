@@ -68,8 +68,8 @@ For autonomous work, the built-in routine editor is available in the simulator. 
 run **desktop-compiled** controller code, use the versioned
 [native plug-in interface](CUSTOM_AUTONOMOUS_CODE.md) and a small adapter around
 portable parts of your library. It is a separate step from CAD import. The plug-in
-executes native code in the simulator process, so load only code you trust. Direct
-PROS/VEXcode runtime compatibility is [future work](PROS_COMPATIBILITY.md).
+executes native code in the simulator process, so load only code you trust. Original PROS/VEXcode program execution needs a desktop device runtime; see the
+[team-code runtime design](TEAM_CODE_RUNTIME.md) and [PROS compatibility](PROS_COMPATIBILITY.md).
 
 ## More control from the command line
 

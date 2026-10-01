@@ -1,7 +1,20 @@
-# PROS compatibility (future)
+# PROS desktop compatibility
 
-Do not implement a shim in V0. First establish trustworthy mechanics and a stable device interface. A separate desktop library will implement only the PROS APIs used by actual robot code: Motor/MotorGroup, Imu, Rotation, Controller, delay and millis, then competition lifecycle and basic tasks if necessary.
+The intended user journey and execution design are in
+[Run a team's own V5 program](TEAM_CODE_RUNTIME.md). The first compatibility
+milestone is an ordinary PROS competition program compiled for the host against
+virtual V5 devices, without editing that program's source.
 
-Translate V5 units and reversing/braking semantics at this boundary. Simulator time drives delays and sensor updates. Cooperative deterministic scheduling is preferred for repeatable autonomous runs; arbitrary native tasks may need restrictions clearly documented. Keep ground truth separate from simulated device readings.
+The facade must match the PROS functions used by the tested project, including
+motor commands and feedback, IMU, rotations, controller, digital outputs,
+`millis`, `delay`, competition entry points and a deliberately defined subset of
+tasks. All timing follows simulation ticks. Motor outputs feed the existing
+physics model; device reads return simulated sensor values. Missing calls fail
+at build or at runtime with a named diagnostic. Do not silently supply dummy
+sensor values or skip a library's PID/odometry logic.
 
-Compile competition source against either real PROS or the desktop facade with minimal target selection. Prove a small ordinary PROS program first. Then compile ordinary LemLib against the facade and implement missing PROS semantics there; never put LemLib-specific behavior into physics. Unsupported APIs must fail clearly rather than silently return fabricated values.
+A PROS-only facade can also support libraries such as LemLib and EZ-Template when
+their source builds on macOS. VEXcode projects need a separate facade backed by
+the same simulator device layer. The native plug-in described in
+[CUSTOM_AUTONOMOUS_CODE.md](CUSTOM_AUTONOMOUS_CODE.md) remains the working path
+for portable C++ and custom adapters while original-code compatibility is built.
