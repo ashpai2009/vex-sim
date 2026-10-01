@@ -24,6 +24,24 @@ explicitly. The sample adapter is a small, working starting point. Direct PROS o
 VEXcode compilation is still unsupported; the audit reports that boundary instead
 of claiming a repository can run unchanged.
 
+## Edit an autonomous routine in the repository
+
+`routines/native-auton-starter.cpp` is a working C++ source file that you can copy
+into a robot package and edit. It receives simulated sensor state each control tick
+and returns motor commands. No simulator internals need editing. Run your file with:
+
+```sh
+./sim code-run --headless robots/example/robot.json routines/native-auton-starter.cpp
+./sim code-run robots/example/robot.json routines/native-auton-starter.cpp
+```
+
+The first command compiles and checks the route without graphics; the second opens
+the normal Auton Simulator start picker. Substitute your imported robot profile and
+adapter path. Add your own portable `.cpp` sources and `-I` include paths after the
+adapter filename. Building and running native code is an explicit action; the GitHub
+audit itself never executes downloaded sources. The starter demonstrates the API,
+not real PROS/LemLib runtime compatibility.
+
 ## Try the plug-in path
 
 From this repository on a Mac with the simulator dependencies installed:

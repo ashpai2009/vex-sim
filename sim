@@ -20,6 +20,8 @@
 #                      run compiled desktop robot code on a selected robot
 #   ./sim controller   check direct V5 Controller USB input
 #   ./sim code-audit GITHUB_URL DIR   inspect robot code without executing it
+#   ./sim code-run [--headless] PROFILE ADAPTER.cpp [SOURCES/FLAGS...]
+#                      compile your adapter, then run it through simulator physics
 #   ./sim import DIR --url ONSHAPE_LINK --program main.cpp
 #                      import a robot from its mated Onshape assembly and program,
 #                      then prove it drives (see docs/ONSHAPE_IMPORT.md)
@@ -92,6 +94,17 @@ case "$mode" in
     routine="${1:-routines/skills-opener.json}"
     shift || true
     exec ./build/vex-sim-headless "$robot" auton "$routine" "$@"
+    ;;
+  code-run)
+    headless=0
+    if [[ "${1:-}" == "--headless" ]]; then headless=1; shift; fi
+    profile="${1:?usage: ./sim code-run [--headless] PROFILE ADAPTER.cpp [SOURCES/FLAGS...]}"
+    adapter="${2:?usage: ./sim code-run [--headless] PROFILE ADAPTER.cpp [SOURCES/FLAGS...]}"
+    shift 2
+    plugin=build/user-auton.dylib
+    ./tools/build-auton-plugin.sh "$plugin" "$adapter" "$@"
+    if (( headless )); then exec ./build/vex-sim-headless "$profile" auton-plugin "$plugin" 15; fi
+    exec ./build/vex-sim "$profile" "--auton-plugin=$plugin"
     ;;
   auton-plugin)
     profile="${1:?usage: ./sim auton-plugin PROFILE LIBRARY [LIMIT_S]}"
