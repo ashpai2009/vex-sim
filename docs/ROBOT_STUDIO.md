@@ -1,6 +1,6 @@
 # Robot Studio: add CAD and drive
 
-Run `./sim studio` on macOS. A fresh clone without the team's private 1516X assets opens Studio when you run `./sim`. Nobody needs to fork the simulator or edit its C++ source to add a robot. Studio stores imported robots under `robots/local/<name>/`, which Git ignores.
+Double-click `Robot-Studio.command` in Finder or run `./sim studio` on macOS. A fresh clone without the team's private 1516X assets opens Studio when you run `./sim`. Nobody needs to fork the simulator or edit its C++ source to add a robot. Studio stores imported robots under `robots/local/<name>/`, which Git ignores.
 
 ## Local STEP file
 
