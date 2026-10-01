@@ -23,3 +23,15 @@ An assembly with missing or incorrect mates cannot accurately reveal its mechani
 After review, run `./sim bundle robots/local/<name>`. The bundle contains the profile and render meshes needed to drive, while excluding source CAD and team code by default. A teammate can use `./sim install PACKAGE.zip robots/local/<another-name>`. Always inspect licenses and permissions before publishing someone else's CAD or code.
 
 The current Studio is a local browser setup page, not a hosted upload service. A common app can load many robot packages; each team keeps its own geometry and settings. Predictive physics still requires measurements and real-world comparison, especially for mechanisms and game-piece contact.
+
+## Reuse a GitHub code audit with Onshape CAD
+
+In **Bring your robot code**, paste a public GitHub repository and inspect it.
+Robot Studio saves a pinned, bounded source snapshot and an unreviewed controls
+proposal under `robots/local/code-audits/<name>/`. When importing a mated Onshape
+assembly, choose that completed audit in **Or use a saved GitHub code audit**. The
+importer reads the saved source for port and button proposals; it does not fetch
+the repository a second time. Review the generated robot report and correct
+missing motor or mechanism facts before driving. This source selection configures
+the robot; executing autonomous code still uses the explicit desktop plug-in path
+in [Custom autonomous code](CUSTOM_AUTONOMOUS_CODE.md).

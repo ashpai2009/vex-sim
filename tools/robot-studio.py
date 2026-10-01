@@ -78,6 +78,26 @@ def robot_path(identifier):
     return path
 
 
+def code_audits():
+    directory = LOCAL / 'code-audits'
+    if not directory.exists():
+        return []
+    return [{'id': package.name, 'name': package.name}
+            for package in sorted(directory.iterdir())
+            if package.is_dir() and re.fullmatch(r'[a-z0-9-]{1,40}', package.name)
+            and (package / 'CODE_AUDIT.md').is_file()
+            and (package / 'source').is_dir()]
+
+
+def audited_source(identifier):
+    if not re.fullmatch(r'[a-z0-9-]{1,40}', identifier or ''):
+        raise ValueError('Choose a completed GitHub code audit.')
+    source = LOCAL / 'code-audits' / identifier / 'source'
+    if not source.is_dir() or not (source.parent / 'CODE_AUDIT.md').is_file():
+        raise ValueError('The selected GitHub code audit is not ready.')
+    return source
+
+
 def project_name(filename):
     """Keep only sources inside src/include/lib; never trust browser path strings."""
     parts = PurePosixPath(str(filename).replace('\\', '/')).parts
@@ -364,6 +384,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if request.path == '/api/robots':
                 self.send(200, {'robots': installed()})
+            elif request.path == '/api/code-audits':
+                self.send(200, {'audits': code_audits()})
             elif request.path == '/api/status':
                 self.send(200, JOBS.status(query.get('id', [''])[0]))
             elif request.path == '/api/report':
@@ -498,6 +520,11 @@ class Handler(BaseHTTPRequestHandler):
                     total += copy_upload(item, target, MAX_CODE - total)
                 if programs:
                     command += ['--program-root', str(temporary / 'project')]
+                code_audit = field('code_audit')
+                if code_audit:
+                    if programs:
+                        raise ValueError('Choose either a code folder upload or a saved GitHub audit.')
+                    command += ['--program-root', str(audited_source(code_audit))]
                 controls = [item for item in form.list or [] if item.name == 'controls' and item.filename]
                 if controls:
                     if len(controls) != 1 or Path(controls[0].filename).suffix.lower() != '.json':
@@ -520,8 +547,8 @@ class Handler(BaseHTTPRequestHandler):
                                if not (value == '--controls-file' or
                                        (index > 0 and command[index - 1] == '--controls-file'))]
                     command += ['--controls-file', str(target)]
-                if not programs and not controls and not manual:
-                    raise ValueError('Upload robot code, a controls JSON, or use manual controller setup.')
+                if not programs and not code_audit and not controls and not manual:
+                    raise ValueError('Upload robot code, select a GitHub audit, provide controls JSON, or use manual setup.')
             fallback = None
             if source == 'onshape':
                 candidate = LOCAL / (destination.name + '-quick')

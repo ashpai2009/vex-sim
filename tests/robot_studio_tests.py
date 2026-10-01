@@ -174,6 +174,14 @@ def main():
             assert status['state'] == 'ready', status['log'][-1800:]
             assert 'Code audit is ready to review.' in status['log']
             assert 'src/main.cpp' in (code_destination / 'CODE_AUDIT.md').read_text()
+            assert studio.code_audits() == [{'id': 'team', 'name': 'team'}]
+            assert studio.audited_source('team') == code_destination / 'source'
+            for bad in ('../team', 'missing'):
+                try:
+                    studio.audited_source(bad)
+                    raise AssertionError('unreviewed code audit was accepted')
+                except ValueError:
+                    pass
         finally:
             studio.LOCAL = previous
     print('PASS: no-code controller setup drives mated tank and X-drive robots')
