@@ -19,6 +19,7 @@
 #   ./sim auton-plugin PROFILE LIBRARY [LIMIT_S]
 #                      run compiled desktop robot code on a selected robot
 #   ./sim controller   check direct V5 Controller USB input
+#   ./sim code-audit GITHUB_URL DIR   inspect robot code without executing it
 #   ./sim import DIR --url ONSHAPE_LINK --program main.cpp
 #                      import a robot from its mated Onshape assembly and program,
 #                      then prove it drives (see docs/ONSHAPE_IMPORT.md)
@@ -58,6 +59,7 @@ if [[ "$mode" == --* ]]; then set -- "$mode" "$@"; mode=run; fi
 if [[ "$mode" == run && $# -eq 0 && ! -d robots/1516X/local-assets ]]; then mode=studio; fi
 if [[ "$mode" == bundle ]]; then exec python3 tools/robot-package.py bundle "$@"; fi
 if [[ "$mode" == install ]]; then exec python3 tools/robot-package.py install "$@"; fi
+if [[ "$mode" == code-audit ]]; then exec python3 tools/audit-code-repo.py "$@"; fi
 
 # The tracked 1516X profile references a private CAD render pack. Tell someone
 # using a fresh clone what is missing before downloading or building anything.

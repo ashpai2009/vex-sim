@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Offline source-import checks: no network, compiler or robot code execution."""
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import zipfile
+
+TOOL = Path(__file__).resolve().parents[1] / 'tools/audit-code-repo.py'
+spec = importlib.util.spec_from_file_location('code_audit', TOOL)
+audit = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(audit)
+
+
+class CodeAuditTests(unittest.TestCase):
+    def test_github_url_is_constrained(self):
+        self.assertEqual(audit.github_identity('https://github.com/Team/Robot.git'), ('Team', 'Robot'))
+        for bad in ('http://github.com/A/B', 'https://github.com/A/B?token=x',
+                    'https://github.com/A/B/tree/main', 'https://user:secret@github.com/A/B',
+                    'https://github.com.evil.example/A/B'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                audit.github_identity(bad)
+
+    def test_local_import_proposes_controls_without_running_code(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            source = base / 'team'
+            (source / 'src').mkdir(parents=True)
+            (source / 'src/main.cpp').write_text(
+                'pros::Motor left(1, pros::E_MOTOR_GEARSET_18);\n'
+                'pros::Motor right(2, pros::E_MOTOR_GEARSET_18);\n'
+                'void autonomous() { for (;;) { /* never execute this */ } }\n'
+                'void opcontrol() { master.get_analog(ANALOG_LEFT_Y); }\n')
+            destination = audit.import_code(source, base / 'result')
+            proposal = json.loads((destination / 'controls-proposal.json').read_text())
+            self.assertEqual(len(proposal['motors']), 2)
+            self.assertIn('src/main.cpp', (destination / 'CODE_AUDIT.md').read_text())
+            self.assertTrue((destination / 'source/src/main.cpp').exists())
+            with self.assertRaises(ValueError):
+                audit.import_code(source, destination)
+
+    def test_archive_does_not_extract_traversal_or_symlinks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            archive = base / 'repo.zip'
+            with zipfile.ZipFile(archive, 'w') as output:
+                output.writestr('robot-rev/src/main.cpp', 'void autonomous() {}')
+                output.writestr('robot-rev/src/../../escape.cpp', 'bad')
+                output.writestr('robot-rev/src/huge.cpp', 'x' * (audit.MAX_SOURCE + 1))
+            with self.assertRaises(ValueError):
+                audit.collect_zip(archive, base / 'source')
+            self.assertFalse((base / 'escape.cpp').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

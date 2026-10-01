@@ -5,6 +5,24 @@ portable JSON sequence. A desktop plug-in runs C++ control code that you compile
 for macOS. Both paths send commands to the same simulated drivetrain, motors,
 mechanisms and game objects; neither moves the robot by teleporting it.
 
+## Start from a GitHub robot project
+
+```sh
+./sim code-audit https://github.com/OWNER/ROBOT robots/local/my-code-audit
+```
+
+This pins a public repository to the HEAD commit it read, copies a bounded source
+snapshot and writes `CODE_AUDIT.md` plus an **unreviewed**
+`controls-proposal.json`. You can give a local project folder in place of the
+URL, including a private repository you already cloned. The audit finds candidate
+motor ports, controller bindings, drivetrain declarations, library references and
+`autonomous()` entry points. It does not compile or run any imported code.
+Review the proposal against your CAD profile. To execute autonomous, adapt the
+portable control logic to the plug-in interface below and build that adapter
+explicitly. The sample adapter is a small, working starting point. Direct PROS or
+VEXcode compilation is still unsupported; the audit reports that boundary instead
+of claiming a repository can run unchanged.
+
 ## Try the plug-in path
 
 From this repository on a Mac with the simulator dependencies installed:
