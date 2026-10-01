@@ -30,19 +30,20 @@ inline constexpr auto msec=timeUnits::msec, seconds=timeUnits::sec, sec=timeUnit
 enum class brakeType { coast, brake, hold };
 inline constexpr auto coast=brakeType::coast, brake=brakeType::brake, hold=brakeType::hold;
 enum class distanceUnits { mm, cm, inches };
-inline constexpr auto mm=distanceUnits::mm;
+inline constexpr auto mm=distanceUnits::mm, inches=distanceUnits::inches;
 enum class ledState { off, on };
 enum class color { black, green, red };
 inline constexpr auto black=color::black, green=color::green, red=color::red;
 inline constexpr int PORT1=1,PORT2=2,PORT3=3,PORT4=4,PORT5=5,PORT6=6,PORT7=7,
   PORT8=8,PORT9=9,PORT10=10,PORT11=11,PORT12=12,PORT13=13,PORT14=14,
-  PORT15=15,PORT16=16,PORT17=17,PORT18=18,PORT19=19,PORT20=20,PORT21=21;
+  PORT15=15,PORT16=16,PORT17=17,PORT18=18,PORT19=19,PORT20=20,PORT21=21,PORT22=22;
 inline void wait(double duration,timeUnits units){
   if(!std::isfinite(duration)||duration<0)throw std::runtime_error("invalid VEXcode wait duration");
   pros::delay(static_cast<unsigned>(std::lround(duration*(units==timeUnits::sec?1000.:1.))));
 }
 class motor {
  public:
+  motor(int port,bool reversed):motor(port,ratio18_1,reversed){}
   motor(int port,gearSetting gear=ratio18_1,bool reversed=false)
     :device_(static_cast<std::int8_t>(reversed?-port:port),static_cast<pros::MotorGears>(static_cast<int>(gear))),
      max_rpm_(static_cast<int>(gear)){}
@@ -101,18 +102,31 @@ class inertial {
  public:
   explicit inertial(int port):device_(static_cast<std::uint8_t>(port)){}
   double rotation(rotationUnits units=degrees) const {
-    const double value=device_.get_rotation();return units==rotationUnits::deg?value:value/360.;
+    const double value=device_.get_rotation()+offset_degrees_;return units==rotationUnits::deg?value:value/360.;
   }
   double heading(rotationUnits units=degrees) const {
-    const double value=device_.get_heading();return units==rotationUnits::deg?value:value/360.;
+    const double value=std::fmod(std::fmod(device_.get_heading()+offset_degrees_,360.)+360.,360.);
+    return units==rotationUnits::deg?value:value/360.;
+  }
+  void setRotation(double rotation,rotationUnits units=degrees){
+    offset_degrees_=(units==rotationUnits::deg?rotation:rotation*360.)-device_.get_rotation();
   }
   void calibrate(){throw std::runtime_error("VEXcode inertial calibration is not supported yet");}
   bool isCalibrating() const {return false;}
- private:pros::Imu device_;
+ private:pros::Imu device_;double offset_degrees_{};
 };
 class rotation {
  public:explicit rotation(int,bool=false){}
   double position(rotationUnits=degrees) const {throw std::runtime_error("VEXcode rotation sensor is not mapped yet");}
+};
+class triport {
+ public:explicit triport(int port):port_(port){if(port!=PORT22)throw std::runtime_error("VEXcode triport expander must use PORT22");}
+  struct ports {int operator[](int index) const {return index;}} Port;
+ private:int port_;
+};
+class encoder {
+ public:explicit encoder(int){}
+  double position(rotationUnits=degrees) const {throw std::runtime_error("VEXcode encoder is not mapped yet");}
 };
 class distance {
  public:explicit distance(int){}
@@ -136,7 +150,11 @@ class brain {
     void setPenColor(color){}
     void drawLine(double,double,double,double){}
     bool pressing() const {return false;}
-    template<class... Values> void printAt(int,int,const char* format,Values... values){std::fprintf(stderr,format,values...);std::fputc('\n',stderr);}
+    template<class... Values> void printAt(int,int,const char* format,Values... values){
+      if constexpr(sizeof...(values)==0)std::fputs(format,stderr);
+      else std::fprintf(stderr,format,values...);
+      std::fputc('\n',stderr);
+    }
     template<class Value> void print(Value value){std::fprintf(stderr,"%g\n",double(value));}
   } Screen;
   struct battery {int capacity() const {return 100;}} Battery;
@@ -159,7 +177,11 @@ class competition {
   void drivercontrol(void(*callback)()){driver_=callback;}
  private:void(*autonomous_)(){};void(*driver_)(){};
 };
-class task {public:static void sleep(unsigned ms){pros::delay(ms);}};
+class task {
+ public:task()=default;
+  template<class Function> explicit task(Function){throw std::runtime_error("VEXcode tasks are not supported yet");}
+  static void sleep(unsigned ms){pros::delay(ms);}
+};
 class thread {
  public:template<class Function> explicit thread(Function){throw std::runtime_error("VEXcode threads are not supported yet");}
   void interrupt(){throw std::runtime_error("VEXcode threads are not supported yet");}

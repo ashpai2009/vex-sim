@@ -26,3 +26,19 @@ The VEXcode and PROS facades share one virtual device/physics bridge but have
 separate SDK headers. Their profiles still need reviewed port assignments,
 wheel geometry, cartridges and CAD joints. See the runtime
 [acceptance plan](TEAM_CODE_RUNTIME.md) and [PROS coverage](PROS_COMPATIBILITY.md).
+
+## Public template audit
+
+The original JAR-Template source at
+[`0e8c9ce`](https://github.com/JacksonAreaRobotics/JAR-Template/commit/0e8c9ce388fe9fd6bb40ea05c36d9eb71ea2df88)
+and RW-Template source at
+[`1110923`](https://github.com/richardbwang/RW-Template/commit/11109230b35b1dadb4fac59a8710bbe38b2412ef)
+both compile for macOS against this facade without changing those snapshots.
+That checks the C++ API surface, not autonomous behavior. JAR's public project
+has empty drive motor groups and placeholder ports; it cannot move until a
+team configures them and supplies a matching robot profile. RW's default
+`redGoalRush()` calls background threads, distance and optical sensors, and
+digital outputs that this facade explicitly rejects. Neither template's
+default autonomous has passed a physics route. The next acceptance test is a
+configured JAR or RW project with a matching robot profile, using original
+motion code and simulated sensor feedback.
