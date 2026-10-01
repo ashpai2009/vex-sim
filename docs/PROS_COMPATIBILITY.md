@@ -4,7 +4,9 @@
 compiles the original PROS project source for macOS and calls its
 `initialize()` and `autonomous()` functions. Omit `--headless` for the simulator
 window. A project folder must contain `project.pros`; the builder gathers C++ sources
-under `src/` and `lib/` plus headers under `include/`. You can instead pass
+under `src/` and `lib/` plus headers under `include/` and nested library
+include folders. Bundled ARM PROS SDK headers are replaced only in a temporary
+copy, leaving the team repository intact. You can instead pass
 individual `.cpp` files and `-I/path/to/include` flags. For a public GitHub repository, first run `./sim code-audit GITHUB_URL DIR`
 and pass `DIR/source` as the project folder. The audit pins a commit and saves
 the source; build and run is a separate, explicit action. Private teams can

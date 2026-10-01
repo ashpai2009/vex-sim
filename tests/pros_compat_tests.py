@@ -18,7 +18,10 @@ with tempfile.TemporaryDirectory(prefix='vexsim-pros-') as directory:
     project = work / 'team-repo'
     (project / 'src').mkdir(parents=True)
     (project / 'project.pros').write_text('TARGET=V5\n')
-    (project / 'src/main.cpp').write_bytes(source.read_bytes())
+    (project / 'src/main.cpp').write_text('#include \"main.h\"\n' + source.read_text())
+    (project / 'include').mkdir()
+    (project / 'include/main.h').write_text('#include \"api.h\"\n')
+    (project / 'include/api.h').write_text('#error Original ARM PROS SDK was included\n')
     subprocess.run([sys.executable, str(root / 'tools/build-pros-program.py'),
                     str(profile), str(project), '--output', str(team)], check=True)
     subprocess.run([str(root / 'tools/build-auton-plugin.sh'), str(bridge),

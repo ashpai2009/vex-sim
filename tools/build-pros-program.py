@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
+import shutil
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,7 +16,8 @@ def main():
     parser.add_argument('profile', type=Path)
     parser.add_argument('sources', nargs='+', help='Original .cpp source files followed by optional -I/-D flags')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/pros-team-program')
-    args = parser.parse_args()
+    args, extra = parser.parse_known_args()
+    args.sources.extend(extra)
     profile = json.loads(args.profile.read_text())
     ports = [''] * 22
     wheels = [-1] * 22
@@ -46,21 +49,40 @@ def main():
                       + f'inline constexpr int imu_port={imu_port};\n' + '}\n')
     sources = []
     options = []
+    temporary_projects = []
     for item in args.sources:
         path = Path(item)
         if path.is_dir():
             if not (path / 'project.pros').exists():
                 parser.error(f'{path} has no project.pros; this command runs PROS projects. VEXcode/JAR/RW projects need the separate native adapter path.')
-            found = [p for folder in ('src', 'lib') for p in (path / folder).rglob('*')
+            # A PROS project includes its ARM SDK under include/pros and api.h.
+            # Mirror team source into a temporary host tree, omitting those two
+            # files so quoted includes resolve to the simulator facade. The
+            # original checkout and audited snapshot are never edited.
+            temporary = tempfile.TemporaryDirectory(prefix='vexsim-pros-', dir=output.parent)
+            temporary_projects.append(temporary)
+            mirror = Path(temporary.name)
+            for folder in ('src', 'lib', 'include'):
+                origin = path / folder
+                if origin.is_dir():
+                    def ignored(directory, names):
+                        if Path(directory) == origin and folder == 'include':
+                            return {'pros', 'api.h'} & set(names)
+                        return {name for name in names if (Path(directory) / name).is_symlink()}
+                    shutil.copytree(origin, mirror / folder, ignore=ignored)
+                    options.append('-I' + str(mirror / folder))
+            nested_includes = [p for folder in ('src', 'lib') for p in (mirror / folder).rglob('include')
+                               if p.is_dir()]
+            if len(nested_includes) > 40:
+                parser.error(f'{path} has too many nested include directories')
+            options.extend('-I' + str(p) for p in sorted(nested_includes))
+            found = [p for folder in ('src', 'lib') for p in (mirror / folder).rglob('*')
                      if p.is_file() and p.suffix.lower() in ('.cpp', '.cc', '.cxx')]
             if not found:
                 parser.error(f'{path} has no C++ sources in src/ or lib/')
             if len(found) > 200:
                 parser.error(f'{path} has more than 200 C++ sources; specify needed files explicitly')
             sources.extend(map(str, sorted(found)))
-            for folder in ('include', 'src', 'lib'):
-                if (path / folder).is_dir():
-                    options.append('-I' + str(path / folder))
         elif item.endswith(('.cpp', '.cc', '.cxx')):
             if not path.is_file():
                 parser.error(f'source does not exist: {item}')
@@ -76,7 +98,11 @@ def main():
                '-I' + str(ROOT / 'include'), '-I' + str(output.parent),
                str(ROOT / 'tools/pros-runtime.cpp'), *sources, *options, '-o', str(output)]
     print('Compiling original PROS source into', output, flush=True)
-    return subprocess.call(command)
+    try:
+        return subprocess.call(command)
+    finally:
+        for temporary in temporary_projects:
+            temporary.cleanup()
 
 if __name__ == '__main__':
     sys.exit(main())
