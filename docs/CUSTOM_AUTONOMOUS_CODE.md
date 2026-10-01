@@ -2,7 +2,8 @@
 
 The simulator has two autonomous paths. The built-in routine editor writes a
 portable JSON sequence. A desktop plug-in runs C++ control code that you compile
-for macOS. Both paths send commands to the same simulated drivetrain, motors,
+for macOS. A limited [PROS source path](PROS_COMPATIBILITY.md) now compiles
+original `autonomous()` code for supported virtual devices. Both paths send commands to the same simulated drivetrain, motors,
 mechanisms and game objects; neither moves the robot by teleporting it.
 
 ## Start from a GitHub robot project
@@ -18,11 +19,12 @@ snapshot and writes `CODE_AUDIT.md` plus an **unreviewed**
 URL, including a private repository you already cloned. The audit finds candidate
 motor ports, controller bindings, drivetrain declarations, library references and
 `autonomous()` entry points. It does not compile or run any imported code.
-Review the proposal against your CAD profile. To execute autonomous, adapt the
-portable control logic to the plug-in interface below and build that adapter
-explicitly. The sample adapter is a small, working starting point. Direct PROS or
-VEXcode compilation is still unsupported; the audit reports that boundary instead
-of claiming a repository can run unchanged.
+Review the proposal against your CAD profile. For a PROS project, try the
+original source with `./sim pros-run --headless PROFILE AUDIT_DIR/source` as
+described in [PROS compatibility](PROS_COMPATIBILITY.md). For VEXcode or other
+projects, adapt the portable control logic to the plug-in interface below and
+build that adapter explicitly. The sample adapter is a small, working starting point. The PROS subset does not yet cover
+HoloLib, LemLib or EZ in full; original VEXcode compilation remains unsupported.
 
 ## Edit an autonomous routine in the repository
 

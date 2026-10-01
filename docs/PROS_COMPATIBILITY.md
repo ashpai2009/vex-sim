@@ -34,3 +34,14 @@ LemLib, EZ-Template, JAR-Template or RW-Template without adapting/expanding
 their SDK calls. LemLib and EZ use PROS, while JAR and RW need a separate VEXcode
 facade. The long-term contract and acceptance criteria are in
 [TEAM_CODE_RUNTIME.md](TEAM_CODE_RUNTIME.md).
+
+## 1516X HoloLib compatibility audit
+
+The public HoloLib snapshot at revision `d553e7a606591b7014afae6d09c96f6e7bad61ef`
+was checked against this facade. Its original `autonomous()` is not runnable yet:
+it uses Distance sensors, PROS tasks and mutexes, LCD calls, ADI digital outputs,
+and motor velocity/brake/encoder APIs outside this first subset. The snapshot's
+`src/main.cpp` also declares a rear-right drive port of `-17`, while the
+tracked 1516X simulator profile assigns that wheel to port `19`; confirm the
+current robot wiring before using this program as a simulation reference.
+The compile failure is reported rather than substituting a scripted route.

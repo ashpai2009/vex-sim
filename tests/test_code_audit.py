@@ -35,7 +35,9 @@ class CodeAuditTests(unittest.TestCase):
             destination = audit.import_code(source, base / 'result')
             proposal = json.loads((destination / 'controls-proposal.json').read_text())
             self.assertEqual(len(proposal['motors']), 2)
-            self.assertIn('src/main.cpp', (destination / 'CODE_AUDIT.md').read_text())
+            report = (destination / 'CODE_AUDIT.md').read_text()
+            self.assertIn('src/main.cpp', report)
+            self.assertIn('native adapter path', report)
             self.assertTrue((destination / 'source/src/main.cpp').exists())
             with self.assertRaises(ValueError):
                 audit.import_code(source, destination)
@@ -54,6 +56,8 @@ class CodeAuditTests(unittest.TestCase):
             self.assertEqual([path.name for path in files], ['main.cpp'])
             self.assertEqual((source / 'include/Eigen/Core').read_text(), 'portable header')
             self.assertTrue((source / 'project.pros').is_file())
+            audit.analyse(files, base, 'archive fixture', '')
+            self.assertIn('./sim pros-run --headless', (base / 'CODE_AUDIT.md').read_text())
             self.assertFalse((source / 'src/vendor/firmware/libpros.a').exists())
 
     def test_archive_does_not_extract_traversal_or_symlinks(self):

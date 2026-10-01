@@ -25,8 +25,11 @@ same device and physics path. All library state is reset between runs.
   The proposal is explicitly unreviewed and **does not execute** code.
 - `./sim code-run PROFILE ADAPTER.cpp` compiles and runs a user-authored desktop
   plug-in. `--headless` proves the same adapter through the physics engine.
-- The plug-in is not a PROS or VEXcode runtime. Original programs using those
-  APIs, including LemLib, EZ-Template, JAR and RW, do **not** run unchanged yet.
+- A first limited PROS host facade can run original `autonomous()` source using
+  motors, wheel encoders, IMU and simulated timing via `./sim pros-run`. It is
+  tested with a small competition program, not yet with HoloLib, LemLib or EZ.
+  VEXcode/JAR/RW still need a separate device facade; their native adapter
+  route remains available.
 
 A parser is useful for setup and diagnostics; it cannot discover the behavior of
 arbitrary C++ or replace the runtime and linker that its library expects. The

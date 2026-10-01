@@ -211,17 +211,29 @@ def analyse(files, destination, origin, revision):
     if proposal['problems']:
         lines += ['Parser questions:', ''] + [f'- {problem}' for problem in proposal['problems']] + ['']
     lines += ['## Run this team’s autonomous code', '',
-              'An arbitrary PROS/VEXcode project cannot execute unchanged on macOS: its device',
-              'runtime and libraries are not present. The simulator has a tested desktop C ABI.',
-              'Adapt the portable controller logic to `include/vexsim/auton_plugin.h`, then run:', '',
-              '```sh', './sim build',
-              './tools/build-auton-plugin.sh build/team-auton.dylib PATH/TO/adapter.cpp -Ipath/to/team/include',
-              './sim auton-plugin robots/YOUR_ROBOT/robot.json build/team-auton.dylib 15', '```', '',
-              'A graphical run is `./sim drive robots/YOUR_ROBOT --auton-plugin=build/team-auton.dylib`.',
-              'See `docs/CUSTOM_AUTONOMOUS_CODE.md` and the working adapter in',
-              '`tests/fixtures/sample_auton_plugin.cpp`. Native plug-ins run with your Mac user',
-              'permissions; build and load only code you trust. The simulator never compiles or',
-              'executes a GitHub checkout merely because it was imported.', '']
+              'Source audit never compiles or executes downloaded code. Build and Run is a separate action.', '']
+    if (destination / 'source/project.pros').is_file():
+        lines += ['This is a PROS project. The simulator now has a limited virtual-PROS',
+                  'autonomous path. To try the original source against your reviewed robot profile:', '',
+                  '```sh', './sim pros-run --headless robots/YOUR_ROBOT/robot.json ' + str(destination / 'source'),
+                  './sim pros-run robots/YOUR_ROBOT/robot.json ' + str(destination / 'source'),
+                  '```', '',
+                  'The first command tests without graphics; the second opens the simulator.',
+                  'PROS device coverage is currently limited; HoloLib, LemLib and EZ-Template may',
+                  'fail to build until their called APIs are implemented. Read the named compiler',
+                  'error rather than assuming a parsed control map makes a library runnable.',
+                  'See `docs/PROS_COMPATIBILITY.md` for the exact supported calls.', '']
+    else:
+        lines += ['This repository has no `project.pros`, so the virtual-PROS command does',
+                  'not apply. VEXcode/JAR/RW projects need a separate VEXcode device layer.',
+                  'Portable C++ controllers can use the tested native adapter path:', '',
+                  '```sh', './sim code-run --headless robots/YOUR_ROBOT/robot.json PATH/TO/adapter.cpp',
+                  '```', '',
+                  'See `docs/CUSTOM_AUTONOMOUS_CODE.md` and the working adapter in',
+                  '`tests/fixtures/sample_auton_plugin.cpp`.', '']
+    lines += ['Building team code runs native C++ with your Mac user permissions; only run',
+              'source you trust. The simulator never executes a GitHub checkout merely',
+              'because it was audited.', '']
     (destination / 'CODE_AUDIT.md').write_text('\n'.join(lines))
     return proposal
 
