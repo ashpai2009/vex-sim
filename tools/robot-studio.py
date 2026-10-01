@@ -112,7 +112,8 @@ def copy_upload(item, target, cap):
     return size
 
 
-def manual_controls(left_text, right_text, cartridge, mechanisms_text):
+def manual_controls(left_text, right_text, cartridge, mechanisms_text,
+                    layout='tank', x_ports=None):
     """Normalize user-facing port/button fields for the existing Onshape importer."""
     def ports(text):
         try:
@@ -125,10 +126,21 @@ def manual_controls(left_text, right_text, cartridge, mechanisms_text):
 
     if cartridge not in ('red', 'green', 'blue'):
         raise ValueError('Choose a red, green or blue drive cartridge.')
-    motors = [
-        {'name': 'left_drive', 'ports': ports(left_text), 'cartridge': cartridge, 'drive_side': 'left'},
-        {'name': 'right_drive', 'ports': ports(right_text), 'cartridge': cartridge, 'drive_side': 'right'},
-    ]
+    if layout == 'tank':
+        motors = [
+            {'name': 'left_drive', 'ports': ports(left_text), 'cartridge': cartridge, 'drive_side': 'left'},
+            {'name': 'right_drive', 'ports': ports(right_text), 'cartridge': cartridge, 'drive_side': 'right'},
+        ]
+    elif layout == 'x_drive':
+        x_ports = x_ports or {}
+        motors = [{'name': 'drive_' + role, 'ports': ports(str(x_ports.get(role, ''))),
+                   'cartridge': cartridge, 'drive_side': 'left' if 'left' in role else 'right',
+                   'wheel': role}
+                  for role in ('front_left', 'front_right', 'rear_left', 'rear_right')]
+        if any(len(motor['ports']) != 1 for motor in motors):
+            raise ValueError('Each X-drive wheel needs exactly one motor port.')
+    else:
+        raise ValueError('Choose tank or X-drive.')
     try:
         mechanisms = json.loads(mechanisms_text or '[]')
     except ValueError:
@@ -137,7 +149,7 @@ def manual_controls(left_text, right_text, cartridge, mechanisms_text):
         raise ValueError('Use at most 16 mechanism motor groups.')
     buttons = {'a', 'b', 'x', 'y', 'l1', 'l2', 'r1', 'r2', 'up', 'down', 'left', 'right'}
     bindings = []
-    names = {'left_drive', 'right_drive'}
+    names = {motor['name'] for motor in motors}
     for item in mechanisms:
         if not isinstance(item, dict):
             raise ValueError('Each mechanism needs a name, ports, cartridge and buttons.')
@@ -420,7 +432,10 @@ class Handler(BaseHTTPRequestHandler):
                 manual = field('manual') == 'yes'
                 if manual:
                     mapping = manual_controls(field('left_ports'), field('right_ports'),
-                                              field('drive_cartridge'), field('mechanisms'))
+                                              field('drive_cartridge'), field('mechanisms'),
+                                              field('manual_drive'),
+                                              {role: field('x_' + role) for role in
+                                               ('front_left', 'front_right', 'rear_left', 'rear_right')})
                     target = temporary / 'manual-controls.json'
                     target.write_text(json.dumps(mapping, indent=2) + '\n')
                     # Explicit manual settings override inferred code mappings.

@@ -643,6 +643,38 @@ def euler_xyz(matrix):
     return [math.degrees(a), math.degrees(b_angle), math.degrees(c)]
 
 
+
+def x_drive_port_order(drive_pool, report):
+    """Keep explicit wheel-to-port wiring instead of silently sorting port numbers."""
+    roles = {'front_left': 0, 'front_right': 1, 'rear_left': 2,
+             'rear_right': 3, 'back_left': 2, 'back_right': 3}
+    explicit = [motor for motor in drive_pool if motor.get('wheel') is not None]
+    ports = [port for motor in drive_pool for port in motor['ports']]
+    if not explicit:
+        report.provisional.append('drivetrain.port_to_wheel')
+        report.notes.append('X-drive ports were assigned to wheels in numeric order; '
+                            "state each motor's wheel in controls.json to verify wiring")
+        return list(enumerate(sorted(ports)[:4]))
+    if len(explicit) != len(drive_pool):
+        report.problems.append('some X-drive motors name a wheel and others do not; '
+                               'label all four front_left/front_right/rear_left/rear_right')
+    ordered = {}
+    for motor in explicit:
+        role = motor.get('wheel')
+        index = roles.get(role)
+        if index is None or len(motor['ports']) != 1:
+            report.problems.append(f'X-drive motor {motor["name"]} needs one port and a '
+                                   'front_left/front_right/rear_left/rear_right wheel')
+            continue
+        if index in ordered:
+            report.problems.append(f'two X-drive motors claim {role}')
+        ordered[index] = motor['ports'][0]
+    if len(ordered) != 4:
+        report.problems.append('X-drive wiring must name all four wheel positions')
+        return list(enumerate(sorted(ports)[:4]))
+    report.notes.append('X-drive ports assigned to wheel positions explicitly by the team')
+    return sorted(ordered.items())
+
 def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm, wheel_offset_z=0.,
                    layout='x_drive', assembly=None):
     """The body tree, the motors wired to it, the bindings that reach it, and where
@@ -942,7 +974,7 @@ def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm, w
             b.problems.append(f'drive motor(s) {unsided} are on neither side; set drivetrain.left_motors '
                               'and right_motors in the setup form')
     else:
-        for index, port in enumerate(sorted(drive_ports)[:4]):
+        for index, port in x_drive_port_order(drive_pool, b):
             source = port_motor.get(port, {})
             motors.append({'name': f'drive{index}', 'assignment': f'wheel{index}', 'port': abs(port),
                            'reversed': False,

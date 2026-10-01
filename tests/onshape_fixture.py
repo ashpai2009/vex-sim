@@ -362,7 +362,7 @@ void usercontrol(void) {
 '''
 
 
-def fourbar_robot(out, geometry='gltf'):
+def fourbar_robot(out, geometry='gltf', x_drive=False):
     """Four wheels, a motor on each, and a parallelogram four-bar arm: a closed loop."""
     d = Document()
     X = (1., 0., 0.)
@@ -375,7 +375,12 @@ def fourbar_robot(out, geometry='gltf'):
         for y in (.11, -.11):
             wheel = d.part('4" Omni-Directional Wheel (276-3526)', (x, y, .0508), (.025, .1016, .1016), .15,
                            colour=(60, 60, 60), part_id='omni4')
-            d.mate('REVOLUTE', f'{side} wheel', rails[0 if x < 0 else 1], wheel, (x, y, .0508), X)
+            # Opposite diagonal bearings make a four-wheel X-drive. Wheel order in
+            # the assembly is intentionally unrelated to the smart port order.
+            axle = ((1., 1. if x * y < 0 else -1., 0.) if x_drive else X)
+            axle = tuple(value / math.sqrt(2) for value in axle) if x_drive else axle
+            d.mate('REVOLUTE', f'{side} wheel', rails[0 if x < 0 else 1], wheel,
+                   (x, y, .0508), axle)
             motor = d.part(MOTOR_GREEN, (x + (.05 if x < 0 else -.05), y, .0508), (.05, .06, .06), .155,
                            colour=(30, 30, 30), part_id='motor')
             d.mate('FASTENED', 'Fastened', base, motor, d.positions[motor])

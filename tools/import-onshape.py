@@ -96,6 +96,11 @@ def checked_controls(path):
             raise ValueError('each controls motor needs a name and V5 smart ports 1-21')
         if motor.get('cartridge') not in ('red', 'green', 'blue'):
             raise ValueError(f'motor {motor["name"]} needs cartridge red, green or blue')
+        if motor.get('wheel') is not None and motor['wheel'] not in (
+                'front_left', 'front_right', 'rear_left', 'rear_right', 'back_left', 'back_right'):
+            raise ValueError(f'motor {motor["name"]} names an unknown drive wheel')
+        if motor.get('wheel') is not None and len(motor['ports']) != 1:
+            raise ValueError(f'motor {motor["name"]} needs one port for its drive wheel')
     for binding in data['bindings']:
         if not isinstance(binding, dict) or not all(k in binding for k in ('motor', 'button', 'direction')):
             raise ValueError('each controls binding needs motor, button and direction')

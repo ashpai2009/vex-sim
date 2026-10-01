@@ -33,6 +33,32 @@ def main():
         {'name': 'intake', 'ports': '9', 'cartridge': 'blue', 'positive': 'y', 'negative': 'b'},
     ]
     mapping = studio.manual_controls('1,2,3', '4,5,6', 'blue', json.dumps(mechanics))
+    x_mapping = studio.manual_controls('', '', 'green', json.dumps([
+        {'name': 'arm', 'ports': '5', 'cartridge': 'red',
+         'positive': 'r1', 'negative': 'r2'}
+    ]), layout='x_drive', x_ports={'front_left': '11', 'front_right': '12',
+                                  'rear_left': '20', 'rear_right': '19'})
+    assert [motor['ports'][0] for motor in x_mapping['motors'][:4]] == [11, 12, 20, 19]
+    assert [motor['wheel'] for motor in x_mapping['motors'][:4]] == [
+        'front_left', 'front_right', 'rear_left', 'rear_right']
+    x_mapping['pistons'] = [{'name': 'Clamp', 'port': 'A'}]
+    x_mapping['piston_bindings'] = [{'piston': 'Clamp', 'button': 'a',
+                                    'action': 'toggle', 'on_press': True}]
+    try:
+        studio.manual_controls('', '', 'green', '[]', layout='x_drive',
+                               x_ports={'front_left': '11', 'front_right': '11',
+                                        'rear_left': '20', 'rear_right': '19'})
+        raise AssertionError('duplicate X-drive port accepted')
+    except ValueError:
+        pass
+    try:
+        studio.manual_controls('', '', 'green', json.dumps([
+            {'name': 'drive_front_left', 'ports': '5', 'cartridge': 'red', 'positive': 'r1'}
+        ]), layout='x_drive', x_ports={'front_left': '11', 'front_right': '12',
+                                      'rear_left': '20', 'rear_right': '19'})
+        raise AssertionError('mechanism reused a drive motor name')
+    except ValueError:
+        pass
     try:
         studio.manual_controls('1,2,3', '3,4,5', 'blue', '[]')
         raise AssertionError('duplicate port accepted')
@@ -67,6 +93,21 @@ def main():
         assert len([motor for motor in profile['motors']
                     if motor['assignment'].startswith('wheel')]) == 6
         assert len(profile['controls']['actions']) >= 6
+        # The mated X-drive and the no-code form must agree about wheel wiring,
+        # even when the port numbers have a different numerical order.
+        onshape_fixture.fourbar_robot(root / 'x-fetched', x_drive=True)
+        (root / 'x-controls.json').write_text(json.dumps(x_mapping))
+        x_result = subprocess.run([sys.executable, str(ROOT / 'tools/import-onshape.py'),
+                                   str(root / 'x-robot'), '--fetched', str(root / 'x-fetched'),
+                                   '--controls-file', str(root / 'x-controls.json'),
+                                   '--field', str(ROOT / 'robots/1516X/field.json')],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        assert x_result.returncode == 0, x_result.stdout[-3000:]
+        x_profile = json.loads((root / 'x-robot/robot.json').read_text())
+        assert x_profile['drivetrain_type'] == 'x_drive'
+        assert {motor['assignment']: motor['port'] for motor in x_profile['motors']
+                if motor['assignment'].startswith('wheel')} == {
+                    'wheel0': 11, 'wheel1': 12, 'wheel2': 20, 'wheel3': 19}
         # A bad control program must still yield a clearly provisional robot
         # from the fetched CAD, while keeping the failed assembly for review.
         empty = root / 'empty.cpp'
@@ -100,7 +141,7 @@ def main():
             assert 'rigid quick-drive' in status['log']
         finally:
             studio.LOCAL = previous
-    print('PASS: no-code controller setup drives a mated tank and its mechanisms')
+    print('PASS: no-code controller setup drives mated tank and X-drive robots')
 
 
 if __name__ == '__main__':
