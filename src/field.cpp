@@ -84,6 +84,9 @@ void Field::validate() const {
     for(const auto& c : {piece.top_color,piece.bottom_color})
       if(c!="red"&&c!="blue"&&c!="yellow")throw std::runtime_error("pin half color must be red, blue or yellow");
     if (piece.position_m[2] < 0) throw std::runtime_error("a game piece cannot start below the floor");
+    if(piece.preload&&(piece.type!="pin"||!piece.match_load||piece.top_color!="yellow"||
+        (piece.alliance!="red"&&piece.alliance!="blue")||piece.bottom_color!=piece.alliance))
+      throw std::runtime_error("a Preload must be a reserved alliance Pin with yellow facing up");
   }
   for (const auto& s : structures) {
     if (s.name.empty() || s.name.size() > 40) throw std::runtime_error("structure needs a name of 1..40 characters");
@@ -163,6 +166,7 @@ Field load_field(const std::filesystem::path& path) {
       PieceInstance piece;
       piece.type = entry.at("type").get<std::string>();
       piece.match_load = entry.value("match_load",false);
+      piece.preload = entry.value("preload",false);
       piece.alliance = entry.value("alliance", std::string{});
       piece.position_m = read3(entry, "position_m", {});
       piece.heading_deg = entry.value("heading_deg", 0.);
@@ -229,6 +233,7 @@ Field override_skills_field(Field field) {
   std::vector<PieceInstance> pieces;pieces.reserve(field.pieces.size());
   int red_pins=0,blue_pins=0,cups=0;
   for(auto piece:field.pieces){
+    if(piece.preload)continue; // Skills gets a fresh single Preload after conversion.
     if(piece.match_load){
       bool keep=false;
       if(piece.type=="cup")keep=cups++<7;
@@ -246,6 +251,18 @@ Field override_skills_field(Field field) {
   }
   field.pieces=std::move(pieces);
   return field;
+}
+void add_override_preloads(Field& field) {
+  if(field.game!="Override"||!field.find_type("pin"))return;
+  for(const char* alliance:{"red","blue"}){
+    if(std::any_of(field.pieces.begin(),field.pieces.end(),[&](const PieceInstance& piece){
+        return piece.preload&&piece.alliance==alliance;}))continue;
+    PieceInstance pin;
+    pin.type="pin";pin.alliance=alliance;pin.match_load=true;pin.preload=true;
+    pin.top_color="yellow";pin.bottom_color=alliance;
+    field.pieces.push_back(std::move(pin));
+  }
+  field.validate();
 }
 std::string field_assets(const Field& field) {
   if(field.game=="Override")return override_assets();

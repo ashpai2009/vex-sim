@@ -299,6 +299,40 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
   }
   reset();
 }
+bool Simulation::select_preload(const std::string& alliance) {
+  if(alliance!="red"&&alliance!="blue")throw std::runtime_error("Preload alliance must be red or blue");
+  if(ticks_!=0||grip_site_<0||claw_body_<0)return false;
+  const bool available=std::any_of(config_.field.pieces.begin(),config_.field.pieces.end(),
+    [&](const PieceInstance& piece){return piece.preload&&piece.alliance==alliance;});
+  if(!available)return false;
+  preload_alliance_=alliance;
+  seat_preload();
+  return true;
+}
+void Simulation::seat_preload() {
+  if(preload_alliance_.empty()||grip_site_<0)return;
+  mj_forward(model_.get(),data_.get());
+  int chosen=-1;
+  for(size_t i=0;i<config_.field.pieces.size();++i){
+    const auto& piece=config_.field.pieces[i];if(!piece.preload)continue;
+    piece_active_[i]=false;
+    for(int a=0;a<7;++a)data_->qpos[piece_qpos_[i]+a]=model_->qpos0[piece_qpos_[i]+a];
+    for(int a=0;a<6;++a)data_->qvel[piece_dof_[i]+a]=0;
+    if(piece.alliance==preload_alliance_)chosen=static_cast<int>(i);
+  }
+  if(chosen<0)return;
+  held_[0]={};held_[0].index=chosen;
+  held_[1]={};ejecting_={-1,-1};
+  const int q=piece_qpos_[chosen];
+  const auto* grip=data_->site_xpos+3*grip_site_;
+  for(int a=0;a<3;++a)data_->qpos[q+a]=grip[a];
+  data_->qpos[q+3]=1;for(int a=4;a<7;++a)data_->qpos[q+a]=0;
+  mju_negQuat(held_[0].relative_quat.data(),data_->xquat+4*claw_body_);
+  piece_active_[chosen]=true;
+  data_->userdata[1]=piece_body_[chosen]+1;data_->userdata[2]=0;
+  mechanisms_.held=1;mechanisms_.held_pin=true;mechanisms_.held_cup=false;
+  mj_forward(model_.get(),data_.get());
+}
 void Simulation::place_robot(double x_m, double y_m, double heading_deg) {
   if(!std::isfinite(x_m)||!std::isfinite(y_m)||!std::isfinite(heading_deg))
     throw std::runtime_error("start pose must be finite");
@@ -335,6 +369,7 @@ void Simulation::place_robot(double x_m, double y_m, double heading_deg) {
   odometry_state_.vx_m_s=odometry_state_.vy_m_s=odometry_state_.error_m=0;
   true_rotation_deg_=imu_reading_deg_=imu_sampled_deg_=0;
   mj_forward(model_.get(),data_.get());
+  if(!preload_alliance_.empty()&&ticks_==0)seat_preload();
   tare_encoders();
 }
 std::string Simulation::start_contact_violation() const {
@@ -383,6 +418,7 @@ void Simulation::reset() {
   std::fill(loader_target_.begin(),loader_target_.end(),0);
   if(thread_pool_ && !data_->threadpool)mju_bindThreadPool(data_.get(),thread_pool_.get());
   mj_forward(model_.get(), data_.get());
+  seat_preload();
 }
 void Simulation::apply_contacts() {
   auto* m = model_.get(); auto* d = data_.get();
@@ -1208,7 +1244,7 @@ int Simulation::match_stock(int loader,bool cup) const {
   int count=0;
   for(size_t i=0;i<piece_active_.size();++i)if(!piece_active_[i]){
     const auto& p=config_.field.pieces[i];
-    if(p.alliance==alliance && p.type==(cup?"cup":"pin"))++count;
+    if(!p.preload&&p.alliance==alliance && p.type==(cup?"cup":"pin"))++count;
   }
   return count;
 }
@@ -1278,7 +1314,7 @@ bool Simulation::introduce_match_load(int loader,bool cup,bool flipped){
   const auto* mouth=data_->xpos+3*loader_body_[loader];
   for(size_t i=0;i<piece_active_.size();++i)if(!piece_active_[i]){
     const auto& p=config_.field.pieces[i];
-    if(p.alliance!=alliance || p.type!=(cup?"cup":"pin"))continue;
+    if(p.preload||p.alliance!=alliance || p.type!=(cup?"cup":"pin"))continue;
     const auto* type=config_.field.find_type(p.type);
     const double z=mouth[2]+.365+type->height_m/2+.01;
     // Keep a new Match Load out while another object occupies the open throat or

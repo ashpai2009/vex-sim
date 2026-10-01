@@ -156,6 +156,9 @@ class Simulation {
   int held_piece() const { return held_[0].index>=0?held_[0].index:held_[1].index; }
   int held_pin() const { return held_[0].index; }
   int held_cup() const { return held_[1].index; }
+  // Select and seat the alliance-colored Pin with its yellow end upward. Returns
+  // false for robots without a built-in claw or a prepared Preload slot.
+  bool select_preload(const std::string& alliance);
   // Places the robot on the field, as a driver setting it down before a match
   // does: position in field metres and heading in degrees, counter-clockwise from
   // +X like `start_heading_deg`. Velocities are zeroed and the mechanisms keep
@@ -192,6 +195,8 @@ class Simulation {
   std::vector<int> goal_body_;
   std::vector<double> goal_top_m_;
   std::vector<int> piece_body_, piece_qpos_, piece_dof_;
+  std::string preload_alliance_;
+  void seat_preload();
   struct NestedPair { int cup, pin, equality; };
   std::vector<NestedPair> nested_pairs_;
   // Indices into nested_pairs_ that are reserved nested match-load stock rather

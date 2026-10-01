@@ -129,6 +129,10 @@ if(BUILD_TESTING)
   add_test(NAME start-placement COMMAND start-placement-tests
     "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json"
     "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json")
+  add_executable(preload-tests tests/preload_tests.cpp)
+  target_link_libraries(preload-tests PRIVATE vexsim_core)
+  add_test(NAME preload COMMAND preload-tests
+    "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json")
   add_test(NAME auton-example COMMAND vex-sim-headless "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json" auton "${CMAKE_CURRENT_SOURCE_DIR}/routines/skills-opener.json")
   add_test(NAME auton-start-pose COMMAND vex-sim-headless "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json" auton "${CMAKE_CURRENT_SOURCE_DIR}/routines/start-pose.json")
   add_executable(driver-tests tests/driver_tests.cpp)

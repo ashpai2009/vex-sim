@@ -332,6 +332,7 @@ struct App {
       notice_until=glfwGetTime()+4;return;
     }
     start_quadrant=quadrant;
+    sim.select_preload(quadrant==vexsim::StartQuadrant::R1||quadrant==vexsim::StartQuadrant::R2?"red":"blue");
     start_wall=quadrant==vexsim::StartQuadrant::R1?vexsim::StartWall::West:
       quadrant==vexsim::StartQuadrant::R2?vexsim::StartWall::South:
       quadrant==vexsim::StartQuadrant::B1?vexsim::StartWall::East:vexsim::StartWall::North;
@@ -362,6 +363,9 @@ struct App {
     if(mode_rebuild_requested){mode_start_pending=true;return;}
     try{
       const auto pose=selected_start();
+      sim.reset();
+      sim.select_preload(start_quadrant==vexsim::StartQuadrant::R1||
+        start_quadrant==vexsim::StartQuadrant::R2?"red":"blue");
       const auto previous=sim.state();
       sim.place_robot(pose.x_m,pose.y_m,pose.heading_deg);
       const auto conflict=sim.start_contact_violation();
@@ -798,11 +802,18 @@ int main(int argc,char** argv){
     if(smoke_plugin&&auton_plugin_path.empty())throw std::runtime_error("--smoke-plugin needs --auton-plugin=LIBRARY");
     auto config=vexsim::load_config(argv[1]);
     config.shadow_map_size=high_quality?2048:1024;
+    if(config.has_field&&config.claw.enabled)
+      vexsim::add_override_preloads(config.field);
     // Keep the practice field intact. The startup picker can switch between it
     // and the actual RSC4 Skills inventory without changing the robot profile.
     const auto practice_config=config;
-    if(skills_mode&&config.has_field)config.field=vexsim::override_skills_field(std::move(config.field));
-    vexsim::Simulation sim(std::move(config));App a(sim,v5_port);Resources r;a.lighting=fast_lighting?0:high_quality?2:1;a.low_latency=!overlap_render;if(station_view)a.driver_view();a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
+    if(skills_mode&&config.has_field){
+      config.field=vexsim::override_skills_field(std::move(config.field));
+      if(config.claw.enabled)vexsim::add_override_preloads(config.field);
+    }
+    vexsim::Simulation sim(std::move(config));
+    sim.select_preload(skills_mode?sim.config().field.skills_alliance:"red");
+    App a(sim,v5_port);Resources r;a.lighting=fast_lighting?0:high_quality?2:1;a.low_latency=!overlap_render;if(station_view)a.driver_view();a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
     a.auton_draft_file=std::filesystem::current_path()/"routines/draft-auton.json";
     a.ready_screen=(!smoke||smoke_menu)&&audit_dir.empty()&&!sim.config().cad_preview;
     if(a.ready_screen)a.paused=true;
@@ -1079,8 +1090,13 @@ int main(int argc,char** argv){
           // current session usable. App and DriverInput reference `sim` itself;
           // moving a new Simulation into it keeps those references valid.
           auto selected=practice_config;
-          if(a.skills)selected.field=vexsim::override_skills_field(std::move(selected.field));
+          if(a.skills){
+            selected.field=vexsim::override_skills_field(std::move(selected.field));
+            if(selected.claw.enabled)vexsim::add_override_preloads(selected.field);
+          }
           vexsim::Simulation replacement(std::move(selected));
+          replacement.select_preload(a.skills?replacement.config().field.skills_alliance:
+            (a.start_quadrant==vexsim::StartQuadrant::R1||a.start_quadrant==vexsim::StartQuadrant::R2?"red":"blue"));
           mjr_freeContext(&r.context);mjv_freeScene(&r.scene);
           sim=std::move(replacement);
           mjv_makeScene(sim.model(),&r.scene,5000);

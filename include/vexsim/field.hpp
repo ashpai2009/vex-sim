@@ -28,6 +28,7 @@ struct PieceInstance {
   std::array<double,3> position_m{};
   double heading_deg{}, roll_deg{};
   std::string top_color{"blue"}, bottom_color{"yellow"};
+  bool preload{}; // Reserved for a Robot's one starting Pin, never Loader stock.
 };
 struct Structure {
   std::string name, shape{"box"};
@@ -74,6 +75,9 @@ struct Field {
 Field load_field(const std::filesystem::path& path);
 // V5RC Override v2.0 RSC4 setup: empty Goals and the reduced Skills reserve.
 Field override_skills_field(Field field);
+// Add one red/yellow and one blue/yellow start option. Both park outside the
+// field until Simulation selects the alliance's single held Preload.
+void add_override_preloads(Field& field);
 // Initially coaxial Cup+Pin placements; each piece still has its own free joint.
 std::vector<std::array<int,2>> upright_cup_pin_pairs(const Field& field);
 // Reserve stock for the Loaders' nested Cup+Pin load, which dispenses a Pin already
