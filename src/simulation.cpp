@@ -1408,19 +1408,11 @@ void Simulation::update_odometry() {
     encoder_previous_rad_[i] = position;
   }
   double local_x = 0, local_y = 0, turn = 0;
-  if (config_.drivetrain_type == "x_drive" && travel.size() == 4) {
-    // The team's X-drive kinematics matrix, wheel order front-left, front-right,
-    // rear-left, rear-right: strafe differences one way, forward the sum.
-    const double diagonal = std::sqrt(.5);          // sin and cos of the 45 degree mount.
-    local_x = (travel[0] - travel[1] - travel[2] + travel[3]) / (4 * diagonal);
-    local_y = (travel[0] + travel[1] + travel[2] + travel[3]) / (4 * diagonal);
-    const double radius = (config_.width_m + config_.length_m) / 2;
-    turn = (travel[0] - travel[1] + travel[2] - travel[3]) / (4 * diagonal * radius);
-  } else {
-    // Any other layout: least squares on each wheel's rolling equation
-    // travel = d . (v + w x r). A tank base cannot observe sideways motion, so it
-    // solves for forward and turn only, which is what tracking-wheel-free tank
-    // odometry does.
+  {
+    // Solve from the actual imported wheel positions and drive axes. A fixed
+    // 45-degree matrix gives incorrect heading and strafe estimates for any
+    // other X-drive geometry. A tank base cannot observe sideways motion, so
+    // it solves only for forward travel and turn.
     const bool tank = config_.drivetrain_type == "tank";
     const int n = tank ? 2 : 3;
     double normal[3][3]{}, rhs[3]{};

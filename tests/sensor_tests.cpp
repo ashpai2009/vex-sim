@@ -145,6 +145,44 @@ int main(int argc, char** argv) {
       auto& forward = s.odometry;
       require(std::abs(forward.y_m) > std::abs(forward.x_m), "driving forward moves the estimate forward");
     });
+    test("X-drive odometry uses the imported wheel geometry", [&] {
+      auto config=base;
+      config.odometry.enabled=true;config.odometry.use_imu_heading=false;
+      config.odometry.update_hz=1/config.timestep_s;
+      // Deliberately asymmetric positions and non-45-degree drive axes. The
+      // old four-wheel shortcut treated these as the standard square X-drive.
+      config.wheels[0]={-.14,.18,38,-1};
+      config.wheels[1]={.16,.15,137,-1};
+      config.wheels[2]={-.15,-.13,132,-1};
+      config.wheels[3]={.13,-.17,52,-1};
+      Simulation sim(config);
+      const double sideways=.04,forward=.07,yaw=.10;
+      for(size_t i=0;i<config.wheels.size();++i){
+        const auto& w=config.wheels[i];
+        const double dx=std::cos(radians(w.drive_angle_deg));
+        const double dy=std::sin(radians(w.drive_angle_deg));
+        const double travel=dx*sideways+dy*forward+(w.x_m*dy-w.y_m*dx)*yaw;
+        const int joint=mj_name2id(sim.model(),mjOBJ_JOINT,("hinge"+std::to_string(i)).c_str());
+        sim.render_data()->qpos[sim.model()->jnt_qposadr[joint]]=travel/config.wheel_radius_m;
+      }
+      mj_forward(sim.model(),sim.render_data());sim.step({});
+      const auto s=sim.state();
+      const double cosine=std::cos(yaw),sine=std::sin(yaw);
+      require(std::abs(s.odometry.x_m-(sideways*cosine-forward*sine))<.002&&
+              std::abs(s.odometry.y_m-(sideways*sine+forward*cosine))<.002,
+              "asymmetric wheel travel was decoded with the wrong X-drive geometry");
+      require(std::abs(std::remainder(s.odometry.heading_deg+yaw*180/pi,360.))<.5,
+              "wheel-only X-drive heading has the wrong sign or lever arm");
+    });
+    test("wheel-only X-drive odometry follows a physical point turn", [&] {
+      auto config=base;config.odometry.enabled=true;config.odometry.use_imu_heading=false;
+      Simulation sim(config);for(int i=0;i<250;++i)sim.step({});
+      spin(sim,.6,.55);spin(sim,0,.15);
+      const auto s=sim.state();
+      const double error=std::remainder(s.odometry.heading_deg+s.heading_rad*180/pi,360.);
+      require(std::abs(s.heading_rad)>.3,"the robot did not turn far enough to test wheel odometry");
+      require(std::abs(error)<15,"wheel-only X-drive heading diverged from the physical turn");
+    });
     test("odometry drifts when the wheels slip", [&] {
       // Traction is what makes odometry true. Remove it and the estimate keeps
       // counting wheel turns the robot never converted into motion.
