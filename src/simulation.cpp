@@ -1488,14 +1488,16 @@ void Simulation::update_imu() {
   // A V5 heading runs clockwise from the field's forward axis, the opposite sense
   // to the simulator's counterclockwise maths heading, so the delta is negated.
   true_rotation_deg_ -= delta * 180 / pi;
+  // A face-down IMU senses the same rotation with the opposite sign.
+  const double mount = imu.mounted_upside_down ? -1 : 1;
   const double elapsed = static_cast<double>(ticks_) * config_.timestep_s;
   if (elapsed < imu.calibrate_s) {
     imu_state_ = {0, 0, 0, true};
-    imu_reading_deg_ = true_rotation_deg_;   // Calibration zeroes the reference.
+    imu_reading_deg_ = mount * true_rotation_deg_;   // Calibration zeroes the reference.
     return;
   }
   // Drift is a constant bias on rate, which is what a real IMU mostly suffers.
-  imu_reading_deg_ = true_rotation_deg_ + imu.drift_deg_per_s * (elapsed - imu.calibrate_s);
+  imu_reading_deg_ = mount * true_rotation_deg_ + imu.drift_deg_per_s * (elapsed - imu.calibrate_s);
   const auto period = static_cast<std::uint64_t>(
     std::max<long long>(1, std::llround(1 / (imu.update_hz * config_.timestep_s))));
   if (imu_ticks_ % period == 0) {
@@ -1512,7 +1514,7 @@ void Simulation::update_imu() {
   }
   ++imu_ticks_;
   const double wrapped = std::fmod(std::fmod(imu_sampled_deg_, 360.0) + 360.0, 360.0);
-  imu_state_ = {imu_sampled_deg_, wrapped, -yaw_rate * 180 / pi, false};
+  imu_state_ = {imu_sampled_deg_, wrapped, -mount * yaw_rate * 180 / pi, false};
 }
 void Simulation::update_odometry() {
   const auto& odometry = config_.odometry;
@@ -1567,7 +1569,8 @@ void Simulation::update_odometry() {
   }
   if (odometry.use_imu_heading && config_.imu.enabled) {
     // Their EKF lets the IMU dominate heading, so the estimate inherits its drift.
-    odometry_heading_deg_ = imu_state_.rotation_deg;
+    // The estimate stays clockwise-positive whichever way up the IMU is mounted.
+    odometry_heading_deg_ = (config_.imu.mounted_upside_down ? -1 : 1) * imu_state_.rotation_deg;
   } else {
     odometry_heading_deg_ -= turn * 180 / pi;     // Clockwise, like a V5 heading.
   }

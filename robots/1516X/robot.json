@@ -98,7 +98,8 @@
   "width_m": 0.409688,
   "length_m": 0.443816,
   "height_m": 0.468516,
-  "mass_kg": 8.0,
+  "_mass": "Owner-reported weight of the holonomic robot that ran this HoloLib code: 14.2 lb (6.44 kg) total, 2026-10-02. The split between chassis, lift carriage and claw is still provisional.",
+  "mass_kg": 6.44,
   "keep_upright": true,
   "_upright_note": "Owner-requested practice constraint: suppress roll/pitch and wall climbing. Disable keep_upright for unconstrained balance experiments; this is not measured anti-tip physics.",
   "com_offset_m": [
@@ -963,6 +964,7 @@
   "brake": true,
   "provisional": [
     "mass_kg",
+    "imu.mounted_upside_down",
     "com_offset_m",
     "wheel_mass_kg",
     "efficiency",
@@ -2723,7 +2725,9 @@
       "noise_deg": 0.0,
       "drift_deg_per_s": 0.0,
       "calibrate_s": 0.0,
-      "seed": 1
+      "seed": 1,
+      "mounted_upside_down": true,
+      "_mounted_upside_down": "Inferred, not yet confirmed by the owner: HoloLib main.cpp sets thetaOutputScale = -1 (\"flip PID turn output\"), which only turns toward the target if the robot's IMU heading increases counterclockwise, as a face-down V5 IMU reads. With a face-up IMU the sim turned turnToHeading(60) the wrong way round (0 to -180 to +78)."
     },
     "odometry": {
       "enabled": true,

@@ -131,13 +131,26 @@ compiles unchanged and its original `autonomous()` runs to completion on
 confirmed rear-right drive port 17 (the code's `-17`) on 2026-10-01; the
 profile used 19 from another branch before that.
 
-A per-step trace (instrumented scratch copy; the repository is not edited)
-shows HoloLib's odometry agreeing with the simulator's true pose to about 1 cm
-and 2° at the end. Translations reach their targets inside the code's 1.5 in
-exit range. Headings do not: `turnToHeading(60)` ends at 78° on its 1.3 s
-timeout and both `moveToPose(..., 75)` calls end 40-95° away. Gains tuned on
-the real robot overshooting here points at the provisional mass, inertia and
-friction, but this has **not** been compared with the real robot yet. Two
+The heading errors earlier runs showed (`turnToHeading(60)` ending at 78°,
+`moveToPose(..., 75)` ending 40-95° off) were not overshoot. A per-step trace
+showed the turn going the wrong way round: 0° to -180°, wrapping, and timing
+out at 78°. HoloLib's `main.cpp` sets `thetaOutputScale = -1` ("flip PID turn
+output"), which turns toward the target only when the IMU heading increases
+counterclockwise, as a face-down V5 IMU reads. The profile now sets
+`sensors.imu.mounted_upside_down` (inferred from the code, **not yet confirmed
+by the owner**) and the mass to the owner-reported 14.2 lb (6.44 kg). With
+both, `autonomous()` finishes in 5.49 s, deterministically:
+
+| Move | End pose (HoloLib odometry, in, deg) |
+| --- | --- |
+| `moveToPoint(0, 5)` | 0.0, 3.5, 0.1 (inside the 1.5 in early exit) |
+| `turnToHeading(60)` | 58.4° after 0.48 s (2.5° early exit) |
+| `moveToPoint(11, 9)` | 9.6, 8.7, 71.6 |
+| `moveToPose(20, 13, 75)` | 18.8, 12.0, 83.5 (timeout 1.8 s) |
+| `moveToPose(5, 5, 75)` | 6.7, 4.7, 73.2 |
+
+This is the code's own closed loop converging; it has **not** been compared
+with the real robot's poses yet. Two
 profile/code disagreements also need the team's answer: the auton asks the claw
 for 120° while the profile's claw travel is 100° (-90 to +10), so the
 simulated claw stalls at its stop; and the code's measured lift spool radius is

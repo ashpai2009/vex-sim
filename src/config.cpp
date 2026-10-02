@@ -701,7 +701,7 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
       "control_period_s","controls","drive_friction","drive_keys","drivetrain_type","efficiency",
       "external_ratio","field_file","field_side_m","free_speed_rpm","gravity_m_s2","height_m",
       "input_scale","keep_upright","length_m","mass_kg","max_torque_nm","mechanism_keys",
-      "mechanisms","model_cache","motors","name","nominal_voltage_v","physics_threads",
+      "mechanisms","model_cache","motors","name","nominal_voltage_v","physics","physics_threads",
       "provisional","reflected_inertia_kg_m2","resistance_speed_m_s","roller_friction",
       "roller_slip_speed_m_s","rollers","rolling_resistance","schema_version","sensors",
       "sleep_tolerance","slip_speed_m_s","stall_torque_nm","start_heading_deg","start_x_m",
@@ -717,6 +717,17 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
     if (!j.at("schema_version").is_number_integer() || j.at("schema_version").get<int>() != 1)
       throw std::runtime_error("unsupported schema_version; expected integer 1");
     Config c;
+    c.physics=j.value("physics",c.physics);
+    if(c.physics!="detailed"&&c.physics!="standard")throw std::runtime_error("physics must be \"detailed\" or \"standard\"");
+    const bool standard=c.physics=="standard";
+    // Standard physics owns these: one shared value for every robot, so no
+    // profile can quietly tune them. Setting one is an error, not an override.
+    if(standard)for(const char* key:{"bearing_drag_nm_per_rad_s","collision_friction","drive_friction","efficiency",
+        "max_torque_nm","nominal_voltage_v","reflected_inertia_kg_m2","resistance_speed_m_s","roller_friction",
+        "roller_slip_speed_m_s","rolling_resistance","slip_speed_m_s","stall_torque_nm","supply_voltage_v",
+        "wheel_axial_inertia_kg_m2","wheel_radial_inertia_kg_m2","timestep_s","control_period_s","contact_time_s",
+        "gravity_m_s2"})
+      if(j.contains(key))throw std::runtime_error(std::string("physics \"standard\" fixes ")+key+"; remove it from the profile");
     c.drivetrain_type = j.at("drivetrain_type").get<std::string>();
     if (c.drivetrain_type != "x_drive" && c.drivetrain_type != "tank")
       throw std::runtime_error("drivetrain_type must be x_drive or tank");
@@ -740,9 +751,12 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
     }
     if (c.name.empty() || c.name.size() > 80) throw std::runtime_error("name must contain 1..80 characters");
 #define GET(key) c.key = j.at(#key).get<double>()
+// Under standard physics a key that is not a property of the robot itself takes
+// the shared default; constants rejected above are filled in after parsing.
+#define OPT(key,fallback) c.key = standard ? j.value(#key,double(fallback)) : j.at(#key).get<double>()
     GET(mass_kg); GET(width_m); GET(length_m); GET(height_m); GET(wheel_radius_m); GET(wheel_width_m);
-    GET(wheel_mass_kg); GET(wheel_axial_inertia_kg_m2); GET(wheel_radial_inertia_kg_m2);
-    GET(reflected_inertia_kg_m2);
+    OPT(wheel_mass_kg,.12);
+    if(!standard){GET(wheel_axial_inertia_kg_m2); GET(wheel_radial_inertia_kg_m2); GET(reflected_inertia_kg_m2);}
     if(j.contains("physics_threads")&&!j.at("physics_threads").is_number_integer())throw std::runtime_error("physics_threads must be an integer");
     c.physics_threads=j.value("physics_threads",1);
     if(j.contains("model_cache")&&!j.at("model_cache").is_boolean())throw std::runtime_error("model_cache must be a boolean");
@@ -750,15 +764,27 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
     c.keep_upright=j.value("keep_upright",false);
     if(j.contains("sleep_tolerance")&&!j.at("sleep_tolerance").is_number())throw std::runtime_error("sleep_tolerance must be a number");
     c.sleep_tolerance=j.value("sleep_tolerance",c.sleep_tolerance);
-    GET(wheel_offset_z_m); GET(timestep_s); GET(control_period_s); GET(contact_time_s); GET(gravity_m_s2);
-    GET(field_side_m); GET(wall_height_m); GET(wall_thickness_m); GET(collision_friction);
-    GET(nominal_voltage_v); GET(supply_voltage_v); GET(free_speed_rpm); GET(stall_torque_nm);
-    GET(max_torque_nm); GET(external_ratio); GET(efficiency); GET(bearing_drag_nm_per_rad_s);
-    GET(drive_friction); GET(roller_friction); GET(slip_speed_m_s); GET(roller_slip_speed_m_s);
-    GET(rolling_resistance); GET(resistance_speed_m_s);
-    GET(start_x_m); GET(start_y_m); GET(start_z_m); GET(start_heading_deg); GET(input_scale);
+    GET(wheel_offset_z_m);
+    OPT(field_side_m,3.6576); OPT(wall_height_m,.2); OPT(wall_thickness_m,.04);
+    if(standard){
+      c.timestep_s=.002; c.control_period_s=.01; c.contact_time_s=.01; c.gravity_m_s2=9.81;
+      c.collision_friction=.4; c.nominal_voltage_v=c.supply_voltage_v=12;
+      c.efficiency=.85; c.bearing_drag_nm_per_rad_s=.001;
+      c.drive_friction=.9; c.roller_friction=.035; c.slip_speed_m_s=.12; c.roller_slip_speed_m_s=.06;
+      c.rolling_resistance=.012; c.resistance_speed_m_s=.05;
+      c.free_speed_rpm=j.value("free_speed_rpm",0.); // Taken from the drive motors below when absent.
+    } else {
+      GET(timestep_s); GET(control_period_s); GET(contact_time_s); GET(gravity_m_s2); GET(collision_friction);
+      GET(nominal_voltage_v); GET(supply_voltage_v); GET(free_speed_rpm); GET(stall_torque_nm);
+      GET(max_torque_nm); GET(efficiency); GET(bearing_drag_nm_per_rad_s);
+      GET(drive_friction); GET(roller_friction); GET(slip_speed_m_s); GET(roller_slip_speed_m_s);
+      GET(rolling_resistance); GET(resistance_speed_m_s);
+    }
+    GET(external_ratio);
+    OPT(start_x_m,0); OPT(start_y_m,0); OPT(start_z_m,.14); OPT(start_heading_deg,0); OPT(input_scale,.65);
+#undef OPT
 #undef GET
-    c.brake = j.at("brake").get<bool>();
+    c.brake = standard ? j.value("brake",true) : j.at("brake").get<bool>();
     if(j.contains("field_file")){
       const auto text=j.at("field_file").get<std::string>();
       const std::filesystem::path relative(text);
@@ -784,6 +810,7 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
         imu.drift_deg_per_s=v.value("drift_deg_per_s",imu.drift_deg_per_s);
         imu.calibrate_s=v.value("calibrate_s",imu.calibrate_s);
         imu.seed=v.value("seed",imu.seed);
+        imu.mounted_upside_down=v.value("mounted_upside_down",imu.mounted_upside_down);
       }
       if(sensors.contains("odometry")){
         const auto& v=sensors.at("odometry");auto& odometry=c.odometry;
@@ -795,6 +822,11 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
     if(j.contains("mechanisms")){
       const auto& m=j.at("mechanisms");
       if(!m.is_object())throw std::runtime_error("mechanisms must be an object");
+      // Mechanism losses are shared constants under standard physics, like the drive's.
+      static const std::pair<const char*,const char*> mechanism_constants[]{
+        {"lift","efficiency"},{"lift","damping_n_s_m"},{"claw","efficiency"},{"claw","damping_nm_s"}};
+      if(standard)for(const auto& [name,key]:mechanism_constants)if(m.contains(name)&&m.at(name).contains(key))
+        throw std::runtime_error(std::string("physics \"standard\" fixes mechanisms.")+name+"."+key+"; remove it from the profile");
       if(m.contains("lift")){
         const auto& v=m.at("lift");auto& lift=c.lift;lift.enabled=v.value("enabled",true);
         lift.motors=v.value("motors",lift.motors);lift.cartridge_rpm=v.value("cartridge_rpm",lift.cartridge_rpm);
@@ -863,6 +895,8 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
       if(entries.size()>24)throw std::runtime_error("bodies supports at most 24 moving parts");
       for(const auto& entry:entries){
         if(!entry.is_object())throw std::runtime_error("each bodies entry must be an object");
+        if(standard)for(const char* key:{"efficiency","damping","reflected_inertia"})if(entry.contains(key))
+          throw std::runtime_error(std::string("physics \"standard\" fixes body ")+key+"; remove it from the profile");
         static const std::set<std::string> understood_body{"axis","cartridge_rpm","collision_boxes",
           "com_offset_m","command","damping","efficiency","hold","hold_kd","hold_kp","inertia_size_m",
           "joint","link_ratio","linked_to","mass_kg","max","min","motors","name","output_per_motor_rev","actuator","pneumatic_force",
@@ -1046,6 +1080,20 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
       if(index>=c.wheels.size())continue;
       ++c.wheel_motors[index];
       c.wheel_sign[index]=motor.reversed?-1.0:1.0;
+      if(standard&&c.free_speed_rpm==0)c.free_speed_rpm=motor.cartridge_rpm;
+    }
+    if(standard){
+      // Everything below follows from the cartridge, gearing, wheel and motor count.
+      if(c.free_speed_rpm!=100&&c.free_speed_rpm!=200&&c.free_speed_rpm!=600)
+        throw std::runtime_error("physics \"standard\" needs drive motors in `motors` or free_speed_rpm of 100, 200 or 600");
+      c.stall_torque_nm=c.max_torque_nm=standard_stall_torque_nm(c.free_speed_rpm);
+      const double r=c.wheel_radius_m,w=c.wheel_width_m,m=c.wheel_mass_kg;
+      // An omni wheel carries most of its mass in the rim and rollers; about a
+      // diameter a thin rim has half its axial inertia, plus the width term.
+      c.wheel_axial_inertia_kg_m2=standard_wheel_axial_inertia_factor*m*r*r;
+      c.wheel_radial_inertia_kg_m2=c.wheel_axial_inertia_kg_m2/2+m*w*w/12;
+      const int per_wheel=std::max(1,*std::max_element(c.wheel_motors.begin(),c.wheel_motors.end()));
+      c.reflected_inertia_kg_m2=standard_reflected_inertia_kg_m2(c.free_speed_rpm,c.external_ratio,per_wheel);
     }
     if (j.contains("mechanism_keys")) {
       if (j.at("mechanism_keys").size() != 8) throw std::runtime_error("mechanism_keys must contain eight entries: lift up/down, claw up/down, intake, eject, grip, release");

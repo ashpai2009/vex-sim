@@ -1,4 +1,5 @@
 #include "vexsim/config.hpp"
+#include <json.hpp>
 #include <functional>
 #include <fstream>
 #include <filesystem>
@@ -106,6 +107,36 @@ int main(int argc, char** argv) {
       if(!headless.visual_meshes.empty()||headless.mass_kg!=c.mass_kg||headless.collision_boxes.size()!=c.collision_boxes.size())
         throw std::runtime_error("headless profile omission altered physical configuration");
       std::filesystem::remove(temp);
+    }
+    {
+      // Standard physics: the profile keeps what the team knows about its robot,
+      // and every friction, drag, efficiency and inertia figure is shared.
+      std::ifstream source(argv[1]);auto profile=nlohmann::json::parse(source);
+      for(const char* key:{"bearing_drag_nm_per_rad_s","collision_friction","drive_friction","efficiency",
+          "max_torque_nm","nominal_voltage_v","reflected_inertia_kg_m2","resistance_speed_m_s","roller_friction",
+          "roller_slip_speed_m_s","rolling_resistance","slip_speed_m_s","stall_torque_nm","supply_voltage_v",
+          "wheel_axial_inertia_kg_m2","wheel_radial_inertia_kg_m2","timestep_s","control_period_s","contact_time_s",
+          "gravity_m_s2"})profile.erase(key);
+      profile["physics"]="standard";
+      auto load=[&](const nlohmann::json& p){{std::ofstream out(temp);out<<p.dump();}
+        auto loaded=vexsim::load_config(temp);std::filesystem::remove(temp);return loaded;};
+      const auto standard=load(profile);
+      const double rpm=standard.free_speed_rpm;
+      if(standard.physics!="standard"||standard.drive_friction!=.9||standard.efficiency!=.85||standard.timestep_s!=.002)
+        throw std::runtime_error("standard physics uses the shared constants and the fixed 500 Hz clock");
+      if(std::abs(standard.stall_torque_nm-2.1*100/rpm)>1e-12||standard.max_torque_nm!=standard.stall_torque_nm)
+        throw std::runtime_error("standard drive torque comes from the V5 cartridge specification");
+      const double ratio=600/rpm*standard.external_ratio;
+      if(std::abs(standard.reflected_inertia_kg_m2-5e-4*ratio*ratio)>1e-12)
+        throw std::runtime_error("standard rotor inertia reflects through the cartridge and external gearing");
+      if(standard.wheel_axial_inertia_kg_m2>2*standard.wheel_radial_inertia_kg_m2)
+        throw std::runtime_error("standard wheel inertia must be physically possible");
+      auto tuned=profile;tuned["drive_friction"]=.7;
+      reject_file(tuned.dump(),"physics \"standard\" fixes drive_friction");
+      auto lossy=profile;lossy["mechanisms"]={{"lift",{{"enabled",false},{"efficiency",.5}}}};
+      reject_file(lossy.dump(),"fixes mechanisms.lift.efficiency");
+      auto unknown=profile;unknown["physics"]="ideal";
+      reject_file(unknown.dump(),"physics must be");
     }
     reject_file("{broken", "parse_error");
     reject_file("{\"schema_version\":2}", "schema_version");

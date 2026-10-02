@@ -44,6 +44,20 @@ int main(int argc, char** argv) {
       require(s.imu.yaw_rate_deg_s < 0 && !s.imu.calibrating, "yaw rate follows the same sign convention");
     });
 
+    test("a face-down IMU reads counterclockwise and odometry stays clockwise", [&] {
+      auto upright = base; upright.odometry.enabled = true;
+      auto flipped = upright; flipped.imu.mounted_upside_down = true;
+      Simulation a(upright), b(flipped);
+      for (auto* sim : {&a, &b}) { spin(*sim, 1, .3); spin(*sim, 0, .3); }
+      const auto up = a.state(), down = b.state();
+      require(std::abs(up.heading_rad - down.heading_rad) < 1e-9, "the mount changes only the reading, not the robot");
+      require(std::abs(down.imu.rotation_deg + up.imu.rotation_deg) < 1e-9, "a face-down IMU reads the opposite sign");
+      require(down.imu.rotation_deg > 2 && down.imu.yaw_rate_deg_s * up.imu.yaw_rate_deg_s <= 0,
+              "rotation and yaw rate both flip");
+      require(std::abs(down.odometry.heading_deg - up.odometry.heading_deg) < 1e-9,
+              "the simulator's own odometry still reports the robot's clockwise heading");
+    });
+
     test("IMU rotation is continuous across multiple turns", [&] {
       Simulation sim(base);
       spin(sim, -1, 6);   // Several full revolutions one way.

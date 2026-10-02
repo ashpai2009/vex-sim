@@ -207,6 +207,10 @@ struct ImuConfig {
   double drift_deg_per_s{};         // Constant yaw bias, the dominant real error.
   double calibrate_s{};             // Seconds after reset during which it reads zero.
   unsigned seed{1};                 // Fixed so a run repeats exactly.
+  // A V5 IMU mounted face-down reads yaw with the opposite sign: its heading
+  // then increases counterclockwise. Team code written for such a robot flips
+  // its own turn output, so the simulated device must read the same way.
+  bool mounted_upside_down{};
 };
 // Wheel odometry, as the team's EncoderEKFOdometry computes it: encoder deltas
 // through an X-drive kinematics matrix, with the IMU supplying heading.
@@ -227,6 +231,11 @@ struct Config {
   // Unmeasured parameters, named by the profile and reported in telemetry so a
   // provisional robot is never mistaken for a calibrated one.
   std::vector<std::string> provisional;
+  // "detailed" reads every friction, drag, efficiency and inertia figure from the
+  // profile. "standard" fixes them to one shared set of VEX-typical constants and
+  // derives motor torque and inertias from the cartridge, gearing, mass and size,
+  // so a robot with no measurements is not tuned by guesses.
+  std::string physics{"detailed"};
   std::array<double,3> com_offset_m{};          // Chassis centre of mass in body axes.
   std::array<double,3> chassis_inertia_kg_m2{}; // About the chassis COM; empty means uniform box.
   bool has_chassis_inertia{};
@@ -284,4 +293,16 @@ struct Config {
   void validate() const;
 };
 Config load_config(const std::filesystem::path& path, bool omit_visual_meshes = false);
+// Standard-physics figures. V5 Smart Motor specification: 2.1 N m at stall with
+// the 100 rpm cartridge, scaling inversely with cartridge speed.
+inline double standard_stall_torque_nm(double cartridge_rpm) { return 2.1 * 100 / cartridge_rpm; }
+// Rotor inertia at the output shaft of a 600 rpm cartridge, the figure the
+// drivetrain's 0.002 kg m^2 behind a 2:1 implies. A slower cartridge gears the
+// same rotor down further, and inertia reflects as the square of the ratio.
+inline constexpr double standard_rotor_inertia_600_kg_m2 = 5e-4;
+inline double standard_reflected_inertia_kg_m2(double cartridge_rpm, double external_ratio, int motors) {
+  const double ratio = 600 / cartridge_rpm * external_ratio;
+  return motors * standard_rotor_inertia_600_kg_m2 * ratio * ratio;
+}
+inline constexpr double standard_wheel_axial_inertia_factor = .6; // Of m r^2: rim and rollers dominate.
 }
