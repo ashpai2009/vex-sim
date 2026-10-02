@@ -1,9 +1,30 @@
 #pragma once
-// Deliberately small host subset of PROS. Unsupported APIs fail at compile time.
-// This is for native simulation builds, never for upload to a V5 Brain.
+// Host subset of PROS 4 for simulation builds, never for upload to a V5 Brain.
+// Names follow the real SDK so team source compiles unchanged. A call the
+// simulator cannot back with simulated state compiles but throws a runtime
+// error naming the device, rather than returning an invented reading.
+#include <cmath>
+#include <concepts>
 #include <cstdint>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#define PROS_ERR (INT32_MAX)
+#define PROS_ERR_F (INFINITY)
+#define TIMEOUT_MAX ((std::uint32_t)0xffffffffUL)
+#define TASK_PRIORITY_MAX 16
+#define TASK_PRIORITY_MIN 1
+#define TASK_PRIORITY_DEFAULT 8
+#define TASK_STACK_DEPTH_DEFAULT 0x2000
+#define TASK_STACK_DEPTH_MIN 0x200
+#define TASK_NAME_MAX_LEN 32
 
 namespace pros {
+inline namespace v5 {
 enum controller_id_e_t { E_CONTROLLER_MASTER=0, E_CONTROLLER_PARTNER=1 };
 enum controller_analog_e_t { E_CONTROLLER_ANALOG_LEFT_X=0, E_CONTROLLER_ANALOG_LEFT_Y,
   E_CONTROLLER_ANALOG_RIGHT_X, E_CONTROLLER_ANALOG_RIGHT_Y };
@@ -12,38 +33,261 @@ enum controller_digital_e_t { E_CONTROLLER_DIGITAL_L1=6, E_CONTROLLER_DIGITAL_L2
   E_CONTROLLER_DIGITAL_DOWN, E_CONTROLLER_DIGITAL_LEFT, E_CONTROLLER_DIGITAL_RIGHT,
   E_CONTROLLER_DIGITAL_X, E_CONTROLLER_DIGITAL_B, E_CONTROLLER_DIGITAL_Y,
   E_CONTROLLER_DIGITAL_A };
-enum class MotorGears { red=100, green=200, blue=600 };
+enum class MotorGears { red=100, rpm_100=100, green=200, rpm_200=200, blue=600, rpm_600=600, invalid=INT32_MAX };
 using MotorGear=MotorGears;
-enum motor_brake_mode_e_t { E_MOTOR_BRAKE_COAST=0, E_MOTOR_BRAKE_BRAKE=1,
-  E_MOTOR_BRAKE_HOLD=2 };
+using MotorCart=MotorGears;
+using MotorCartridge=MotorGears;
+// PROS 3 cartridge names, still accepted by PROS 4.
+typedef enum motor_gearset_e { E_MOTOR_GEARSET_36=0, E_MOTOR_GEAR_RED=0, E_MOTOR_GEAR_100=0,
+  E_MOTOR_GEARSET_18=1, E_MOTOR_GEAR_GREEN=1, E_MOTOR_GEAR_200=1,
+  E_MOTOR_GEARSET_06=2, E_MOTOR_GEAR_BLUE=2, E_MOTOR_GEAR_600=2,
+  E_MOTOR_GEARSET_INVALID=INT32_MAX } motor_gearset_e_t;
+inline MotorGears to_gears(motor_gearset_e_t gearset) {
+  return gearset==E_MOTOR_GEARSET_36?MotorGears::red:gearset==E_MOTOR_GEARSET_18?MotorGears::green:
+         gearset==E_MOTOR_GEARSET_06?MotorGears::blue:MotorGears::invalid;
+}
+typedef enum motor_brake_mode_e { E_MOTOR_BRAKE_COAST=0, E_MOTOR_BRAKE_BRAKE=1,
+  E_MOTOR_BRAKE_HOLD=2, E_MOTOR_BRAKE_INVALID=INT32_MAX } motor_brake_mode_e_t;
+enum class MotorBrake { coast=0, brake=1, hold=2, invalid=INT32_MAX };
+typedef enum motor_encoder_units_e { E_MOTOR_ENCODER_DEGREES=0, E_MOTOR_ENCODER_ROTATIONS=1,
+  E_MOTOR_ENCODER_COUNTS=2, E_MOTOR_ENCODER_INVALID=INT32_MAX } motor_encoder_units_e_t;
+enum class MotorEncoderUnits { degrees=0, deg=0, rotations=1, counts=2, invalid=INT32_MAX };
+using MotorUnits=MotorEncoderUnits;
+typedef enum task_state_e { E_TASK_STATE_RUNNING=0, E_TASK_STATE_READY, E_TASK_STATE_BLOCKED,
+  E_TASK_STATE_SUSPENDED, E_TASK_STATE_DELETED, E_TASK_STATE_INVALID } task_state_e_t;
+typedef enum notify_action_e { E_NOTIFY_ACTION_NONE, E_NOTIFY_ACTION_BITS, E_NOTIFY_ACTION_INCR,
+  E_NOTIFY_ACTION_OWRITE, E_NOTIFY_ACTION_NO_OWRITE } notify_action_e_t;
+
 class Motor {
  public:
-  explicit Motor(std::int8_t port, MotorGears gears=MotorGears::green);
+  // invalid keeps the motor's existing cartridge and units, as in PROS 4.
+  explicit Motor(std::int8_t port, MotorGears gears=MotorGears::invalid,
+                 MotorEncoderUnits units=MotorEncoderUnits::invalid);
+  Motor(std::int8_t port, motor_gearset_e_t gearset, bool reverse=false,
+        motor_encoder_units_e_t units=E_MOTOR_ENCODER_INVALID)
+    :Motor(static_cast<std::int8_t>(reverse?-port:port),to_gears(gearset),static_cast<MotorEncoderUnits>(units)){}
   std::int32_t move(std::int32_t power) const;
   std::int32_t move_voltage(std::int32_t millivolts) const;
+  // The V5 motor's own velocity loop, in RPM of the cartridge output.
+  std::int32_t move_velocity(std::int32_t rpm) const;
+  std::int32_t brake() const;
   double get_position() const;
   double get_actual_velocity() const;
+  std::int32_t get_voltage() const;        // commanded mV
+  std::int32_t get_current_draw() const;   // mA, from the simulated motor law
+  double get_temperature() const;          // no thermal model: ambient
   std::int32_t tare_position() const;
+  std::int32_t set_zero_position(double position) const;
   std::int32_t set_brake_mode(motor_brake_mode_e_t mode) const;
+  std::int32_t set_brake_mode(MotorBrake mode) const {return set_brake_mode(static_cast<motor_brake_mode_e_t>(mode));}
+  motor_brake_mode_e_t get_brake_mode() const;
+  std::int32_t set_encoder_units(motor_encoder_units_e_t units) const;
+  std::int32_t set_encoder_units(MotorEncoderUnits units) const {return set_encoder_units(static_cast<motor_encoder_units_e_t>(units));}
+  motor_encoder_units_e_t get_encoder_units() const;
+  std::int32_t set_gearing(MotorGears gears) const;
+  MotorGears get_gearing() const;
+  std::int8_t get_port() const {return port_;}
+  bool is_reversed() const {return port_<0;}
  private:
   std::int8_t port_;
 };
+
 class Imu {
  public:
   explicit Imu(std::uint8_t port):port_(port){}
+  std::int32_t reset(bool blocking=false) const;
+  std::int32_t calibrate(bool blocking=false) const {return reset(blocking);}
+  bool is_calibrating() const;
   double get_rotation() const;
   double get_heading() const;
+  std::int32_t set_rotation(double rotation) const;
+  std::int32_t set_heading(double heading) const;
+  std::int32_t tare_rotation() const {return set_rotation(0);}
+  std::int32_t tare_heading() const {return set_heading(0);}
+  std::int32_t tare() const {tare_heading();return tare_rotation();}
+  std::uint8_t get_port() const {return port_;}
  private:
   std::uint8_t port_;
 };
+
+// Declared so a project compiles; reads throw until the simulator models them.
+class Distance {
+ public:
+  explicit Distance(std::uint8_t port):port_(port){}
+  std::int32_t get_distance() const;
+  std::int32_t get() const {return get_distance();}
+  std::int32_t get_confidence() const;
+  std::int32_t get_object_size() const;
+  double get_object_velocity() const;
+  std::uint8_t get_port() const {return port_;}
+ private:
+  std::uint8_t port_;
+};
+class Rotation {
+ public:
+  explicit Rotation(std::int8_t port, bool reversed=false):port_(port),reversed_(reversed){}
+  std::int32_t reset() const;
+  std::int32_t reset_position() const;
+  std::int32_t set_position(std::int32_t position) const;
+  std::int32_t get_position() const;
+  std::int32_t get_angle() const;
+  std::int32_t get_velocity() const;
+  std::int32_t set_reversed(bool value) {reversed_=value;return 1;}
+  std::int32_t set_data_rate(std::uint32_t) const {return 1;}
+ private:
+  std::int8_t port_;
+  bool reversed_;
+};
+class AIVision {
+ public:
+  explicit AIVision(std::int8_t port):port_(port){}
+  std::int32_t get_object_count() const;
+ private:
+  std::int8_t port_;
+};
+namespace adi {
+using ext_adi_port_pair_t=std::pair<std::uint8_t,std::uint8_t>;
+class DigitalOut {
+ public:
+  explicit DigitalOut(std::uint8_t port, bool init_state=false);
+  DigitalOut(ext_adi_port_pair_t port_pair, bool init_state=false);
+  std::int32_t set_value(std::int32_t value) const;
+ private:
+  std::uint8_t smart_port_, port_;
+};
+class DigitalIn {
+ public:
+  explicit DigitalIn(std::uint8_t port):port_(port){}
+  std::int32_t get_value() const;
+  std::int32_t get_new_press() const;
+ private:
+  std::uint8_t port_;
+};
+using Pneumatics=DigitalOut;
+}
+
 class Controller {
  public:
   explicit Controller(controller_id_e_t id):id_(id){}
+  std::int32_t is_connected() const;
   std::int32_t get_analog(controller_analog_e_t axis) const;
   std::int32_t get_digital(controller_digital_e_t button) const;
+  std::int32_t get_digital_new_press(controller_digital_e_t button) const;
+  std::int32_t get_battery_level() const {return 100;}
+  std::int32_t rumble(const char* pattern) const;
+  std::int32_t print(std::uint8_t, std::uint8_t, const char*, ...) const {return 1;}
+  std::int32_t set_text(std::uint8_t, std::uint8_t, const char*) const {return 1;}
+  std::int32_t set_text(std::uint8_t, std::uint8_t, const std::string&) const {return 1;}
+  std::int32_t clear_line(std::uint8_t) const {return 1;}
+  std::int32_t clear() const {return 1;}
  private:
   controller_id_e_t id_;
 };
+
 std::uint32_t millis();
+std::uint64_t micros();
 void delay(std::uint32_t milliseconds);
+
+// Tasks run cooperatively on the simulator clock: exactly one runs at a time,
+// switching only where a task blocks (delay, delay_until, a held Mutex, join or
+// a notification wait), in priority then creation order. This is deterministic
+// and matches the V5 for code that yields; a task that never blocks is stopped.
+namespace rtos_detail { struct TaskRecord; struct MutexRecord; }
+using task_fn_t=void(*)(void*);
+using task_t=rtos_detail::TaskRecord*;
+class Task {
+ public:
+  Task(task_fn_t function, void* parameters=nullptr, std::uint32_t prio=TASK_PRIORITY_DEFAULT,
+       std::uint16_t stack_depth=TASK_STACK_DEPTH_DEFAULT, const char* name="");
+  Task(task_fn_t function, void* parameters, const char* name)
+    :Task(function,parameters,TASK_PRIORITY_DEFAULT,TASK_STACK_DEPTH_DEFAULT,name){}
+  template<class F> requires std::invocable<F&>
+  explicit Task(F&& function, std::uint32_t prio=TASK_PRIORITY_DEFAULT,
+                std::uint16_t stack_depth=TASK_STACK_DEPTH_DEFAULT, const char* name="")
+    :Task(std::function<void()>(std::forward<F>(function)),prio,name,stack_depth){}
+  template<class F> requires std::invocable<F&>
+  Task(F&& function, const char* name)
+    :Task(std::function<void()>(std::forward<F>(function)),TASK_PRIORITY_DEFAULT,name,TASK_STACK_DEPTH_DEFAULT){}
+  Task(task_t task):task_(task){}
+  static Task current();
+  void remove();
+  std::uint32_t get_priority() const;
+  void set_priority(std::uint32_t prio) const;
+  task_state_e_t get_state() const;
+  void suspend() const;
+  void resume() const;
+  const char* get_name() const;
+  std::uint32_t notify() const;
+  std::uint32_t notify_ext(std::uint32_t value, notify_action_e_t action, std::uint32_t* prev_value) const;
+  bool notify_clear() const;
+  static std::uint32_t notify_take(bool clear_on_exit, std::uint32_t timeout);
+  void join();
+  static void delay(std::uint32_t milliseconds) {pros::delay(milliseconds);}
+  static void delay_until(std::uint32_t* prev_time, std::uint32_t delta);
+  static std::uint32_t get_count();
+  operator task_t() const {return task_;}
+ private:
+  Task(std::function<void()> body, std::uint32_t prio, const char* name, std::uint16_t stack_depth);
+  task_t task_{};
+};
+class Mutex {
+ public:
+  Mutex();
+  Mutex(const Mutex&)=delete;
+  Mutex(Mutex&&)=default;
+  Mutex& operator=(const Mutex&)=delete;
+  Mutex& operator=(Mutex&&)=default;
+  bool take();
+  bool take(std::uint32_t timeout);
+  bool give();
+  void lock() {take(TIMEOUT_MAX);}
+  void unlock() {give();}
+  bool try_lock() {return take(0);}
+ private:
+  std::shared_ptr<rtos_detail::MutexRecord> mutex_;
+};
+using RecursiveMutex=Mutex; // Recursive taking is rejected explicitly at runtime.
+
+namespace lcd {
+bool initialize();
+bool is_initialized();
+bool shutdown();
+bool print(std::int16_t line, const char* format, ...);
+bool set_text(std::int16_t line, std::string text);
+bool clear();
+bool clear_line(std::int16_t line);
+inline void register_btn0(void(*)()) {}
+inline void register_btn1(void(*)()) {}
+inline void register_btn2(void(*)()) {}
+inline std::uint8_t read_buttons() {return 0;}
 }
+namespace c {
+std::int32_t controller_rumble(controller_id_e_t id, const char* pattern);
+inline std::uint32_t millis() {return pros::millis();}
+inline void delay(std::uint32_t milliseconds) {pros::delay(milliseconds);}
+}
+}
+}
+#ifdef PROS_USE_SIMPLE_NAMES
+#define ANALOG_LEFT_X pros::E_CONTROLLER_ANALOG_LEFT_X
+#define ANALOG_LEFT_Y pros::E_CONTROLLER_ANALOG_LEFT_Y
+#define ANALOG_RIGHT_X pros::E_CONTROLLER_ANALOG_RIGHT_X
+#define ANALOG_RIGHT_Y pros::E_CONTROLLER_ANALOG_RIGHT_Y
+#define DIGITAL_L1 pros::E_CONTROLLER_DIGITAL_L1
+#define DIGITAL_L2 pros::E_CONTROLLER_DIGITAL_L2
+#define DIGITAL_R1 pros::E_CONTROLLER_DIGITAL_R1
+#define DIGITAL_R2 pros::E_CONTROLLER_DIGITAL_R2
+#define DIGITAL_UP pros::E_CONTROLLER_DIGITAL_UP
+#define DIGITAL_DOWN pros::E_CONTROLLER_DIGITAL_DOWN
+#define DIGITAL_LEFT pros::E_CONTROLLER_DIGITAL_LEFT
+#define DIGITAL_RIGHT pros::E_CONTROLLER_DIGITAL_RIGHT
+#define DIGITAL_X pros::E_CONTROLLER_DIGITAL_X
+#define DIGITAL_B pros::E_CONTROLLER_DIGITAL_B
+#define DIGITAL_Y pros::E_CONTROLLER_DIGITAL_Y
+#define DIGITAL_A pros::E_CONTROLLER_DIGITAL_A
+#define CONTROLLER_MASTER pros::E_CONTROLLER_MASTER
+#define CONTROLLER_PARTNER pros::E_CONTROLLER_PARTNER
+#define MOTOR_BRAKE_COAST pros::E_MOTOR_BRAKE_COAST
+#define MOTOR_BRAKE_BRAKE pros::E_MOTOR_BRAKE_BRAKE
+#define MOTOR_BRAKE_HOLD pros::E_MOTOR_BRAKE_HOLD
+#endif

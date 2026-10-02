@@ -20,6 +20,7 @@
 #                      run compiled desktop robot code on a selected robot
 #   ./sim controller   check direct V5 Controller USB input
 #   ./sim code-audit GITHUB_URL DIR   inspect robot code without executing it
+#   ./sim save-auton NAME SOURCE     add a GitHub repo, project folder or routine to Saved Autons
 #   ./sim pros-run [--headless] PROFILE PROS_PROJECT [SOURCES/FLAGS...]
 #                      compile original PROS autonomous() against virtual V5 devices
 #   ./sim vex-run [--headless] PROFILE VEXCODE_PROJECT [SOURCES/FLAGS...]
@@ -66,6 +67,7 @@ if [[ "$mode" == run && $# -eq 0 && ! -d robots/1516X/local-assets ]]; then mode
 if [[ "$mode" == bundle ]]; then exec python3 tools/robot-package.py bundle "$@"; fi
 if [[ "$mode" == install ]]; then exec python3 tools/robot-package.py install "$@"; fi
 if [[ "$mode" == code-audit ]]; then exec python3 tools/audit-code-repo.py "$@"; fi
+if [[ "$mode" == save-auton ]]; then exec python3 tools/save-auton.py "$@"; fi
 
 # The tracked 1516X profile references a private CAD render pack. Tell someone
 # using a fresh clone what is missing before downloading or building anything.
@@ -91,6 +93,12 @@ if (( fresh )) || [[ ! -f build/CMakeCache.txt ]]; then
   "$cmake_tool" -S . -B build -DCMAKE_BUILD_TYPE=Release >/dev/null
 fi
 "$cmake_tool" --build build -j 4 >/dev/null
+# Saved team-code autons run through this bridge; rebuild it only when stale.
+bridge=build/pros/bridge.dylib
+if [[ ! -f "$bridge" || src/pros_bridge.cpp -nt "$bridge" || include/vexsim/pros_wire.hpp -nt "$bridge" || include/vexsim/auton_plugin.h -nt "$bridge" ]]; then
+  mkdir -p build/pros
+  ./tools/build-auton-plugin.sh "$bridge" src/pros_bridge.cpp >/dev/null
+fi
 
 robot=robots/1516X/robot.json
 case "$mode" in

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "1516X \u2014 Override practice (uncalibrated)",
   "drivetrain_type": "x_drive",
-  "_ports": "Read from HoloLib branch ashmitBranch, which is the real robot; main is still the template with ports 3/2/4/1. Drive FL11 FR12 BL20 BR19 blue, IMU 18, lift 6 and reversed 7 blue, claw rotate reversed 9, gripper 10 green, floor intake 8 blue.",
+  "_ports": "Read from HoloLib branch ashmitBranch, which is the real robot; main is still the template with ports 3/2/4/1. Drive FL11 FR12 BL20 BR17 blue (BR confirmed as port 17 by the owner on 2026-10-01; hololib-omkar main declares -17, ashmitBranch had 19), IMU 18, lift 6 and reversed 7 blue, claw rotate reversed 9, gripper 10 green, floor intake 8 blue.",
   "motors": [
     {
       "name": "drive_fl",
@@ -27,7 +27,7 @@
     },
     {
       "name": "drive_br",
-      "port": 19,
+      "port": 17,
       "reversed": false,
       "cartridge_rpm": 600,
       "assignment": "wheel3"

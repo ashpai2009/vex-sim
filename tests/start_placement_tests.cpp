@@ -68,14 +68,57 @@ int main(int argc,char** argv){
         const auto clear=place_on_start_wall(c,StartQuadrant::R1,StartWall::West,.1,-90);
         sim.place_robot(clear.x_m,clear.y_m,clear.heading_deg);
         require(sim.start_contact_violation().empty(),"default red wall start touches a field object");
-        bool found_blocked=false;
-        for(int step=0;step<=40;++step){
-          const auto near_loader=place_on_start_wall(c,StartQuadrant::R1,
-                                                     StartWall::West,step/40.,0);
-          sim.place_robot(near_loader.x_m,near_loader.y_m,near_loader.heading_deg);
-          if(!sim.start_contact_violation().empty()){found_blocked=true;break;}
+        bool found_allowed=false;
+        int protected_body=-1;
+        WallStartPose protected_pose;
+        for(double heading:{-90.,0.,45.,90.,180.})for(int step=0;step<=100&&!found_allowed;++step){
+          const auto pose=place_on_start_wall(c,StartQuadrant::R1,
+                                              StartWall::West,step/100.,heading);
+          sim.place_robot(pose.x_m,pose.y_m,pose.heading_deg);
+          if(sim.start_contact_grace_count()){
+            require(sim.start_contact_violation().empty(),"a Pin, Cup or Toggle still blocks start selection");
+            found_allowed=true;protected_pose=pose;
+            const auto* model=sim.model();const auto* data=sim.data();
+            const int chassis=mj_name2id(model,mjOBJ_BODY,"chassis");
+            const auto is_robot=[&](int body){while(body>0){if(body==chassis)return true;body=model->body_parentid[body];}return false;};
+            for(int contact=0;contact<data->ncon&&protected_body<0;++contact){
+              const int b1=model->geom_bodyid[data->contact[contact].geom1];
+              const int b2=model->geom_bodyid[data->contact[contact].geom2];
+              const int other=is_robot(b1)&&!is_robot(b2)?b2:is_robot(b2)&&!is_robot(b1)?b1:-1;
+              if(other<0)continue;
+              const char* name=mj_id2name(model,mjOBJ_BODY,other);
+              if(name&&(std::string(name).rfind("piece",0)==0||
+                        (std::string(name).rfind("toggle_",0)==0&&std::string(name).find("_mount")==std::string::npos)))
+                protected_body=other;
+            }
+          }
         }
-        require(found_blocked,"field contact audit missed every blocked wall start");
+        require(found_allowed&&protected_body>=0,"no wall pose exercised Pin, Cup or Toggle start leeway");
+        const auto* before=sim.data()->xpos+3*protected_body;
+        const std::array<double,3> initial_position{before[0],before[1],before[2]};
+        const auto* initial_q=sim.data()->xquat+4*protected_body;
+        const std::array<double,4> initial_quat{initial_q[0],initial_q[1],initial_q[2],initial_q[3]};
+        for(int tick=0;tick<100;++tick)sim.step({});
+        const auto* after=sim.data()->xpos+3*protected_body;
+        const auto* after_q=sim.data()->xquat+4*protected_body;
+        const double orientation=std::abs(initial_quat[0]*after_q[0]+initial_quat[1]*after_q[1]+
+                                          initial_quat[2]*after_q[2]+initial_quat[3]*after_q[3]);
+        std::cout<<"  Protected start contact "<<mj_id2name(sim.model(),mjOBJ_BODY,protected_body)
+                 <<": horizontal drift "<<std::hypot(after[0]-initial_position[0],after[1]-initial_position[1])
+                 <<" m, orientation dot "<<orientation<<", grace "<<sim.start_contact_grace_count()<<'\n';
+        require(std::hypot(after[0]-initial_position[0],after[1]-initial_position[1])<.005&&orientation>std::cos(.5*pi/180),
+                "starting contact knocked down or displaced a protected field object");
+        const double yaw=protected_pose.heading_deg*pi/180;
+        const double away_x=protected_pose.x_m-initial_position[0],away_y=protected_pose.y_m-initial_position[1];
+        Command escape;escape.strafe=away_x*std::cos(yaw)+away_y*std::sin(yaw);
+        escape.forward=-away_x*std::sin(yaw)+away_y*std::cos(yaw);
+        const double scale=std::max({std::abs(escape.strafe),std::abs(escape.forward),1e-9});
+        escape.strafe=.7*escape.strafe/scale;escape.forward=.7*escape.forward/scale;
+        for(int tick=0;tick<500&&sim.start_contact_grace_count();++tick)sim.step(escape);
+        require(!sim.start_contact_grace_count(),"normal contact physics did not resume after the robot cleared the start object");
+        const auto& goal=c.field.structures.front();
+        sim.place_robot(goal.position_m[0],goal.position_m[1],0);
+        require(!sim.start_contact_violation().empty(),"a fixed Goal was incorrectly given start-contact leeway");
         c.field.skills_alliance="blue";
         require(allowed_skills_quadrant(c,StartQuadrant::B1)&&
           !allowed_skills_quadrant(c,StartQuadrant::R1),"blue Skills start must be beside the blue station");

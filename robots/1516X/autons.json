@@ -1,0 +1,20 @@
+{
+  "autons": [
+    {
+      "name": "HoloLib match auto",
+      "kind": "pros",
+      "source": "program/hololib-match-auto/source",
+      "start": {
+        "quadrant": "R2",
+        "wall": "south",
+        "fraction": 0.5,
+        "heading_deg": 0.0
+      }
+    },
+    {
+      "name": "Skills opener (routine)",
+      "kind": "routine",
+      "source": "/Users/ashmit/Documents/code/Projects/vex-sim/routines/skills-opener.json"
+    }
+  ]
+}

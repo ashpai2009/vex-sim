@@ -39,6 +39,11 @@ struct Command {
   // Empty means mix forward/strafe/turn; otherwise one normalized value per
   // wheel replaces that mixing, and the profile's motor reversal still applies.
   std::vector<double> wheel_effort;
+  // With wheel_effort, how each wheel's motor behaves at zero voltage: a V5
+  // program sets this per motor. Empty, or Default, keeps the simulator's
+  // brake toggle. Brake shorts the windings; Coast leaves them open.
+  enum class Stop { Default, Coast, Brake };
+  std::vector<Stop> wheel_stop;
 };
 struct WheelState {
   double voltage_v{}, position_rad{}, speed_rad_s{}, torque_nm{}, load_n{}, force_n{}, slip_m_s{};
@@ -108,9 +113,20 @@ struct FieldState {
   // letting go leaves it on the plate however well the robot is lined up.
   bool goal_release_blocked{};
 };
+// Each profile motor's own encoder, in cartridge-output degrees and RPM, signed
+// so a positive command reads positive before the profile's reversal. It comes
+// from whatever the motor drives through its gearing: a wheel, the lift, the
+// claw, a roller or an imported joint. Unmapped means nothing in the model
+// tells the simulator how far this motor has turned.
+struct MotorEncoderState {
+  int port{};
+  bool mapped{};
+  double encoder_deg{}, encoder_rpm{};
+};
 struct State {
   double time_s{}, x_m{}, y_m{}, z_m{}, heading_rad{}, vx_m_s{}, vy_m_s{}, yaw_rate_rad_s{};
   std::vector<WheelState> wheels;
+  std::vector<MotorEncoderState> motors; // One per profile motor, in profile order.
   MechanismState mechanisms{};
   std::vector<JointState> joints;
   FieldState field{};
@@ -141,7 +157,7 @@ class Simulation {
   std::uint64_t ticks() const { return ticks_; }
   const StepProfile& step_profile() const { return profile_; }
   // Zero the encoders where they stand, as a V5 program's tare does.
-  void tare_encoders() { for (size_t i = 0; i < qpos_.size(); ++i) encoder_tare_rad_[i] = data_->qpos[qpos_[i]]; }
+  void tare_encoders();
   // Pieces currently inside each scoring zone, in field definition order.
   const std::vector<int>& zone_counts() const { return zone_counts_; }
   bool introduce_match_load(int loader, bool cup, bool flipped=false);
@@ -165,10 +181,12 @@ class Simulation {
   // their current state, so this is a placement and not a reset. Throws if the
   // pose puts any part of the robot outside the perimeter.
   void place_robot(double x_m, double y_m, double heading_deg);
-  // Names the first field object physically touching the robot at its current
-  // pose. Floor and perimeter contact are legal; Goals, Loaders, Toggles and
-  // Scoring Objects are not legal start contacts under Override SG1.
+  // Names the first fixed field structure physically touching the robot at its
+  // current pose. Floor/perimeter contact and setup contact with a Pin, Cup or
+  // Toggle are allowed; place_robot keeps each such object undisturbed until
+  // the robot clears it, then restores its normal contact physics.
   std::string start_contact_violation() const;
+  std::size_t start_contact_grace_count() const { return start_grace_body_.size(); }
  private:
   Config config_;
   std::unique_ptr<mjThreadPool, decltype(&mju_threadPoolDestroy)> thread_pool_{nullptr,mju_threadPoolDestroy};
@@ -197,6 +215,12 @@ class Simulation {
   std::vector<int> piece_body_, piece_qpos_, piece_dof_;
   std::string preload_alliance_;
   void seat_preload();
+  std::vector<int> start_grace_body_;
+  bool robot_body(int body) const;
+  bool start_grace_candidate(int body) const;
+  bool start_contact_graced(int body) const;
+  void sync_start_contact_grace();
+  void update_start_contact_grace();
   struct NestedPair { int cup, pin, equality; };
   std::vector<NestedPair> nested_pairs_;
   // Indices into nested_pairs_ that are reserved nested match-load stock rather
@@ -237,6 +261,12 @@ class Simulation {
   std::vector<int> body_, geom_, dof_, qpos_;
   std::vector<WheelState> wheels_;
   std::vector<double> loads_, voltages_;
+  std::vector<Command::Stop> wheel_stop_; // Latched with voltages_ each control tick.
+  // Where each profile motor's encoder comes from: a joint and the motor radians
+  // per unit of that joint's travel. qpos < 0 when nothing maps it.
+  struct MotorSource { int qpos{-1}, dof{-1}; double motor_per_joint{1}; };
+  std::vector<MotorSource> motor_source_;
+  std::vector<double> motor_tare_;
   std::vector<mjtNum> jacobian_;
   std::uint64_t ticks_{};
   bool brake_{};

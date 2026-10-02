@@ -4,7 +4,7 @@
 
 namespace vexsim::pros_wire {
 constexpr std::uint32_t magic=0x50524f53; // PROS
-constexpr std::uint32_t version=1;
+constexpr std::uint32_t version=2; // 2: wheel stop modes in the command
 struct Frame {
   std::uint32_t tag{magic},protocol{version};
   vexsim_auton_state sensors{};

@@ -93,7 +93,15 @@ actions, or a Match Load. Named actions must
 match the robot profile; pose targets must stay within its measured joint travel.
 The host rejects non-finite or out-of-range commands before applying them.
 
-The C interface is versioned. Rebuild your plug-in after an ABI change; a library
+With direct wheel outputs, `wheel_stop` sets each wheel motor's zero-voltage
+behavior: 0 keeps the simulator's brake toggle, 1 coasts, 2 brakes. A hold is a
+position loop that your plug-in closes through `wheel_effort`.
+
+The sensor frame also lists every profile motor's own encoder in `motors`
+(cartridge-output degrees and RPM, positive for a positive command before the
+profile's reversal; `mapped` is 0 when nothing measurable is driven).
+
+The C interface is versioned (ABI 4 added `wheel_stop` and `motors`). Rebuild your plug-in after an ABI change; a library
 with the wrong version is rejected at load time. The simulator owns time and calls
 your adapter repeatedly with `dt_s`; avoid wall-clock sleeps in `step` because
 they stall the render/control loop. Load only code you trust: a native plug-in

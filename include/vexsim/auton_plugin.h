@@ -7,11 +7,12 @@
 // and return normalized controls. Nothing in this header requires PROS/VEXcode.
 #include <stdint.h>
 
-#define VEXSIM_AUTON_ABI_VERSION 3
+#define VEXSIM_AUTON_ABI_VERSION 4
 #define VEXSIM_AUTON_MAX_WHEELS 8
 #define VEXSIM_AUTON_MAX_JOINTS 32
 #define VEXSIM_AUTON_MAX_ACTIONS 32
 #define VEXSIM_AUTON_NAME_BYTES 48
+#define VEXSIM_AUTON_MAX_MOTORS 21
 
 typedef struct vexsim_auton_joint {
   char name[VEXSIM_AUTON_NAME_BYTES];
@@ -19,6 +20,11 @@ typedef struct vexsim_auton_joint {
   double speed;          // degrees/s for hinges, m/s for slides
   double voltage;        // applied motor voltage
 } vexsim_auton_joint;
+
+typedef struct vexsim_auton_motor {
+  int32_t port, mapped;
+  double encoder_deg, encoder_rpm;
+} vexsim_auton_motor;
 
 typedef struct vexsim_auton_state {
   double time_s;
@@ -32,6 +38,11 @@ typedef struct vexsim_auton_state {
   double wheel_encoder_deg[VEXSIM_AUTON_MAX_WHEELS];
   double wheel_encoder_rpm[VEXSIM_AUTON_MAX_WHEELS];
   vexsim_auton_joint joints[VEXSIM_AUTON_MAX_JOINTS];
+  // ABI 4: every profile motor's own encoder (cartridge-output degrees, RPM),
+  // positive for a positive command before the profile's reversal. mapped is 0
+  // when the simulator cannot tell how far that motor has turned.
+  uint32_t motor_count;
+  vexsim_auton_motor motors[VEXSIM_AUTON_MAX_MOTORS];
 } vexsim_auton_state;
 
 typedef struct vexsim_auton_action {
@@ -55,6 +66,10 @@ typedef struct vexsim_auton_command {
   // zero for forward/strafe/turn mixing, or to wheel_count for direct control.
   uint32_t wheel_override_count;
   double wheel_effort[VEXSIM_AUTON_MAX_WHEELS];
+  // ABI 4: with direct wheel outputs, each wheel motor's zero-voltage mode.
+  // 0 keeps the simulator's brake toggle, 1 coasts, 2 shorts the windings
+  // (V5 brake). Hold is a position loop the plug-in runs through its effort.
+  int32_t wheel_stop[VEXSIM_AUTON_MAX_WHEELS];
 } vexsim_auton_command;
 
 #ifdef __cplusplus

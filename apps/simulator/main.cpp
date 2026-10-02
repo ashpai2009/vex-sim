@@ -3,12 +3,14 @@
 #include "vexsim/chase_camera.hpp"
 #include "vexsim/autonomous.hpp"
 #include "vexsim/external_auton.hpp"
+#include "vexsim/saved_autons.hpp"
 #include "vexsim/driver.hpp"
 #include "vexsim/v5_input.hpp"
 #include "vexsim/v5_usb.hpp"
 #include "vexsim/start_placement.hpp"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#include "ui_paint.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -126,11 +128,24 @@ struct App {
   std::unique_ptr<vexsim::ExternalAuton> external_auton;
   bool plugin_selected{true},plugin_running{};
   double plugin_last_time_s{};
+  // Team code advances once per control tick inside the physics loop, exactly
+  // as the headless runner does, so a run does not depend on the frame rate.
+  vexsim::Command plugin_command;
+  std::uint64_t plugin_start_ticks{};
   bool auton_finished{};
   bool auton_editor_open{};
   vexsim::AutonProgram auton_draft;
   size_t auton_selected{};
   std::filesystem::path auton_draft_file;
+  // Saved Autons: the team's own PROS/VEXcode code or routines, picked from a
+  // list (L, or the button in Auton Sim). Each run starts from the chosen pose.
+  std::vector<vexsim::SavedAuton> saved_autons;
+  std::filesystem::path profile_path, repo_root;
+  vexsim::AutonBuild saved_build;
+  bool saved_open{}, saved_was_paused{};
+  std::vector<bool> saved_stale; // cached when the list opens: checking walks the source tree
+  size_t saved_cursor{};
+  int saved_active{-1}, saved_pending{-1};
   std::string auton_value_label(const vexsim::AutonStep& step) const {
     if(step.action=="wait"||step.action=="score")return "--";
     if(step.action=="load")return step.pair?"Cup+Pin":step.cups?"Cup":"Pin";
@@ -375,7 +390,8 @@ struct App {
         throw std::runtime_error("robot touches "+conflict+"; choose another wall point or heading");
       }
       if(session_mode==SessionMode::Auton){
-        if(external_auton&&plugin_selected){
+        if(external_auton&&plugin_selected&&saved_active>=0){launch_saved(size_t(saved_active));}
+        else if(external_auton&&plugin_selected){
           begin_driving();key(GLFW_KEY_Y);
         }else{
           key(GLFW_KEY_F7);
@@ -384,6 +400,85 @@ struct App {
         }
       }else begin_driving();
     }catch(const std::exception& e){notice=std::string("Start blocked: ")+e.what();notice_until=glfwGetTime()+5;}
+  }
+  // Every Auton Sim run starts on a fresh field with the robot at the start pose
+  // picked in setup, not wherever the previous run left it.
+  bool reset_to_start(){
+    try{
+      const auto pose=selected_start();
+      sim.reset();
+      sim.select_preload(start_quadrant==vexsim::StartQuadrant::R1||
+        start_quadrant==vexsim::StartQuadrant::R2?"red":"blue");
+      sim.place_robot(pose.x_m,pose.y_m,pose.heading_deg);
+      const auto conflict=sim.start_contact_violation();
+      if(!conflict.empty())throw std::runtime_error("robot touches "+conflict+"; choose another start pose");
+      intake_forward=false;accumulator=0;driver.reset(sim.state());chase.recenter(sim.state());
+      return true;
+    }catch(const std::exception& e){notice=std::string("Start blocked: ")+e.what();notice_until=glfwGetTime()+5;return false;}
+  }
+  void open_saved(){
+    try{saved_autons=vexsim::load_saved_autons(profile_path,repo_root);}
+    catch(const std::exception& e){notice=e.what();notice_until=glfwGetTime()+6;return;}
+    if(saved_autons.empty()){
+      notice="No saved autons yet. Add one: ./sim save-auton NAME GITHUB_URL";notice_until=glfwGetTime()+6;return;
+    }
+    saved_stale.clear();
+    for(const auto& entry:saved_autons)saved_stale.push_back(vexsim::saved_auton_stale(entry,profile_path,repo_root));
+    saved_cursor=std::min(saved_cursor,saved_autons.size()-1);
+    saved_was_paused=paused;saved_open=true;paused=true;accumulator=0;
+  }
+  void close_saved(){saved_open=false;paused=saved_was_paused;accumulator=0;}
+  std::string saved_status(size_t index) const {
+    const auto& entry=saved_autons[index];
+    if(saved_pending==int(index))return saved_build.status()==vexsim::AutonBuild::Status::Building?"BUILDING":"STARTING";
+    if(!entry.code())return "ROUTINE";
+    return index<saved_stale.size()&&saved_stale[index]?"BUILDS FIRST":"READY";
+  }
+  // Select an entry, building its code first when the source has changed.
+  void launch_saved(size_t index){
+    if(index>=saved_autons.size())return;
+    saved_open=false;
+    const auto& entry=saved_autons[index];
+    if(mode_rebuild_requested||saved_build.status()==vexsim::AutonBuild::Status::Building){
+      saved_pending=int(index);return;
+    }
+    if(entry.code()&&vexsim::saved_auton_stale(entry,profile_path,repo_root)){
+      saved_build.start(entry,profile_path,repo_root);saved_pending=int(index);
+      notice="Building "+entry.name+" from its source...";notice_until=glfwGetTime()+600;return;
+    }
+    try{
+      if(entry.code()){
+        if(!external_auton)
+          external_auton=std::make_unique<vexsim::ExternalAuton>(repo_root/"build/pros/bridge.dylib",sim.config());
+        setenv("VEXSIM_PROS_EXECUTABLE",entry.executable.c_str(),1);
+        plugin_selected=true;
+      }else{
+        auton_program=std::make_unique<vexsim::AutonProgram>(vexsim::load_auton(entry.source));
+        plugin_selected=false;
+      }
+    }catch(const std::exception& e){notice=entry.name+": "+e.what();notice_until=glfwGetTime()+6;return;}
+    // A saved start pose replaces the one picked in setup, so the auton always
+    // begins where the team lines the robot up for it.
+    if(entry.has_start){
+      const std::array<const char*,4> quadrants{"R1","R2","B1","B2"},walls{"north","east","south","west"};
+      for(size_t q=0;q<quadrants.size();++q)if(entry.start_quadrant==quadrants[q])start_quadrant=vexsim::StartQuadrant(q);
+      for(size_t w=0;w<walls.size();++w)if(entry.start_wall==walls[w])start_wall=vexsim::StartWall(w);
+      start_fraction=entry.start_fraction;start_heading_deg=entry.start_heading_deg;
+    }
+    saved_active=int(index);
+    plugin_running=false;auton.reset();
+    begin_driving();
+    key(GLFW_KEY_Y); // starts from the chosen pose
+  }
+  void poll_saved(){
+    if(saved_pending<0||mode_rebuild_requested)return;
+    const auto status=saved_build.status();
+    if(status==vexsim::AutonBuild::Status::Building)return;
+    const int index=saved_pending;saved_pending=-1;saved_build.acknowledge();
+    if(status==vexsim::AutonBuild::Status::Failed){
+      notice="Build failed: "+saved_build.failure();notice_until=glfwGetTime()+12;return;
+    }
+    launch_saved(size_t(index));
   }
   void begin_selected(){
     if(ready_screen){
@@ -411,6 +506,14 @@ struct App {
       auton_selected=0;auton_editor_open=true;paused=true;accumulator=0;return;
     }
     if(auton_editor_open){edit_auton(key);return;}
+    if(saved_open){
+      if(key==GLFW_KEY_ESCAPE||key==GLFW_KEY_L)close_saved();
+      else if(key==GLFW_KEY_UP&&saved_cursor>0)--saved_cursor;
+      else if(key==GLFW_KEY_DOWN&&saved_cursor+1<saved_autons.size())++saved_cursor;
+      else if(key==GLFW_KEY_ENTER||key==GLFW_KEY_KP_ENTER)launch_saved(saved_cursor);
+      return;
+    }
+    if(key==GLFW_KEY_L){open_saved();return;}
     if(ready_screen&&setup_stage!=SetupStage::Mode){
       if(key==GLFW_KEY_ESCAPE){back_setup();return;}
       if(key==GLFW_KEY_ENTER||key==GLFW_KEY_KP_ENTER||key==GLFW_KEY_P||key==GLFW_KEY_SPACE){
@@ -489,7 +592,9 @@ struct App {
       if(external_auton&&plugin_selected){
         if(plugin_running){plugin_running=false;notice="Autonomous plug-in stopped";}
         else try{
+          if(session_mode==SessionMode::Auton&&!reset_to_start())return;
           external_auton->reset(sim.state());plugin_last_time_s=sim.state().time_s;
+          plugin_start_ticks=sim.ticks();plugin_command={};
           plugin_running=true;auton.reset();notice="Autonomous plug-in running";
         }catch(const std::exception& e){notice=std::string("Plug-in could not start: ")+e.what();}
         notice_until=glfwGetTime()+4;return;
@@ -507,6 +612,7 @@ struct App {
           notice=std::string("Routine does not fit this robot: ")+e.what();
           notice_until=glfwGetTime()+5;return;
         }
+        if(session_mode==SessionMode::Auton&&!reset_to_start())return;
         // A routine with a start block is placed before its first step here too,
         // so pressing Y gives the same run the headless mode does instead of one
         // that silently begins from wherever the robot was left standing.
@@ -678,9 +784,22 @@ mjrRect setup_map_bounds(mjrRect panel){
   const int size=std::min(panel.height-184,panel.width-308);
   return {panel.left+24,panel.bottom+94,size,size};
 }
+mjrRect saved_panel_bounds(int width,int height,size_t rows){
+  const int w=std::min(width-48,580),h=std::min(height-48,118+int(std::max<size_t>(rows,1))*50);
+  return {(width-w)/2,(height-h)/2,w,h};
+}
+size_t saved_visible_rows(mjrRect panel,size_t rows){return std::min(rows,size_t(std::max(0,(panel.height-118)/50)));}
+mjrRect saved_row_bounds(mjrRect panel,size_t row){
+  return {panel.left+20,panel.bottom+panel.height-104-int(row)*50,panel.width-40,44};
+}
+// The Saved Autons button takes the start-requirements slot in Auton Sim setup.
+mjrRect saved_button_bounds(mjrRect setup,mjrRect map){
+  const int side=map.left+map.width+22;
+  return {side,map.bottom+map.height-178,setup.left+setup.width-side-24,44};
+}
 void key_callback(GLFWwindow* w,int key,int,int action,int){
   if(action!=GLFW_PRESS)return;
-  if(key==GLFW_KEY_ESCAPE&&!app(w).auton_editor_open&&
+  if(key==GLFW_KEY_ESCAPE&&!app(w).auton_editor_open&&!app(w).saved_open&&
      !(app(w).ready_screen&&app(w).setup_stage!=App::SetupStage::Mode))
     glfwSetWindowShouldClose(w,1);
   else app(w).key(key);
@@ -692,8 +811,16 @@ void menu_click_callback(GLFWwindow* window,int button,int action,int){
   double x,y;glfwGetCursorPos(window,&x,&y);y=height-y;
   const auto panel=menu_panel_bounds(width,height);
   const auto inside=[&](mjrRect r){return x>=r.left&&x<=r.left+r.width&&y>=r.bottom&&y<=r.bottom+r.height;};
+  if(a.saved_open){
+    const auto list=saved_panel_bounds(width,height,a.saved_autons.size());
+    for(size_t i=0;i<saved_visible_rows(list,a.saved_autons.size());++i)
+      if(inside(saved_row_bounds(list,i))){a.saved_cursor=i;a.launch_saved(i);return;}
+    if(!inside(list))a.close_saved();
+    return;
+  }
   if(a.ready_screen&&a.setup_stage!=App::SetupStage::Mode){
     const auto setup=setup_panel_bounds(width,height),map=setup_map_bounds(setup);
+    if(a.session_mode==App::SessionMode::Auton&&inside(saved_button_bounds(setup,map))){a.open_saved();return;}
     if(inside({setup.left+24,setup.bottom+20,146,48})){a.back_setup();return;}
     if(inside({setup.left+setup.width-254,setup.bottom+20,230,48})){a.begin_selected();return;}
     if(!inside(map))return;
@@ -767,6 +894,7 @@ int main(int argc,char** argv){
     if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--auton=routines/NAME.json|--auton-plugin=LIBRARY] [--smoke|--skills] [--driver-view] [--overlap-render] [--high-quality|--fast-lighting]");
     std::string v5_port,audit_dir;
     std::string auton_path,auton_plugin_path;
+    bool smoke_saved=false;
     bool smoke_field=false,smoke=false,smoke_menu=false,smoke_plugin=false,smoke_resize=false,skills_mode=false,high_quality=false,fast_lighting=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false,native_resolution=false,large_window=false,uncapped=false,station_view=false,overlap_render=false;
     for(int i=2;i<argc;++i){const std::string arg=argv[i];
       if(arg=="--v5-port"){
@@ -797,6 +925,7 @@ int main(int argc,char** argv){
       else if(arg.rfind("--auton-plugin=",0)==0)auton_plugin_path=arg.substr(15);
       else if(arg=="--smoke-plugin"){smoke=true;smoke_plugin=true;}
       else if(arg=="--smoke-plugin-menu"){smoke=true;smoke_plugin=true;smoke_menu=true;}
+      else if(arg=="--smoke-saved"){smoke=true;smoke_saved=true;}
       else throw std::runtime_error("Unknown option: "+arg);
     }
     if(high_quality&&fast_lighting)throw std::runtime_error("Choose either --high-quality or --fast-lighting");
@@ -818,7 +947,9 @@ int main(int argc,char** argv){
     sim.select_preload(skills_mode?sim.config().field.skills_alliance:"red");
     App a(sim,v5_port);Resources r;a.lighting=fast_lighting?0:high_quality?2:1;a.low_latency=!overlap_render;if(station_view)a.driver_view();a.native_resolution=high_quality||native_resolution;a.show_help=controls_open&&!telemetry_open;a.show_telemetry=telemetry_open;
     a.auton_draft_file=std::filesystem::current_path()/"routines/draft-auton.json";
-    a.ready_screen=(!smoke||smoke_menu)&&audit_dir.empty()&&!sim.config().cad_preview;
+    a.repo_root=std::filesystem::current_path();
+    a.profile_path=std::filesystem::absolute(argv[1]);
+    a.ready_screen=(!smoke||smoke_menu||smoke_saved)&&audit_dir.empty()&&!sim.config().cad_preview;
     if(a.ready_screen)a.paused=true;
     glfwSetErrorCallback([](int code,const char* message){std::cerr<<"GLFW "<<code<<": "<<message<<'\n';});
     if(!glfwInit())throw std::runtime_error("GLFW initialization failed; run from a macOS desktop session");
@@ -838,7 +969,10 @@ int main(int argc,char** argv){
     // still read back their framebuffer. --show-smoke opens the window to watch one.
     glfwWindowHint(GLFW_VISIBLE,((smoke&&!show_smoke)||!audit_dir.empty())?GLFW_FALSE:GLFW_TRUE);
 #ifdef __APPLE__
-    glfwWindowHint(GLFW_COCOA_RETINA_FRAMEBUFFER,high_quality?GLFW_TRUE:GLFW_FALSE);
+    // Text and controls draw at the display's real pixel density. The balanced
+    // renderer below still caps the 3D scene at the window's point area, so a
+    // Retina window costs the scene nothing extra.
+    glfwWindowHint(GLFW_COCOA_RETINA_FRAMEBUFFER,GLFW_TRUE);
 #endif
     const auto title="VEX V5 Simulator — "+sim.config().name;
     r.window=glfwCreateWindow(1200,800,title.c_str(),nullptr,nullptr);
@@ -1069,7 +1203,9 @@ int main(int argc,char** argv){
     // step - runs after finish_physics(), so at most one task exists at a time.
     std::unique_ptr<vexsim::FrameWorker> worker;
     if(!serial_physics)worker=std::make_unique<vexsim::FrameWorker>();
-    struct PhysicsFrame {double remainder,seconds,input_age;};
+    struct PhysicsFrame {double remainder,seconds,input_age;
+      vexsim::Command plugin_command;int plugin_event{};std::string plugin_error;
+      vexsim::State plugin_end;}; // event: 1 finished (state at that tick), 2 failed
     // Per-frame samples, not just running means: a mean hides the stalls a driver
     // actually feels. The first frames are excluded because they carry one-time
     // texture upload, shader compilation and page-in costs.
@@ -1079,7 +1215,7 @@ int main(int argc,char** argv){
     double physics_total=0,render_total=0,swap_total=0,copy_total=0,scene_total=0;int measured_frames=0;
     double frame_physics=0,frame_render=0,frame_swap=0,frame_copy=0,frame_scene=0;
     int last_scene_width=0,last_scene_height=0,last_width=0,last_height=0;
-    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false,resize_requested=false,resize_verified=false,plugin_finished=false,plugin_failed=false;int smoke_editor_state=0,smoke_setup_state=0,smoke_plugin_setup_state=0;std::array<bool,3> captured_help{};
+    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false,resize_requested=false,resize_verified=false,plugin_finished=false,plugin_failed=false;int smoke_editor_state=0,smoke_setup_state=0,smoke_plugin_setup_state=0,smoke_saved_state=0;vexsim::State smoke_saved_end,plugin_end;double smoke_saved_frame=0;std::array<bool,3> captured_help{};
     bool model_skills=skills_mode;
     while(!glfwWindowShouldClose(r.window)){
       const double now=glfwGetTime(),elapsed=now-previous;previous=now;glfwPollEvents();
@@ -1111,6 +1247,7 @@ int main(int argc,char** argv){
         }
       }
       if(a.mode_start_pending){a.mode_start_pending=false;a.confirm_start();}
+      a.poll_saved();
       if(a.reset_requested){sim.reset();a.reset_requested=false;a.accumulator=0;a.lag_s=0;a.chase.recenter(sim.state());a.driver.reset(sim.state());}
       // Driver shaping runs on render time, like a 20 ms V5 opcontrol loop does.
       vexsim::Command command=a.input(r.window,std::clamp(elapsed,1e-4,.1));
@@ -1123,7 +1260,8 @@ int main(int argc,char** argv){
       if(a.auton&&!a.paused){
         const bool loading=a.auton->running()&&a.auton->program().steps[a.auton->step_index()].action=="load";
         int auton_loader=-1;bool auton_cups=false,auton_pair=false;
-        // Routine time follows simulated motion even when rendering falls behind.
+        // The robot can advance fewer physics steps than wall time when rendering
+        // is behind. Keep routine durations tied to the motion it actually made.
         const auto auton_state=sim.state();
         const double auton_dt=std::max(0.0,auton_state.time_s-a.auton_last_time_s);
         a.auton_last_time_s=auton_state.time_s;
@@ -1142,26 +1280,7 @@ int main(int argc,char** argv){
           a.notice_until=now+5;a.auton_finished=true;a.auton.reset();command={};
         }
       }
-      if(a.external_auton&&a.plugin_running&&!a.paused){
-        try{
-          const double sim_time=sim.state().time_s;
-          const double dt=std::clamp(sim_time-a.plugin_last_time_s,1e-4,.1);
-          a.plugin_last_time_s=sim_time;
-          const auto next=a.external_auton->advance(sim.state(),dt);
-          if(next){
-            command=*next;
-            const auto load=a.external_auton->load_request();
-            if(load.kind==3)sim.introduce_match_pair(load.loader);
-            else if(load.kind)sim.introduce_match_load(load.loader,load.kind==2);
-          }
-          else{a.plugin_running=false;plugin_finished=true;command={};a.notice="Autonomous plug-in finished";
-               a.notice_until=now+5;}
-        }catch(const std::exception& e){
-          a.plugin_running=false;plugin_failed=true;command={};
-          a.notice=std::string("Autonomous plug-in stopped: ")+e.what();a.notice_until=now+6;
-        }
-      }
-      if(smoke&&!smoke_plugin&&(!smoke_menu||!a.ready_screen))command=sim.state().time_s>.25?
+      if(smoke&&!smoke_plugin&&!smoke_saved&&(!smoke_menu||!a.ready_screen))command=sim.state().time_s>.25?
         vexsim::Command{.forward=.4,.strafe=.15,.turn=.05}:vexsim::Command{};
       if(a.ready_screen)command={};
       if(a.skills){
@@ -1202,20 +1321,45 @@ int main(int argc,char** argv){
       const double remaining=a.accumulator;
       // Timing uses steady_clock rather than glfwGetTime: GLFW's clock is shared
       // mutable state, and this runs off the main thread.
-      auto advance=[&sim,command,paused,single,remaining,input_at]{
+      vexsim::ExternalAuton* plugin=a.external_auton&&a.plugin_running&&!paused?a.external_auton.get():nullptr;
+      auto advance=[&sim,command,paused,single,remaining,input_at,plugin,plugin_command=a.plugin_command,
+                    plugin_start=a.plugin_start_ticks]() mutable {
           const auto start=std::chrono::steady_clock::now();double rest=remaining;
           const double age=std::chrono::duration<double>(start-input_at).count();
-          if(single)sim.step(command);
+          PhysicsFrame frame{};
+          const auto control_ticks=static_cast<std::uint64_t>(sim.config().control_ticks());
+          auto step_once=[&]{
+            if(plugin&&(sim.ticks()-plugin_start)%control_ticks==0){
+              try{
+                const auto next=plugin->advance(sim.state(),control_ticks*sim.config().timestep_s);
+                if(next){
+                  plugin_command=*next;
+                  const auto load=plugin->load_request();
+                  if(load.kind==3)sim.introduce_match_pair(load.loader);
+                  else if(load.kind)sim.introduce_match_load(load.loader,load.kind==2);
+                }else{frame.plugin_event=1;frame.plugin_end=sim.state();plugin=nullptr;plugin_command={};}
+              }catch(const std::exception& e){frame.plugin_event=2;frame.plugin_error=e.what();plugin=nullptr;plugin_command={};}
+            }
+            sim.step(plugin?plugin_command:frame.plugin_event?vexsim::Command{}:command);
+          };
+          if(single)step_once();
           int catchup=0;
           while(!paused&&rest>=sim.config().timestep_s&&catchup<100){
-            sim.step(command);rest-=sim.config().timestep_s;++catchup;
+            step_once();rest-=sim.config().timestep_s;++catchup;
           }
-          return PhysicsFrame{rest,std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count(),age};
+          frame.remainder=rest;frame.input_age=age;frame.plugin_command=plugin_command;
+          frame.seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+          return frame;
         };
       std::future<PhysicsFrame> physics;
       double frame_input_age=0;
       auto publish_physics=[&](const PhysicsFrame& result){
         a.accumulator=result.remainder;a.lag_s=result.remainder;
+        if(a.plugin_running)a.plugin_command=result.plugin_command;
+        if(result.plugin_event==1){a.plugin_running=false;plugin_finished=true;plugin_end=result.plugin_end;
+          a.notice="Autonomous finished";a.notice_until=glfwGetTime()+5;}
+        else if(result.plugin_event==2){a.plugin_running=false;plugin_failed=true;
+          a.notice="Autonomous stopped: "+result.plugin_error;a.notice_until=glfwGetTime()+8;}
         physics_total+=result.seconds;frame_physics+=result.seconds;
         frame_input_age=result.input_age;
       };
@@ -1247,7 +1391,10 @@ int main(int argc,char** argv){
         // Retina render. Every CAD triangle remains in the scene.
         const double pixels=double(width)*height;
         constexpr double balanced_scene_pixel_budget=1500000.;
-        const double scale=a.native_resolution?1.:std::min(1.,std::sqrt(balanced_scene_pixel_budget/pixels));
+        int point_width=width,point_height=height;glfwGetWindowSize(r.window,&point_width,&point_height);
+        const double scene_budget=high_quality?balanced_scene_pixel_budget:
+          std::min(balanced_scene_pixel_budget,std::max(1.,double(point_width)*point_height));
+        const double scale=a.native_resolution?1.:std::min(1.,std::sqrt(scene_budget/pixels));
         const int scene_width=std::max(1,int(width*scale)),scene_height=std::max(1,int(height*scale));
         last_width=width;last_height=height;last_scene_width=width;last_scene_height=height;
         // A single-sample scene can be scaled only into a single-sample window.
@@ -1267,15 +1414,20 @@ int main(int argc,char** argv){
         if(r.context.fontScale!=font_scale)mjr_changeFont(font_scale,&r.context);
         auto ui_pixels=[&](mjrRect bounds){return mjrRect{bounds.left*width/ui_width,bounds.bottom*height/ui_height,
           bounds.width*width/ui_width,bounds.height*height/ui_height};};
+        const double unit=double(width)/ui_width; // framebuffer pixels per window point
+        // A translucent rounded card: an accent rail, a bright first line as the
+        // title, and the rest in a softer body colour, with no box behind the text.
         auto card=[&](mjrRect bounds,const char* text,std::array<float,3> accent={.12f,.66f,.94f}){
           const auto outer=ui_pixels(bounds);
-          mjr_rectangle(outer,.12f,.135f,.145f,.80f);
-          const int rail=std::max(3,4*width/ui_width);
-          mjr_rectangle({outer.left,outer.bottom,rail,outer.height},accent[0],accent[1],accent[2],1);
-          const int inset=std::max(8,12*width/ui_width);
-          mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,
-            {outer.left+inset,outer.bottom+4*height/ui_height,std::max(1,outer.width-inset-6),std::max(1,outer.height-8*height/ui_height)},
-            text,nullptr,&r.context);
+          {
+            ui::Scope paint(width,height);
+            ui::rounded_rect(outer.left,outer.bottom,outer.width,outer.height,10*unit,{.045f,.058f,.075f,.86f});
+            ui::rounded_outline(outer.left,outer.bottom,outer.width,outer.height,10*unit,unit,{1,1,1,.08f});
+            ui::rounded_rect(outer.left+7*unit,outer.bottom+10*unit,3*unit,std::max(0.,outer.height-20*unit),
+                             1.5*unit,{accent[0],accent[1],accent[2],1});
+          }
+          ui::paragraph(r.context,mjFONT_NORMAL,text,outer.left+18*unit,outer.bottom+outer.height-9*unit,
+                        {.95f,.97f,.99f,1},{.72f,.78f,.85f,1},width,height);
         };
         if(!a.auton_editor_open){
         const char* view=a.third_person?"Follow":a.view==App::View::Driver?"Driver":a.view==App::View::Overhead?"Overhead":"Orbit";
@@ -1535,245 +1687,313 @@ int main(int argc,char** argv){
           }
         }
         if(a.paused&&!sim.config().cad_preview&&!a.show_help&&!a.show_telemetry&&!a.auton_editor_open){
+          // Shared look for the setup and menu screens. Boxes are in window points,
+          // like the click targets in menu_click_callback, and drawn in pixels.
+          const double hover_x=a.mouse_x,hover_y=ui_height-a.mouse_y;
+          const auto hovered=[&](mjrRect box){
+            return hover_x>=box.left&&hover_x<=box.left+box.width&&hover_y>=box.bottom&&hover_y<=box.bottom+box.height;
+          };
+          const auto shape=[&](mjrRect box,double radius,ui::Color fill,ui::Color border={0,0,0,0}){
+            const auto p=ui_pixels(box);ui::Scope paint(width,height);
+            ui::rounded_rect(p.left,p.bottom,p.width,p.height,radius*unit,fill);
+            if(border[3]>0)ui::rounded_outline(p.left,p.bottom,p.width,p.height,radius*unit,std::max(1.,1.2*unit),border);
+          };
+          const auto words=[&](mjrRect box,int font,const std::string& value,ui::Color color,
+                               ui::Align align=ui::Align::Center,double padding=0){
+            ui::label(r.context,font,value,ui_pixels(box),color,width,height,align,padding*unit);
+          };
+          const auto lines=[&](mjrRect box,const std::string& value,ui::Color title,ui::Color body){
+            const auto p=ui_pixels(box);
+            ui::paragraph(r.context,mjFONT_NORMAL,value,p.left,p.bottom+p.height,title,body,width,height);
+          };
+          enum class Look { Primary, Secondary, Selected, Disabled, Chip, Red, Blue };
+          const auto button=[&](mjrRect box,const std::string& value,Look look,int font=mjFONT_NORMAL){
+            const bool hot=hovered(box)&&look!=Look::Disabled&&look!=Look::Chip;
+            ui::Color fill{.115f,.14f,.18f,1},border{1,1,1,.08f},ink{.86f,.90f,.95f,1};
+            switch(look){
+              case Look::Primary:fill={.10f,.60f,.47f,1};border={0,0,0,0};ink={.97f,.99f,.98f,1};break;
+              case Look::Selected:fill={.07f,.22f,.19f,1};border={.20f,.86f,.67f,1};ink={.97f,.99f,.99f,1};break;
+              case Look::Disabled:fill={.085f,.10f,.12f,1};border={1,1,1,.04f};ink={.42f,.47f,.52f,1};break;
+              case Look::Chip:fill={.085f,.105f,.135f,1};border={0,0,0,0};ink={.68f,.76f,.84f,1};break;
+              case Look::Red:fill={.50f,.15f,.20f,1};border={1,.55f,.58f,.25f};ink={.99f,.96f,.96f,1};break;
+              case Look::Blue:fill={.13f,.29f,.54f,1};border={.55f,.72f,1,.25f};ink={.96f,.98f,1,1};break;
+              default:break;
+            }
+            if(hot)fill=ui::mix(fill,{1,1,1,1},look==Look::Primary?.10f:.07f);
+            shape(box,8,fill,border);
+            words(box,font,value,ink);
+          };
+          const ui::Color title_ink{.96f,.97f,.99f,1},body_ink{.72f,.78f,.85f,1},muted_ink{.50f,.57f,.65f,1};
+          const ui::Color accent_ink{.36f,.86f,.70f,1};
           if(a.ready_screen&&a.setup_stage!=App::SetupStage::Mode){
             const auto panel=setup_panel_bounds(ui_width,ui_height),map=setup_map_bounds(panel);
-            auto rect=[&](mjrRect box,std::array<float,4> color){
-              mjr_rectangle(ui_pixels(box),color[0],color[1],color[2],color[3]);
-            };
-            auto label=[&](mjrRect box,int font,const std::string& value,
-                           std::array<float,3> bg,std::array<float,3> fg){
-              mjr_label(ui_pixels(box),font,value.c_str(),bg[0],bg[1],bg[2],1,
-                fg[0],fg[1],fg[2],&r.context);
-            };
-            rect({0,0,ui_width,ui_height},{.005f,.01f,.021f,.75f});
-            rect(panel,{.018f,.028f,.048f,.985f});
-            rect({panel.left,panel.bottom+panel.height-5,panel.width,5},{.18f,.82f,.68f,1});
+            mjr_rectangle({0,0,width,height},.005f,.01f,.021f,.70f);
+            shape(panel,16,{.058f,.072f,.095f,.985f},{1,1,1,.07f});
             const int stage=int(a.setup_stage);
-            label({panel.left+24,panel.bottom+panel.height-42,panel.width-48,25},mjFONT_NORMAL,
-              "01  MODE    /    02  QUADRANT    /    03  WALL POSITION    /    04  HEADING",
-              {.018f,.028f,.048f},{.38f,.85f,.73f});
-            const char* title=stage==1?"CHOOSE YOUR QUADRANT":stage==2?"PICK WALL POSITION":"SET YOUR HEADING";
-            label({panel.left+24,panel.bottom+panel.height-95,panel.width-48,44},mjFONT_BIG,
-              title,{.018f,.028f,.048f},{.96f,.98f,.99f});
-            rect({map.left-5,map.bottom-5,map.width+10,map.height+10},{.40f,.49f,.56f,1});
-            rect(map,{.10f,.15f,.17f,1});
-            const int h=map.width/2;
-            // Rotate the official field 90 degrees so the red station is below
-            // the map. The diagonals divide it into R1 bottom, R2 right, B1 top
-            // and B2 left; square cells falsely implied legal corner starts.
-            for(int row=0;row<map.height;++row){
-              const double dy=std::abs((row+.5)/double(map.height)-.5);
-              const int left=int(std::round((.5-dy)*map.width));
-              const int right=int(std::round((.5+dy)*map.width));
-              rect({map.left,map.bottom+row,left,1},{.085f,.15f,.25f,1});
-              rect({map.left+left,map.bottom+row,right-left,1},
-                row<h?std::array<float,4>{.24f,.105f,.14f,1}:
-                      std::array<float,4>{.085f,.16f,.28f,1});
-              rect({map.left+right,map.bottom+row,map.width-right,1},{.25f,.11f,.15f,1});
+            // Step indicator: done, current and upcoming steps, with a progress rail.
+            {
+              const std::array<const char*,4> steps{"1  Mode","2  Quadrant","3  Wall position","4  Heading"};
+              const int track=panel.width-48,step_width=track/4;
+              for(int i=0;i<4;++i){
+                const mjrRect slot{panel.left+24+i*step_width,panel.bottom+panel.height-44,step_width,24};
+                words(slot,mjFONT_NORMAL,steps[i],i==stage?accent_ink:i<stage?body_ink:muted_ink);
+                shape({slot.left+6,slot.bottom-5,slot.width-12,3},1.5,
+                      i<=stage?ui::Color{.20f,.86f,.67f,i==stage?1.f:.55f}:ui::Color{1,1,1,.08f});
+              }
             }
-            for(int tile=1;tile<6;++tile){
-              const int offset=map.width*tile/6;
-              rect({map.left+offset,map.bottom,1,map.height},{.55f,.61f,.61f,.15f});
-              rect({map.left,map.bottom+offset,map.width,1},{.55f,.61f,.61f,.15f});
-            }
-            for(int p=0;p<map.width;++p){
-              const int rising=int(double(p)*map.height/map.width);
-              const int falling=map.height-1-rising;
-              rect({map.left+p,map.bottom+rising-4,2,2},{.73f,.77f,.78f,.85f});
-              rect({map.left+p,map.bottom+rising+3,2,2},{.73f,.77f,.78f,.85f});
-              rect({map.left+p,map.bottom+falling,2,2},{.73f,.77f,.78f,.85f});
-            }
-            // The diagonal tape stops at the neutral Midfield diamond. Keep
-            // it visible as a separate region instead of implying a fifth
-            // valid wall-start area.
-            const int diamond=int(map.width*.16);
-            for(int row=-diamond;row<=diamond;++row){
-              const int extent=diamond-std::abs(row),cy=map.bottom+map.height/2+row;
-              rect({map.left+h-extent,cy,2*extent+1,1},{.13f,.17f,.19f,1});
-              rect({map.left+h-extent-1,cy,3,2},{.72f,.76f,.78f,1});
-              rect({map.left+h+extent-1,cy,3,2},{.72f,.76f,.78f,1});
-            }
+            const char* title=stage==1?"Choose your quadrant":stage==2?"Pick a wall position":"Set your heading";
+            words({panel.left+24,panel.bottom+panel.height-88,panel.width-48,36},mjFONT_BIG,title,title_ink);
+            const auto mp=ui_pixels(map);
             const auto to_map=[&](double x,double y){
               const double side=sim.config().field_side_m;
               return std::array<double,2>{map.left+(-y/side+.5)*map.width,
                                           map.bottom+(x/side+.5)*map.height};
             };
-            for(const auto& piece:sim.config().field.pieces)if(!piece.match_load){
-              const auto pos=to_map(piece.position_m[0],piece.position_m[1]);
-              const bool pin=piece.type=="pin";
-              const auto& color=pin?piece.top_color:piece.alliance;
-              const std::array<float,4> tint=color=="red"?std::array<float,4>{.94f,.32f,.35f,1}:
-                color=="blue"?std::array<float,4>{.30f,.61f,.96f,1}:
-                color=="yellow"?std::array<float,4>{.96f,.78f,.28f,1}:
-                                std::array<float,4>{.70f,.82f,.91f,1};
-              const int size=pin?4:7;
-              rect({int(pos[0])-size/2,int(pos[1])-size/2,size,size},tint);
+            const auto fb=[&](std::array<double,2> p){return ui::Point{p[0]*width/ui_width,p[1]*height/ui_height};};
+            const double L=mp.left,B=mp.bottom,W=mp.width,H=mp.height,cx=L+W/2,cy=B+H/2;
+            // The quadrant under the cursor, using the same rule as a click.
+            int hover_quadrant=-1;
+            if(stage==1&&hovered(map)){
+              const double du=(hover_x-map.left)/map.width-.5,dv=(hover_y-map.bottom)/map.height-.5;
+              if(std::abs(du)+std::abs(dv)>=.16)
+                hover_quadrant=std::abs(du)>std::abs(dv)?(du>0?1:3):(dv>0?2:0);
             }
-            for(const auto& structure:sim.config().field.structures){
-              if(structure.shape!="override_goal"&&structure.shape!="override_loader")continue;
-              const auto pos=to_map(structure.position_m[0],structure.position_m[1]);
-              const bool goal=structure.shape=="override_goal";
-              const int size=goal?12:8;
-              const std::array<float,4> tint{float(structure.rgba[0]),float(structure.rgba[1]),
-                                             float(structure.rgba[2]),1};
-              rect({int(pos[0])-size/2,int(pos[1])-size/2,size,size},tint);
+            {
+              ui::Scope paint(width,height);
+              ui::rounded_outline(L-6*unit,B-6*unit,W+12*unit,H+12*unit,8*unit,2*unit,{.30f,.37f,.44f,1});
+              // Rotated so the red station is below the map. The diagonals split it
+              // into R1 bottom, R2 right, B1 top and B2 left.
+              const std::array<std::vector<ui::Point>,4> wedges{{
+                {{L,B},{L+W,B},{cx,cy}},{{L+W,B},{L+W,B+H},{cx,cy}},
+                {{L+W,B+H},{L,B+H},{cx,cy}},{{L,B+H},{L,B},{cx,cy}}}};
+              const std::array<ui::Color,4> tints{{{.24f,.105f,.14f,1},{.25f,.11f,.15f,1},
+                                                   {.085f,.16f,.28f,1},{.085f,.15f,.25f,1}}};
+              for(int i=0;i<4;++i){
+                ui::fill(wedges[i],i==hover_quadrant?ui::mix(tints[i],{1,1,1,1},.12f):tints[i],0);
+              }
+              for(int tile=1;tile<6;++tile){
+                const double offset=W*tile/6;
+                ui::line({L+offset,B},{L+offset,B+H},unit,{.62f,.68f,.70f,.14f});
+                ui::line({L,B+offset},{L+W,B+offset},unit,{.62f,.68f,.70f,.14f});
+              }
+              const ui::Color tape{.76f,.80f,.82f,.85f};
+              const double gap=3.5*unit;
+              ui::line({L+gap*W/H,B},{L+W,B+H-gap},1.6*unit,tape);
+              ui::line({L,B+gap},{L+W-gap*W/H,B+H},1.6*unit,tape);
+              ui::line({L,B+H},{L+W,B},1.6*unit,tape);
+              // The neutral Midfield diamond is not a fifth start area.
+              const double d=W*.16;
+              const std::vector<ui::Point> diamond{{cx-d,cy},{cx,cy-d},{cx+d,cy},{cx,cy+d}};
+              ui::fill(diamond,{.12f,.155f,.175f,1});
+              ui::stroke(diamond,1.8*unit,{.72f,.76f,.78f,1});
+              for(const auto& piece:sim.config().field.pieces)if(!piece.match_load){
+                const auto pos=fb(to_map(piece.position_m[0],piece.position_m[1]));
+                const bool pin=piece.type=="pin";
+                const auto& color=pin?piece.top_color:piece.alliance;
+                const ui::Color tint=color=="red"?ui::Color{.94f,.32f,.35f,1}:
+                  color=="blue"?ui::Color{.30f,.61f,.96f,1}:
+                  color=="yellow"?ui::Color{.96f,.78f,.28f,1}:ui::Color{.70f,.82f,.91f,1};
+                if(pin)ui::circle(pos.x,pos.y,2.3*unit,tint);
+                else {ui::circle(pos.x,pos.y,3.8*unit,tint);ui::ring(pos.x,pos.y,3.8*unit,.8*unit,{0,0,0,.35f});}
+              }
+              for(const auto& structure:sim.config().field.structures){
+                if(structure.shape!="override_goal"&&structure.shape!="override_loader")continue;
+                const auto pos=fb(to_map(structure.position_m[0],structure.position_m[1]));
+                const ui::Color tint{float(structure.rgba[0]),float(structure.rgba[1]),float(structure.rgba[2]),1};
+                if(structure.shape=="override_goal"){
+                  ui::circle(pos.x,pos.y,6*unit,tint);ui::ring(pos.x,pos.y,6*unit,1.2*unit,{0,0,0,.4f});
+                }else ui::rounded_rect(pos.x-4.5*unit,pos.y-4.5*unit,9*unit,9*unit,2*unit,tint);
+              }
+              for(const auto& toggle:sim.config().field.toggles){
+                const auto pos=fb(to_map(toggle.position_m[0],toggle.position_m[1]));
+                const bool east_west=std::abs(toggle.position_m[0])>std::abs(toggle.position_m[1]);
+                const double w=(east_west?30:6)*unit,h=(east_west?6:30)*unit;
+                ui::rounded_rect(pos.x-w/2,pos.y-h/2,w,h,3*unit,{.96f,.70f,.34f,1});
+              }
+              if(stage>1){
+                // Each triangular quadrant reaches one perimeter wall.
+                const double t=5*unit;const ui::Color glow{.15f,.90f,.73f,1};
+                const auto selected=a.start_quadrant;
+                if(selected==vexsim::StartQuadrant::R1)ui::rounded_rect(L,B-t/2,W,t,t/2,glow);
+                else if(selected==vexsim::StartQuadrant::R2)ui::rounded_rect(L+W-t/2,B,t,H,t/2,glow);
+                else if(selected==vexsim::StartQuadrant::B1)ui::rounded_rect(L,B+H-t/2,W,t,t/2,glow);
+                else ui::rounded_rect(L-t/2,B,t,H,t/2,glow);
+                try{
+                  const auto pose=a.selected_start();
+                  const double angle=pose.heading_deg*vexsim::pi/180;
+                  const auto point=[&](double local_x,double local_y){
+                    const double x=pose.x_m+local_x*std::cos(angle)-local_y*std::sin(angle);
+                    const double y=pose.y_m+local_x*std::sin(angle)+local_y*std::cos(angle);
+                    return fb(to_map(x,y));
+                  };
+                  const double half_width=sim.config().width_m/2,half_length=sim.config().length_m/2;
+                  const std::vector<ui::Point> outline{point(-half_width,-half_length),point(half_width,-half_length),
+                                                       point(half_width,half_length),point(-half_width,half_length)};
+                  ui::fill(outline,{1,1,1,.10f});
+                  ui::stroke(outline,2*unit,{.99f,.99f,.99f,1});
+                  const auto centre=point(0,0),front=point(0,half_length+.10);
+                  const auto left=point(-.045,half_length+.04),right=point(.045,half_length+.04);
+                  ui::line(centre,point(0,half_length+.05),2.4*unit,{.98f,.72f,.31f,1});
+                  ui::fill({left,right,front},{.98f,.72f,.31f,1});
+                  ui::circle(centre.x,centre.y,4*unit,{.18f,.91f,.75f,1});
+                }catch(const std::exception&){} // The side card reports an invalid choice.
+              }
             }
-            for(const auto& toggle:sim.config().field.toggles){
-              const auto pos=to_map(toggle.position_m[0],toggle.position_m[1]);
-              const bool east_west=std::abs(toggle.position_m[0])>std::abs(toggle.position_m[1]);
-              rect({int(pos[0])-(east_west?15:3),int(pos[1])-(east_west?3:15),
-                    east_west?30:6,east_west?6:30},{.96f,.70f,.34f,1});
-            }
-            const auto selected=a.start_quadrant;
             if(stage==1){
               const std::array<std::pair<vexsim::StartQuadrant,const char*>,4> quadrants{{
-                {vexsim::StartQuadrant::R1,"1  R1  RED"},
-                {vexsim::StartQuadrant::R2,"2  R2  RED"},
-                {vexsim::StartQuadrant::B1,"3  B1  BLUE"},
-                {vexsim::StartQuadrant::B2,"4  B2  BLUE"}}};
+                {vexsim::StartQuadrant::R1,"1   R1  Red"},
+                {vexsim::StartQuadrant::R2,"2   R2  Red"},
+                {vexsim::StartQuadrant::B1,"3   B1  Blue"},
+                {vexsim::StartQuadrant::B2,"4   B2  Blue"}}};
+              const int h=map.width/2;
               for(size_t i=0;i<quadrants.size();++i){
                 const int qx=map.left+(i==1?map.width*5/6:i==3?map.width/6:h)-55;
                 const int qy=map.bottom+(i==0?map.height/6:i==2?map.height*5/6:h)-14;
                 const bool enabled=a.session_mode!=App::SessionMode::Skills||
                   vexsim::allowed_skills_quadrant(sim.config(),quadrants[i].first);
-                label({qx,qy,110,28},mjFONT_NORMAL,quadrants[i].second,
-                  enabled?(i<2?std::array<float,3>{.39f,.13f,.18f}:
-                                 std::array<float,3>{.11f,.23f,.43f}):std::array<float,3>{.20f,.22f,.24f},
-                  enabled?std::array<float,3>{.97f,.98f,.98f}:std::array<float,3>{.55f,.59f,.63f});
+                button({qx,qy,110,28},quadrants[i].second,!enabled?Look::Disabled:i<2?Look::Red:Look::Blue);
               }
-            }else{
-              // Each triangular quadrant reaches one perimeter wall.
-              if(selected==vexsim::StartQuadrant::R1)
-                rect({map.left,map.bottom,map.width,5},{.15f,.90f,.73f,1});
-              else if(selected==vexsim::StartQuadrant::R2)
-                rect({map.left+map.width-5,map.bottom,5,map.height},{.15f,.90f,.73f,1});
-              else if(selected==vexsim::StartQuadrant::B1)
-                rect({map.left,map.bottom+map.height-5,map.width,5},{.15f,.90f,.73f,1});
-              else rect({map.left,map.bottom,5,map.height},{.15f,.90f,.73f,1});
-              try{
-                const auto pose=a.selected_start();
-                const double angle=pose.heading_deg*vexsim::pi/180;
-                const auto point=[&](double local_x,double local_y){
-                  const double x=pose.x_m+local_x*std::cos(angle)-local_y*std::sin(angle);
-                  const double y=pose.y_m+local_x*std::sin(angle)+local_y*std::cos(angle);
-                  return to_map(x,y);
-                };
-                const auto draw_line=[&](std::array<double,2> from,std::array<double,2> to,
-                                         std::array<float,4> color){
-                  for(int i=0;i<=28;++i){const double t=i/28.;
-                    rect({int(from[0]+(to[0]-from[0])*t)-2,int(from[1]+(to[1]-from[1])*t)-2,4,4},color);}
-                };
-                const double half_width=sim.config().width_m/2,half_length=sim.config().length_m/2;
-                const auto c0=point(-half_width,-half_length),c1=point(half_width,-half_length);
-                const auto c2=point(half_width,half_length),c3=point(-half_width,half_length);
-                draw_line(c0,c1,{.99f,.99f,.99f,1});draw_line(c1,c2,{.99f,.99f,.99f,1});
-                draw_line(c2,c3,{.99f,.99f,.99f,1});draw_line(c3,c0,{.99f,.99f,.99f,1});
-                const auto centre=point(0,0),front=point(0,half_length+.10);
-                draw_line(centre,front,{.98f,.72f,.31f,1});
-                rect({int(centre[0])-5,int(centre[1])-5,10,10},{.18f,.91f,.75f,1});
-              }catch(const std::exception&){} // The side card reports an invalid choice.
             }
             const int side=map.left+map.width+22,side_width=panel.left+panel.width-side-24;
-            const char* name=a.session_mode==App::SessionMode::Skills?"SKILLS":
-                             a.session_mode==App::SessionMode::Auton?"AUTON SIM":"FREE PRACTICE";
-            label({side,map.bottom+map.height-34,side_width,32},mjFONT_NORMAL,
-              std::string("SESSION  /  ")+name,{.063f,.11f,.15f},{.96f,.98f,.99f});
-            const char* hint=stage==1?"Select one field quadrant.\nThe robot must start at a wall.":
-              stage==2?"Click along the glowing wall.\nThe robot snaps flush to it.":
-                       "Click inside the map to aim.\nThe orange line is the front.";
-            mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,ui_pixels({side,map.bottom+map.height-102,
-                        side_width,58}),hint,nullptr,&r.context);
+            const char* name=a.session_mode==App::SessionMode::Skills?"Skills":
+                             a.session_mode==App::SessionMode::Auton?"Auton Sim":"Free Practice";
+            button({side,map.bottom+map.height-34,side_width,32},std::string("Session:  ")+name,Look::Chip);
+            const char* hint=stage==1?"Select a field quadrant\nThe robot must start against a wall":
+              stage==2?"Click along the glowing wall\nThe robot snaps flush to it":
+                       "Click inside the map to aim\nThe orange arrow is the front";
+            lines({side+4,map.bottom+map.height-110,side_width-8,64},hint,title_ink,body_ink);
+            if(a.session_mode==App::SessionMode::Auton)
+              button(saved_button_bounds(panel,map),"L   Saved Autons",Look::Selected);
+            else lines({side+4,map.bottom+map.height-186,side_width-8,56},
+              a.session_mode==App::SessionMode::Skills?
+                "Override Skills\nRed station quadrant only":"Start requirements\nPins, Cups and Toggles may touch",
+              accent_ink,body_ink);
             if(stage>1){
-              try{const auto pose=a.selected_start();char detail[180];
-                const char* wall=pose.wall==vexsim::StartWall::North?"NORTH":
-                  pose.wall==vexsim::StartWall::South?"SOUTH":
-                  pose.wall==vexsim::StartWall::West?"WEST":"EAST";
-                std::snprintf(detail,sizeof(detail),"WALL  %s\nX  %+.2f m\nY  %+.2f m\nHEADING  %+.0f deg",
-                  wall,pose.x_m,pose.y_m,pose.heading_deg);
-                mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,ui_pixels({side,map.bottom+74,
-                            side_width,110}),detail,nullptr,&r.context);
+              try{const auto pose=a.selected_start();
+                const char* wall=pose.wall==vexsim::StartWall::North?"North":
+                  pose.wall==vexsim::StartWall::South?"South":
+                  pose.wall==vexsim::StartWall::West?"West":"East";
+                char x[32],y[32],heading[32];
+                std::snprintf(x,sizeof(x),"%+.2f m",pose.x_m);std::snprintf(y,sizeof(y),"%+.2f m",pose.y_m);
+                std::snprintf(heading,sizeof(heading),"%+.0f deg",pose.heading_deg);
+                const std::array<std::pair<const char*,std::string>,4> rows{{
+                  {"Wall",wall},{"X",x},{"Y",y},{"Heading",heading}}};
+                // Fits between the key hint and the Saved Autons / requirements slot.
+                const int table_top=map.bottom+std::min(188,map.height-192),table_height=table_top-(map.bottom+70);
+                const int pitch=std::max(16,(table_height-12)/4);
+                shape({side,map.bottom+70,side_width,table_height},10,{.075f,.093f,.12f,1});
+                for(size_t i=0;i<rows.size();++i){
+                  const mjrRect row{side+14,table_top-6-pitch*int(i+1),side_width-28,pitch};
+                  words(row,mjFONT_NORMAL,rows[i].first,muted_ink,ui::Align::Left);
+                  words(row,mjFONT_NORMAL,rows[i].second,title_ink,ui::Align::Right);
+                }
               }catch(const std::exception&){}
             }
-            mjr_overlay(mjFONT_NORMAL,mjGRID_TOPLEFT,ui_pixels({side,map.bottom+map.height-178,
-                        side_width,48}),
-              a.session_mode==App::SessionMode::Skills?
-                "OVERRIDE SKILLS\nRed station quadrant only":"START REQUIREMENTS\nTouch wall, clear field objects",
-              nullptr,&r.context);
-            label({side,map.bottom+15,side_width,44},mjFONT_NORMAL,
-              stage==1?"1-4  PICK QUADRANT":stage==2?"ARROWS  ADJUST WALL":"LEFT/RIGHT  15 DEG",
-              {.063f,.11f,.15f},{.75f,.86f,.91f});
-            label({panel.left+24,panel.bottom+20,146,48},mjFONT_NORMAL,
-              "ESC  /  BACK",{.067f,.10f,.145f},{.86f,.91f,.95f});
-            label({panel.left+panel.width-254,panel.bottom+20,230,48},mjFONT_NORMAL,
+            button({side,map.bottom+15,side_width,40},
+              stage==1?"1-4   Pick a quadrant":stage==2?"Arrows   Adjust along the wall":"Left / Right   Turn 15 deg",
+              Look::Chip);
+            button({panel.left+24,panel.bottom+20,146,48},"Esc   Back",Look::Secondary);
+            button({panel.left+panel.width-254,panel.bottom+20,230,48},
               stage==3?(a.session_mode==App::SessionMode::Auton?
-                (a.external_auton&&a.plugin_selected?"START ROBOT CODE":"OPEN AUTON EDITOR"):
-                "START SESSION"):
-                "ENTER  /  CONTINUE",
-              {.13f,.64f,.51f},{.98f,.99f,.99f});
-            if(now<a.notice_until)label({side,map.bottom+212,side_width,54},mjFONT_NORMAL,
-              a.notice,{.29f,.15f,.12f},{1,.84f,.61f});
+                (a.external_auton&&a.plugin_selected?"Start Robot Code":"Open Auton Editor"):
+                "Start Session"):"Continue   Enter",
+              Look::Primary);
+            if(now<a.notice_until){
+              const mjrRect box{side,map.bottom+212,side_width,54};
+              shape(box,10,{.30f,.16f,.11f,.96f},{1,.70f,.40f,.35f});
+              lines({box.left+12,box.bottom+box.height-8,box.width-24,box.height-12},a.notice,{1,.86f,.64f,1},{1,.86f,.64f,1});
+            }
           }else{
           const auto panel=menu_panel_bounds(ui_width,ui_height);
-          mjr_rectangle({0,0,width,height},.008f,.012f,.022f,.55f);
-          mjr_rectangle(ui_pixels(panel),.018f,.027f,.046f,.97f);
-          mjr_rectangle(ui_pixels({panel.left,panel.bottom+panel.height-5,panel.width,5}),.16f,.82f,.62f,1);
-          auto label=[&](mjrRect rect,int font,const char* value,std::array<float,3> background,std::array<float,3> foreground){
-            mjr_label(ui_pixels(rect),font,value,background[0],background[1],background[2],1,
-              foreground[0],foreground[1],foreground[2],&r.context);
-          };
+          mjr_rectangle({0,0,width,height},.005f,.01f,.021f,.60f);
+          shape(panel,18,{.058f,.072f,.095f,.985f},{1,1,1,.07f});
           std::string robot_name;
           for(unsigned char ch:sim.config().name){
             if(ch>=128||robot_name.size()>=36)break; // MuJoCo's label font is ASCII-only.
             robot_name.push_back(char(ch));
           }
           while(!robot_name.empty()&&robot_name.back()==' ')robot_name.pop_back();
-          const std::string station=(robot_name.empty()?"ROBOT":robot_name)+"  /  DRIVER STATION";
-          label({panel.left+24,panel.bottom+420,panel.width-48,28},mjFONT_NORMAL,
-            station.c_str(),{.018f,.027f,.046f},{.30f,.84f,.70f});
-          label({panel.left+24,panel.bottom+352,panel.width-48,62},mjFONT_BIG,
-            a.ready_screen?"READY TO DRIVE":"PAUSED",{.018f,.027f,.046f},{.96f,.97f,.99f});
-          label({panel.left+24,panel.bottom+319,panel.width-48,27},mjFONT_NORMAL,
-            a.session_mode==App::SessionMode::Skills?"DRIVER SKILLS  /  TIMED RUN":
+          const std::string station=(robot_name.empty()?"Robot":robot_name)+"   |   Driver Station";
+          words({panel.left+24,panel.bottom+420,panel.width-48,28},mjFONT_NORMAL,station,accent_ink);
+          words({panel.left+24,panel.bottom+356,panel.width-48,58},mjFONT_BIG,
+            a.ready_screen?"Ready to Drive":"Paused",title_ink);
+          words({panel.left+24,panel.bottom+319,panel.width-48,27},mjFONT_NORMAL,
+            a.session_mode==App::SessionMode::Skills?"Driver skills  -  a timed run":
             a.session_mode==App::SessionMode::Auton?
-              (a.external_auton&&a.plugin_selected?"AUTONOMOUS  /  RUN YOUR ROBOT CODE":
-                "AUTONOMOUS  /  BUILD AND RUN A ROUTINE"):
-            "FREE PRACTICE  /  DRIVE AT YOUR OWN PACE",
-            {.018f,.027f,.046f},{.62f,.70f,.82f});
+              (a.external_auton&&a.plugin_selected?"Autonomous  -  run your robot code":
+                "Autonomous  -  build and run a routine"):
+            "Free practice  -  drive at your own pace",body_ink);
           const int third=(panel.width-64)/3;
           if(a.ready_screen){
-            auto mode_card=[&](int index,App::SessionMode mode,const char* title){
-              const bool selected=a.session_mode==mode;
-              label({panel.left+24+index*(third+8),panel.bottom+250,third,54},mjFONT_NORMAL,
-                title,selected?std::array<float,3>{.13f,.40f,.34f}:std::array<float,3>{.06f,.10f,.15f},
-                selected?std::array<float,3>{.98f,.99f,.99f}:std::array<float,3>{.72f,.80f,.88f});
+            auto mode_card=[&](int index,App::SessionMode mode,const char* title,bool enabled=true){
+              const mjrRect box{panel.left+24+index*(third+8),panel.bottom+250,third,54};
+              button(box,title,!enabled?Look::Disabled:a.session_mode==mode?Look::Selected:Look::Secondary);
             };
-            mode_card(0,App::SessionMode::Practice,"1  FREE PRACTICE");
-            mode_card(1,App::SessionMode::Skills,sim.config().has_field?"2  SKILLS":"2  NEED FIELD");
-            mode_card(2,App::SessionMode::Auton,"3  AUTON SIM");
-          }else label({panel.left+24,panel.bottom+250,panel.width-48,54},mjFONT_NORMAL,
-            "SESSION PAUSED  /  ENTER TO RESUME",{.06f,.10f,.15f},{.78f,.88f,.94f});
-          std::string input_label=std::string("INPUT  /  ")+a.input_source();
-          label({panel.left+24,panel.bottom+200,panel.width-48,32},mjFONT_NORMAL,
-            input_label.c_str(),{.045f,.066f,.094f},{.88f,.92f,.99f});
-          label({panel.left+24,panel.bottom+168,panel.width-48,28},mjFONT_NORMAL,
-            sim.config().bodies.empty()?"STICKS DRIVE  /  R1-R2 LIFT  /  Y-B INTAKE":
-              "STICKS DRIVE  /  F1 SHOWS THIS ROBOT'S BINDINGS",
-            {.045f,.066f,.094f},{.76f,.83f,.92f});
+            mode_card(0,App::SessionMode::Practice,"1   Free Practice");
+            mode_card(1,App::SessionMode::Skills,sim.config().has_field?"2   Skills":"2   Skills (no field)",
+                      sim.config().has_field);
+            mode_card(2,App::SessionMode::Auton,"3   Auton Sim");
+          }else button({panel.left+24,panel.bottom+250,panel.width-48,54},
+            "Session paused  -  press Enter to resume",Look::Chip);
+          shape({panel.left+24,panel.bottom+160,panel.width-48,72},10,{.075f,.093f,.12f,1});
+          words({panel.left+40,panel.bottom+198,panel.width-80,28},mjFONT_NORMAL,"Input",muted_ink,ui::Align::Left);
+          words({panel.left+40,panel.bottom+198,panel.width-80,28},mjFONT_NORMAL,a.input_source(),title_ink,ui::Align::Right);
+          words({panel.left+40,panel.bottom+166,panel.width-80,28},mjFONT_NORMAL,"Controls",muted_ink,ui::Align::Left);
+          words({panel.left+40,panel.bottom+166,panel.width-80,28},mjFONT_NORMAL,
+            sim.config().bodies.empty()?"Sticks drive   R1/R2 lift   Y/B intake":
+              "Sticks drive   F1 shows this robot's bindings",body_ink,ui::Align::Right);
           const int half=(panel.width-60)/2;
-          label({panel.left+24,panel.bottom+105,half,40},mjFONT_NORMAL,
-            "F1  /  CONTROLS",{.066f,.096f,.137f},{.94f,.96f,.99f});
-          label({panel.left+panel.width-24-half,panel.bottom+105,half,40},mjFONT_NORMAL,
-            "T  /  DRIVER POV",{.066f,.096f,.137f},{.94f,.96f,.99f});
-          label({panel.left+24,panel.bottom+26,panel.width-48,54},mjFONT_BIG,
+          button({panel.left+24,panel.bottom+105,half,40},"F1   Controls",Look::Secondary);
+          button({panel.left+panel.width-24-half,panel.bottom+105,half,40},"T   Driver POV",Look::Secondary);
+          button({panel.left+24,panel.bottom+26,panel.width-48,54},
             a.ready_screen?(a.session_mode==App::SessionMode::Auton?
-              (a.external_auton&&a.plugin_selected?"ENTER  START ROBOT CODE":"ENTER  OPEN AUTON EDITOR"):
-              "ENTER  START DRIVING"):
-              "ENTER  RESUME DRIVING",
-            {.13f,.64f,.51f},{.98f,.99f,.99f});
-          if(now<a.notice_until)label({panel.left+24,panel.bottom+7,panel.width-48,18},mjFONT_NORMAL,
-            a.notice.c_str(),{.018f,.027f,.046f},{.98f,.72f,.32f});
+              (a.external_auton&&a.plugin_selected?"Start Robot Code":"Open Auton Editor"):
+              "Start Driving"):"Resume Driving",
+            Look::Primary,mjFONT_BIG);
+          if(now<a.notice_until)words({panel.left+24,panel.bottom+5,panel.width-48,20},mjFONT_NORMAL,
+            a.notice,{.98f,.72f,.32f,1});
           }
         }
+        }
+        if(a.saved_open){
+          mjr_rectangle({0,0,width,height},.005f,.01f,.021f,.72f);
+          const auto list=saved_panel_bounds(ui_width,ui_height,a.saved_autons.size());
+          const double hover_x=a.mouse_x,hover_y=ui_height-a.mouse_y;
+          const auto lp=ui_pixels(list);
+          {
+            ui::Scope paint(width,height);
+            ui::rounded_rect(lp.left,lp.bottom,lp.width,lp.height,16*unit,{.058f,.072f,.095f,.985f});
+            ui::rounded_outline(lp.left,lp.bottom,lp.width,lp.height,16*unit,unit,{1,1,1,.07f});
+          }
+          const mjrRect heading{list.left+20,list.bottom+list.height-50,list.width-40,34};
+          ui::label(r.context,mjFONT_NORMAL,"Saved Autons",ui_pixels(heading),{.96f,.97f,.99f,1},width,height,
+                    ui::Align::Left,4*unit);
+          ui::label(r.context,mjFONT_NORMAL,"Each run starts at your start pose",ui_pixels(heading),
+                    {.50f,.57f,.65f,1},width,height,ui::Align::Right,4*unit);
+          for(size_t i=0;i<saved_visible_rows(list,a.saved_autons.size());++i){
+            const auto row=saved_row_bounds(list,i);const bool selected=i==a.saved_cursor;
+            const bool hot=hover_x>=row.left&&hover_x<=row.left+row.width&&hover_y>=row.bottom&&hover_y<=row.bottom+row.height;
+            std::string status=a.saved_status(i);
+            const bool ready=status=="READY"||status=="ROUTINE";
+            for(size_t c=1;c<status.size();++c)status[c]=char(std::tolower(static_cast<unsigned char>(status[c])));
+            const auto rp=ui_pixels(row);
+            const mjrRect pill{row.left+row.width-124,row.bottom+(row.height-24)/2,112,24};
+            {
+              ui::Scope paint(width,height);
+              ui::rounded_rect(rp.left,rp.bottom,rp.width,rp.height,9*unit,
+                selected?ui::Color{.07f,.22f,.19f,1}:hot?ui::Color{.13f,.16f,.20f,1}:ui::Color{.085f,.105f,.135f,1});
+              if(selected)ui::rounded_outline(rp.left,rp.bottom,rp.width,rp.height,9*unit,1.2*unit,{.20f,.86f,.67f,1});
+              const auto pp=ui_pixels(pill);
+              ui::rounded_rect(pp.left,pp.bottom,pp.width,pp.height,12*unit,
+                ready?ui::Color{.10f,.30f,.24f,1}:ui::Color{.33f,.23f,.08f,1});
+            }
+            ui::label(r.context,mjFONT_NORMAL,a.saved_autons[i].name,ui_pixels({row.left,row.bottom,row.width-140,row.height}),
+                      {.96f,.97f,.99f,1},width,height,ui::Align::Left,16*unit);
+            ui::label(r.context,mjFONT_NORMAL,status,ui_pixels(pill),
+                      ready?ui::Color{.48f,.92f,.74f,1}:ui::Color{.99f,.79f,.42f,1},width,height);
+          }
+          ui::label(r.context,mjFONT_NORMAL,"Click or Enter to run     Arrows select     Esc closes",
+                    ui_pixels({list.left+20,list.bottom+12,list.width-40,30}),{.50f,.57f,.65f,1},width,height);
         }
         if(a.auton_editor_open){
           mjr_rectangle({0,0,width,height},.008f,.012f,.022f,.94f);
@@ -1899,7 +2119,55 @@ int main(int argc,char** argv){
           if(!a.paused||a.single_step||sim.ticks()!=0)throw std::runtime_error("CAD preview must remain static");
           smoke_checked=true;glfwSetWindowShouldClose(r.window,1);
         }
-        if(smoke&&!sim.config().cad_preview&&s.time_s>=6){
+        // Saved Autons, as a team uses it: Auton Sim, a start pose, the list,
+        // a run, then a re-run that must start from the same pose and end in
+        // the same place.
+        if(smoke_saved&&measured_frames>=30){
+          bool hold=false;
+          if(smoke_saved_state==0)a.key(GLFW_KEY_3);
+          else if(smoke_saved_state==1)a.key(GLFW_KEY_1);
+          else if(smoke_saved_state==2)a.key(GLFW_KEY_ENTER);
+          else if(smoke_saved_state==3){a.open_saved();if(!a.saved_open)throw std::runtime_error("Saved Autons did not open: "+a.notice);}
+          else if(smoke_saved_state==4){
+            save_frame(r.context,width,height,"/private/tmp/vex-sim-saved.ppm");
+            a.launch_saved(0);
+            if(a.saved_autons[0].has_start){
+              const auto pose=a.selected_start();
+              a.view=App::View::Orbit;a.third_person=false;a.camera.type=mjCAMERA_FREE;
+              a.camera.lookat[0]=pose.x_m+.3;a.camera.lookat[1]=pose.y_m+.35;a.camera.lookat[2]=.2;
+              a.camera.azimuth=90;a.camera.elevation=-60;a.camera.distance=2.2;
+            }
+          }else if(smoke_saved_state==5){
+            if(plugin_failed)throw std::runtime_error("saved auton failed: "+a.notice);
+            if(a.plugin_running&&s.time_s>=smoke_saved_frame){
+              const std::string path="/private/tmp/vex-sim-saved-t"+std::to_string(int(smoke_saved_frame))+".ppm";
+              save_frame(r.context,width,height,path.c_str());smoke_saved_frame+=1;
+            }
+            if(!plugin_finished||(!a.plugin_running&&a.saved_pending>=0))hold=true;
+            else{
+              smoke_saved_end=plugin_end;plugin_finished=false;
+              a.key(GLFW_KEY_Y);
+              const auto again=sim.state();const auto pose=a.selected_start();
+              if(!a.plugin_running||again.time_s!=0||std::hypot(again.x_m-pose.x_m,again.y_m-pose.y_m)>.02)
+                throw std::runtime_error("re-run did not restart from the selected start pose");
+            }
+          }else if(smoke_saved_state==6){
+            if(plugin_failed)throw std::runtime_error("saved auton re-run failed: "+a.notice);
+            if(!plugin_finished)hold=true;
+            else{
+              const auto end=plugin_end;
+              save_frame(r.context,width,height,"/private/tmp/vex-sim-saved-run.ppm");
+              std::cout<<"Saved auton runs ended at ("<<smoke_saved_end.x_m<<", "<<smoke_saved_end.y_m<<") at "
+                       <<smoke_saved_end.time_s<<" s and ("<<end.x_m<<", "<<end.y_m<<") at "<<end.time_s<<" s\n";
+              if(end.time_s!=smoke_saved_end.time_s||end.x_m!=smoke_saved_end.x_m||end.y_m!=smoke_saved_end.y_m)
+                throw std::runtime_error("re-running the saved auton from its start pose gave a different result");
+              std::cout<<"PASS: Saved Autons list, build cache, run from start pose, identical re-run\n";
+              smoke_checked=true;glfwSetWindowShouldClose(r.window,1);
+            }
+          }
+          if(!hold)++smoke_saved_state;
+        }
+        if(smoke&&!smoke_saved&&!sim.config().cad_preview&&s.time_s>=6){
           if(smoke_plugin&&(!plugin_finished||plugin_failed))
             throw std::runtime_error("graphical autonomous plug-in did not finish cleanly");
           if(std::hypot(s.x_m-sim.config().start_x_m,s.y_m-sim.config().start_y_m)<.05)throw std::runtime_error("drive smoke failure: robot did not move");

@@ -54,14 +54,27 @@ void prune_model_cache(const std::filesystem::path& directory, const std::filesy
 }
 namespace {
 constexpr double grasp_userdata_tag=1516.2027;
+constexpr int userdata_chassis=3,userdata_start_count=4,userdata_start_bodies=5;
 mjfConFilt previous_contact_filter=nullptr;
+bool body_descends_from(const mjModel* m,int body,int ancestor) {
+  while(body>0){if(body==ancestor)return true;body=m->body_parentid[body];}
+  return false;
+}
 int grasp_contact_filter(const mjModel* m,mjData* d,int g1,int g2) {
-  if(m->nuserdata==3 && d->userdata[0]==grasp_userdata_tag) {
+  if(m->nuserdata>=userdata_start_bodies && d->userdata[0]==grasp_userdata_tag) {
     const int b1=m->geom_bodyid[g1],b2=m->geom_bodyid[g2];
     for(int slot=1;slot<=2;++slot) {
       const int held=static_cast<int>(d->userdata[slot])-1;
       if(held>=0 && ((b1==held && (m->geom_contype[g2]&8)) ||
         (b2==held && (m->geom_contype[g1]&8))))return 1;
+    }
+    const int chassis=static_cast<int>(d->userdata[userdata_chassis])-1;
+    const int count=std::clamp(static_cast<int>(d->userdata[userdata_start_count]),0,
+                               m->nuserdata-userdata_start_bodies);
+    if(chassis>=0)for(int i=0;i<count;++i){
+      const int ignored=static_cast<int>(d->userdata[userdata_start_bodies+i])-1;
+      if(ignored>=0&&((body_descends_from(m,b1,chassis)&&body_descends_from(m,b2,ignored))||
+                      (body_descends_from(m,b2,chassis)&&body_descends_from(m,b1,ignored))))return 1;
     }
   }
   return previous_contact_filter?previous_contact_filter(m,d,g1,g2):0;
@@ -297,7 +310,35 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
     loader_body_.push_back(mj_name2id(model_.get(),mjOBJ_BODY,s.name.c_str()));
     loader_dof_.push_back(model_->jnt_dofadr[joint]);loader_qpos_.push_back(model_->jnt_qposadr[joint]);loader_target_.push_back(0);
   }
+  for(const auto& motor:config_.motors){
+    MotorSource source;const auto& name=motor.assignment;
+    if(name.rfind("wheel",0)==0&&name.size()>5){
+      const size_t wheel=std::stoul(name.substr(5));
+      if(wheel<qpos_.size())source={qpos_[wheel],dof_[wheel],config_.external_ratio};
+    } else if(name=="lift"&&lift_dof_>=0)source={lift_qpos_,lift_dof_,lift_leverage(config_.lift)};
+    else if(name=="claw"&&claw_dof_>=0)source={claw_qpos_,claw_dof_,1/config_.claw.gear_ratio};
+    else {
+      for(const auto& entry:imported_)if(entry.dof>=0&&config_.bodies[entry.body].name==name){
+        source={entry.qpos,entry.dof,entry.leverage};break;}
+      // A roller turns at its motor's speed; a mirrored roller turns the other way.
+      const std::string command=name=="toggle_roller"?"toggle":name;
+      if(source.qpos<0)for(size_t r=0;r<config_.rollers.size();++r){
+        const auto& roller=config_.rollers[r];
+        if(roller.linked_to.empty()&&(roller.command==command||roller.name==name)){
+          const int joint=mj_name2id(model_.get(),mjOBJ_JOINT,(roller.name+"_hinge").c_str());
+          source={model_->jnt_qposadr[joint],roller_dof_[r],roller.reversed?-1.:1.};break;
+        }
+      }
+    }
+    motor_source_.push_back(source);
+  }
+  motor_tare_.assign(motor_source_.size(),0);
   reset();
+}
+void Simulation::tare_encoders(){
+  for(size_t i=0;i<qpos_.size();++i)encoder_tare_rad_[i]=data_->qpos[qpos_[i]];
+  for(size_t i=0;i<motor_source_.size();++i)
+    if(motor_source_[i].qpos>=0)motor_tare_[i]=data_->qpos[motor_source_[i].qpos];
 }
 bool Simulation::select_preload(const std::string& alliance) {
   if(alliance!="red"&&alliance!="blue")throw std::runtime_error("Preload alliance must be red or blue");
@@ -323,11 +364,27 @@ void Simulation::seat_preload() {
   if(chosen<0)return;
   held_[0]={};held_[0].index=chosen;
   held_[1]={};ejecting_={-1,-1};
+  // Start the preload exactly where a floor-fed Pin settles once intaken:
+  // aligned with the lowered claw and held at the wrist rollers' capture point,
+  // which is the hold target once seating finishes. Nothing drags it into place.
   const int q=piece_qpos_[chosen];
   const auto* grip=data_->site_xpos+3*grip_site_;
-  for(int a=0;a<3;++a)data_->qpos[q+a]=grip[a];
-  data_->qpos[q+3]=1;for(int a=4;a<7;++a)data_->qpos[q+a]=0;
-  mju_negQuat(held_[0].relative_quat.data(),data_->xquat+4*claw_body_);
+  const auto* wrist=data_->xmat+9*claw_body_;
+  mjtNum mouth[3]{};int wrist_rollers=0;
+  for(const auto& roller:config_.rollers)if(roller.command=="gripper"&&roller.parent=="claw"){
+    const int body=mj_name2id(model_.get(),mjOBJ_BODY,roller.name.c_str());
+    for(int a=0;a<3;++a)mouth[a]+=data_->xpos[3*body+a];++wrist_rollers;
+  }
+  auto& offset=held_[0].offset;
+  if(wrist_rollers){
+    for(auto& value:mouth)value/=wrist_rollers;
+    mjtNum delta[3];mju_sub3(delta,mouth,grip);mju_mulMatTVec(offset.data(),wrist,delta,3,3);
+  }
+  mjtNum world[3];mju_mulMatVec(world,wrist,offset.data(),3,3);
+  for(int a=0;a<3;++a)data_->qpos[q+a]=grip[a]+world[a];
+  // Axis along the wrist, as the flexwheels align a captured Pin.
+  for(int a=0;a<4;++a)data_->qpos[q+3+a]=data_->xquat[4*claw_body_+a];
+  held_[0].relative_quat={1,0,0,0};
   piece_active_[chosen]=true;
   data_->userdata[1]=piece_body_[chosen]+1;data_->userdata[2]=0;
   mechanisms_.held=1;mechanisms_.held_pin=true;mechanisms_.held_cup=false;
@@ -345,6 +402,7 @@ void Simulation::place_robot(double x_m, double y_m, double heading_deg) {
   if(x_m+footprint.min_x< -inner-tolerance||x_m+footprint.max_x>inner+tolerance||
      y_m+footprint.min_y< -inner-tolerance||y_m+footprint.max_y>inner+tolerance)
     throw std::runtime_error("start pose puts the robot through the perimeter wall");
+  start_grace_body_.clear();sync_start_contact_grace();
   const double yaw=radians(heading_deg),start_yaw=radians(config_.start_heading_deg);
   if(config_.keep_upright){
     // The two slide axes were baked to the start heading, so the placement is
@@ -370,13 +428,64 @@ void Simulation::place_robot(double x_m, double y_m, double heading_deg) {
   true_rotation_deg_=imu_reading_deg_=imu_sampled_deg_=0;
   mj_forward(model_.get(),data_.get());
   if(!preload_alliance_.empty()&&ticks_==0)seat_preload();
+  // The picker may set the robot against a loose Scoring Object or a Toggle.
+  // Remember only the objects touched by this pose. They keep colliding with
+  // the floor and the rest of the field, but not this robot until it has moved
+  // clear, avoiding the launch/topple impulse from an initial interpenetration.
+  for(int i=0;i<data_->ncon;++i){
+    const auto& contact=data_->contact[i];if(contact.dist>0)continue;
+    const int b1=model_->geom_bodyid[contact.geom1],b2=model_->geom_bodyid[contact.geom2];
+    const int other=robot_body(b1)&&!robot_body(b2)?b2:robot_body(b2)&&!robot_body(b1)?b1:-1;
+    if(other>=0&&start_grace_candidate(other)&&!start_contact_graced(other))
+      start_grace_body_.push_back(other);
+  }
+  // A welded upright Pin-in-Cup pair must be protected as a unit. Otherwise the
+  // untouched half can transfer the very setup impulse this grace is preventing.
+  for(const auto& pair:nested_pairs_)if(data_->eq_active[pair.equality]&&
+      (start_contact_graced(piece_body_[pair.cup])||start_contact_graced(piece_body_[pair.pin]))) {
+    if(!start_contact_graced(piece_body_[pair.cup]))start_grace_body_.push_back(piece_body_[pair.cup]);
+    if(!start_contact_graced(piece_body_[pair.pin]))start_grace_body_.push_back(piece_body_[pair.pin]);
+  }
+  sync_start_contact_grace();
   tare_encoders();
 }
+bool Simulation::robot_body(int body) const {
+  return body_descends_from(model_.get(),body,chassis_);
+}
+bool Simulation::start_grace_candidate(int body) const {
+  return std::find(piece_body_.begin(),piece_body_.end(),body)!=piece_body_.end()||
+         std::find(toggle_body_.begin(),toggle_body_.end(),body)!=toggle_body_.end();
+}
+bool Simulation::start_contact_graced(int body) const {
+  return std::find(start_grace_body_.begin(),start_grace_body_.end(),body)!=start_grace_body_.end();
+}
+void Simulation::sync_start_contact_grace() {
+  if(!data_||model_->nuserdata<userdata_start_bodies)return;
+  data_->userdata[0]=grasp_userdata_tag;
+  data_->userdata[userdata_chassis]=chassis_+1;
+  const int capacity=model_->nuserdata-userdata_start_bodies;
+  const int count=std::min<int>(start_grace_body_.size(),capacity);
+  data_->userdata[userdata_start_count]=count;
+  for(int i=0;i<capacity;++i)data_->userdata[userdata_start_bodies+i]=i<count?start_grace_body_[i]+1:0;
+}
+void Simulation::update_start_contact_grace() {
+  if(start_grace_body_.empty())return;
+  std::erase_if(start_grace_body_,[&](int ignored){
+    for(int robot_geom=0;robot_geom<model_->ngeom;++robot_geom){
+      if(!robot_body(model_->geom_bodyid[robot_geom]))continue;
+      for(int object_geom=0;object_geom<model_->ngeom;++object_geom){
+        if(!body_descends_from(model_.get(),model_->geom_bodyid[object_geom],ignored))continue;
+        const bool collides=(model_->geom_contype[robot_geom]&model_->geom_conaffinity[object_geom])||
+                            (model_->geom_contype[object_geom]&model_->geom_conaffinity[robot_geom]);
+        if(collides&&mj_geomDistance(model_.get(),data_.get(),robot_geom,object_geom,.004,nullptr)<=.003)
+          return false;
+      }
+    }
+    return true;
+  });
+  sync_start_contact_grace();
+}
 std::string Simulation::start_contact_violation() const {
-  const auto robot_body=[&](int id){
-    while(id>0){if(id==chassis_)return true;id=model_->body_parentid[id];}
-    return false;
-  };
   for(int i=0;i<data_->ncon;++i){
     const auto& contact=data_->contact[i];
     if(contact.dist>0)continue;
@@ -386,14 +495,15 @@ std::string Simulation::start_contact_violation() const {
     if(first==second)continue;
     const int other=first?body2:body1;
     if(other==0)continue; // the tile floor and perimeter are world geoms.
+    if(start_grace_candidate(other))continue;
     const char* name=mj_id2name(model_.get(),mjOBJ_BODY,other);
     return name?name:"unnamed field object";
   }
   return {};
 }
 void Simulation::reset() {
-  mj_resetData(model_.get(), data_.get());
-  ticks_ = 0; wheels_.assign(wheels_.size(), {}); std::fill(loads_.begin(), loads_.end(), 0.); std::fill(voltages_.begin(), voltages_.end(), 0.); brake_ = config_.brake; mechanisms_ = {}; lift_target_m_ = 0; profile_ = {};
+  mj_resetData(model_.get(), data_.get());start_grace_body_.clear();
+  ticks_ = 0; wheels_.assign(wheels_.size(), {}); std::fill(loads_.begin(), loads_.end(), 0.); std::fill(voltages_.begin(), voltages_.end(), 0.); wheel_stop_.clear(); brake_ = config_.brake; mechanisms_ = {}; lift_target_m_ = 0; profile_ = {};
   if (claw_qpos_ >= 0) data_->qpos[claw_qpos_] = radians(config_.claw.start_angle_deg);
   claw_target_rad_=radians(config_.claw.start_angle_deg);
   for (size_t i = 0; i < imported_.size(); ++i) {
@@ -419,6 +529,10 @@ void Simulation::reset() {
   if(thread_pool_ && !data_->threadpool)mju_bindThreadPool(data_.get(),thread_pool_.get());
   mj_forward(model_.get(), data_.get());
   seat_preload();
+  sync_start_contact_grace();
+  // Motor encoders power on at zero wherever their mechanism starts.
+  for(size_t i=0;i<motor_source_.size();++i)
+    motor_tare_[i]=motor_source_[i].qpos>=0?data_->qpos[motor_source_[i].qpos]:0;
 }
 void Simulation::apply_contacts() {
   auto* m = model_.get(); auto* d = data_.get();
@@ -502,6 +616,9 @@ void Simulation::step(Command command) {
         throw std::runtime_error("direct wheel efforts must be finite and in [-1, 1]");
       voltages_=command.wheel_effort;
     }
+    if(!command.wheel_stop.empty()&&(command.wheel_effort.empty()||command.wheel_stop.size()!=config_.wheels.size()))
+      throw std::runtime_error("wheel stop modes need direct wheel efforts, one per configured wheel");
+    wheel_stop_=command.wheel_stop;
     // A reversed drive motor drives its corner backwards, exactly as miswiring would.
     for (size_t i = 0; i < voltages_.size(); ++i) voltages_[i] *= config_.supply_voltage_v*config_.wheel_sign[i];
   }
@@ -516,9 +633,11 @@ void Simulation::step(Command command) {
   for (size_t i = 0; i < wheels_.size(); ++i) {
     wheels_[i] = {};
     wheels_[i].voltage_v = voltages_[i];
+    const auto stop = wheel_stop_.empty() ? Command::Stop::Default : wheel_stop_[i];
+    const bool brake = stop == Command::Stop::Default ? brake_ : stop == Command::Stop::Brake;
     // A wheel with no motor of its own rides its chain and only drags.
     wheels_[i].torque_nm = config_.wheel_motors[i] > 0 ?
-      motor_torque(config_, voltages_[i], data_->qvel[dof_[i]], brake_, config_.wheel_motors[i]) :
+      motor_torque(config_, voltages_[i], data_->qvel[dof_[i]], brake, config_.wheel_motors[i]) :
       -config_.bearing_drag_nm_per_rad_s * data_->qvel[dof_[i]];
     data_->qfrc_applied[dof_[i]] = wheels_[i].torque_nm;
   }
@@ -545,6 +664,7 @@ void Simulation::step(Command command) {
   for(size_t r=0;r<config_.rollers.size();++r)if(config_.rollers[r].command=="toggle"&&roller_geom_[r]>=0){
     const int wheel=model_->geom_bodyid[roller_geom_[r]];const auto* at=data_->xpos+3*wheel;
     for(size_t t=0;t<toggle_body_.size();++t){const int bar=toggle_body_[t];
+      if(start_contact_graced(bar))continue;
       const auto* center=data_->xpos+3*bar;const auto* rotation=data_->xmat+9*bar;
       mjtNum delta[3],normal[3],point[3];mju_sub3(delta,at,center);
       const double along=delta[0]*rotation[0]+delta[1]*rotation[3]+delta[2]*rotation[6];
@@ -598,6 +718,7 @@ void Simulation::step(Command command) {
   mj_kinematics(model_.get(), data_.get());
   mj_comPos(model_.get(), data_.get());
   mj_camlight(model_.get(), data_.get());
+  update_start_contact_grace();
   {const auto start=mark();update_imu();update_odometry();update_score();profile_.score_s+=since(start);}
   for (int i = 0; i < model_->nq; ++i)
     if (!std::isfinite(data_->qpos[i])) throw std::runtime_error("Non-finite physics state; check profile/timestep");
@@ -743,7 +864,7 @@ void Simulation::apply_stack_posture() {
   // at the angle seen beside the intake.
   const double lying=radians(60);
   for(size_t i=0;i<piece_body_.size();++i){
-    if(!piece_active_[i]||is_held(int(i))||ejecting_[0]==int(i)||ejecting_[1]==int(i))continue;
+    if(!piece_active_[i]||start_contact_graced(piece_body_[i])||is_held(int(i))||ejecting_[0]==int(i)||ejecting_[1]==int(i))continue;
     const int body=piece_body_[i];const auto* r=data_->xmat+9*body;
     const double sign=r[8]<0?-1:1;const double axis[3]{sign*r[2],sign*r[5],sign*r[8]};
     const double tilt=std::acos(std::clamp(axis[2],-1.,1.));
@@ -891,7 +1012,7 @@ void Simulation::apply_grip(const Command& command) {
       const auto* type=config_.field.find_type(config_.field.pieces[i].type);
       const bool handoff=held_[0].index==static_cast<int>(i);
       if(held_[0].index>=0&&!handoff)continue;
-      if(!piece_active_[i] || type->shape!="override_pin" || (!handoff&&!pin_aligned(piece_body_[i])) || !floor_corridor(piece_body_[i]))continue;
+      if(!piece_active_[i] || start_contact_graced(piece_body_[i]) || type->shape!="override_pin" || (!handoff&&!pin_aligned(piece_body_[i])) || !floor_corridor(piece_body_[i]))continue;
       const auto* p=data_->xpos+3*piece_body_[i];const double range=std::hypot(p[0]-grip[0],p[1]-grip[1]);
       if(range<closest){closest=range;candidate=static_cast<int>(i);}
     }
@@ -1003,7 +1124,7 @@ void Simulation::apply_grip(const Command& command) {
       // force budgets and their chassis reactions into one jam, which diverged.
       int swept=-1;double nearest=1e9;
       for(size_t i=0;i<piece_body_.size();++i) {
-        if(!piece_active_[i] || is_held(static_cast<int>(i)) || static_cast<int>(i)==feeding)continue;
+        if(!piece_active_[i] || start_contact_graced(piece_body_[i]) || is_held(static_cast<int>(i)) || static_cast<int>(i)==feeding)continue;
         // A nested pair is welded together; driving one half of a constrained
         // body pair is the other way this used to diverge.
         bool bonded=false;
@@ -1093,7 +1214,7 @@ void Simulation::apply_grip(const Command& command) {
     if(held_[slot].index>=0)continue;
     double closest=1e9;int candidate=-1;
     for(size_t i=0;i<piece_body_.size();++i) {
-      if(!piece_active_[i] || is_held(static_cast<int>(i)))continue;
+      if(!piece_active_[i] || start_contact_graced(piece_body_[i]) || is_held(static_cast<int>(i)))continue;
       const auto& piece=config_.field.pieces[i];const auto* type=config_.field.find_type(piece.type);
       const bool cup=piece.type=="cup" || type->shape=="override_cup";
       if(cup!=(slot==1))continue;
@@ -1500,6 +1621,15 @@ State Simulation::state() const {
   s.yaw_rate_rad_s=config_.keep_upright?data_->qvel[chassis_dof_+3]:
     r[6]*data_->qvel[chassis_dof_+3]+r[7]*data_->qvel[chassis_dof_+4]+r[8]*data_->qvel[chassis_dof_+5];
   s.wheels = wheels_;
+  for(size_t i=0;i<motor_source_.size();++i){
+    const auto& source=motor_source_[i];MotorEncoderState motor;motor.port=config_.motors[i].port;
+    if(source.qpos>=0){
+      motor.mapped=true;
+      motor.encoder_deg=(data_->qpos[source.qpos]-motor_tare_[i])*source.motor_per_joint*180/pi;
+      motor.encoder_rpm=data_->qvel[source.dof]*source.motor_per_joint*60/(2*pi);
+    }
+    s.motors.push_back(motor);
+  }
   s.mechanisms = mechanisms_;
   s.field = field_state_;
   s.field.loaders=std::min<int>(4,loader_qpos_.size());

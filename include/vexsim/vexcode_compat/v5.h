@@ -60,10 +60,14 @@ class motor {
     velocity_percent_=units==velocityUnits::pct?speed:
       units==velocityUnits::rpm?100*speed/max_rpm_:100*speed/(max_rpm_*6.);
   }
-  void stop(brakeType mode=coast){
-    if(mode!=brakeType::coast)throw std::runtime_error("VEXcode brake/hold motor mode is not supported yet");
-    device_.move(0);
+  // Like VEXcode, stop(mode) also becomes the motor's stopping mode. A zero
+  // command applies that mode in the simulated motor (see pros-runtime.cpp).
+  void setStopping(brakeType mode){
+    device_.set_brake_mode(mode==brakeType::hold?pros::E_MOTOR_BRAKE_HOLD:
+                           mode==brakeType::brake?pros::E_MOTOR_BRAKE_BRAKE:pros::E_MOTOR_BRAKE_COAST);
   }
+  void stop(){device_.brake();}
+  void stop(brakeType mode){setStopping(mode);stop();}
   double position(rotationUnits units=degrees) const {
     const double degrees_value=device_.get_position()+offset_degrees_;
     return units==rotationUnits::deg?degrees_value:degrees_value/360.;
@@ -89,7 +93,9 @@ class motor_group {
   void spin(directionType dir,double speed,voltageUnits units){for(auto* motor:motors_)motor->spin(dir,speed,units);}
   void spin(directionType dir,double speed,velocityUnits units){for(auto* motor:motors_)motor->spin(dir,speed,units);}
   void spin(directionType dir){for(auto* motor:motors_)motor->spin(dir);}
-  void stop(brakeType mode=coast){for(auto* motor:motors_)motor->stop(mode);}
+  void setStopping(brakeType mode){for(auto* motor:motors_)motor->setStopping(mode);}
+  void stop(){for(auto* motor:motors_)motor->stop();}
+  void stop(brakeType mode){for(auto* motor:motors_)motor->stop(mode);}
   double position(rotationUnits units=degrees) const {
     if(motors_.empty())throw std::runtime_error("VEXcode motor_group has no configured motors");
     double total=0;for(auto* motor:motors_)total+=motor->position(units);return total/motors_.size();

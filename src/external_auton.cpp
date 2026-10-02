@@ -25,6 +25,11 @@ vexsim_auton_state sensor_frame(const State& state) {
     frame.wheel_encoder_deg[i]=state.wheels[i].encoder_deg;
     frame.wheel_encoder_rpm[i]=state.wheels[i].encoder_rpm;
   }
+  frame.motor_count=static_cast<uint32_t>(std::min(state.motors.size(),size_t(VEXSIM_AUTON_MAX_MOTORS)));
+  for(uint32_t i=0;i<frame.motor_count;++i){
+    const auto& motor=state.motors[i];
+    frame.motors[i]={motor.port,motor.mapped?1:0,motor.encoder_deg,motor.encoder_rpm};
+  }
   frame.joint_count=static_cast<uint32_t>(std::min(state.joints.size(),size_t(VEXSIM_AUTON_MAX_JOINTS)));
   for(uint32_t i=0;i<frame.joint_count;++i){
     const auto& joint=state.joints[i];auto& out=frame.joints[i];
@@ -87,6 +92,12 @@ std::optional<Command> ExternalAuton::advance(const State& state,double dt_s){
       throw std::runtime_error("autonomous plug-in direct wheel count does not match the robot profile");
     for(uint32_t i=0;i<out.wheel_override_count;++i)effort(out.wheel_effort[i],"direct wheel");
   }
+  for(uint32_t i=0;i<VEXSIM_AUTON_MAX_WHEELS;++i){
+    if(out.wheel_stop[i]<0||out.wheel_stop[i]>2)
+      throw std::runtime_error("autonomous plug-in returned invalid wheel stop mode");
+    if(out.wheel_stop[i]!=0&&i>=out.wheel_override_count)
+      throw std::runtime_error("autonomous plug-in wheel stop modes need direct wheel outputs");
+  }
   load_request_={out.load_kind,out.load_loader};
   Command command{};
   command.forward=out.forward;command.strafe=out.strafe;command.turn=out.turn;
@@ -95,6 +106,9 @@ std::optional<Command> ExternalAuton::advance(const State& state,double dt_s){
   command.wrist_pose=static_cast<WristPose>(out.wrist_pose);
   if(out.wheel_override_count)
     command.wheel_effort.assign(out.wheel_effort,out.wheel_effort+out.wheel_override_count);
+  if(std::any_of(out.wheel_stop,out.wheel_stop+out.wheel_override_count,[](int32_t mode){return mode!=0;}))
+    for(uint32_t i=0;i<out.wheel_override_count;++i)
+      command.wheel_stop.push_back(static_cast<Command::Stop>(out.wheel_stop[i]));
   for(uint32_t i=0;i<out.action_count;++i){
     const auto& action=out.actions[i];
     if(!std::memchr(action.name,'\0',VEXSIM_AUTON_NAME_BYTES)||!action.name[0])

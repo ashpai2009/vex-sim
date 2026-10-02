@@ -194,7 +194,11 @@ std::string make_model(const Config& c) {
   const auto robot=cad_robot?VisualParts{}:robot_visuals(c);
   std::ostringstream x;
   x.imbue(std::locale::classic()); x << std::setprecision(17);
-  x << "<mujoco model='vexsim'><compiler angle='radian'/><size nuserdata='3'/>"
+  // Besides held-piece contact state, userdata carries the body ids of any
+  // Pins, Cups or Toggles touched by the selected start pose. The contact
+  // filter ignores only those exact robot/object pairs until they separate.
+  const size_t start_contacts=c.has_field?c.field.pieces.size()+c.field.toggles.size():0;
+  x << "<mujoco model='vexsim'><compiler angle='radian'/><size nuserdata='"<<5+start_contacts<<"'/>"
     << "<statistic extent='4' center='0 0 0'/>"
     << "<visual><global fovy='50'/><quality offsamples='0' shadowsize='" << c.shadow_map_size
     << "' numslices='40' numstacks='12' numquads='8'/>"

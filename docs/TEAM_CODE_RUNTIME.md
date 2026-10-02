@@ -25,9 +25,11 @@ same device and physics path. All library state is reset between runs.
   The proposal is explicitly unreviewed and **does not execute** code.
 - `./sim code-run PROFILE ADAPTER.cpp` compiles and runs a user-authored desktop
   plug-in. `--headless` proves the same adapter through the physics engine.
-- A first limited PROS host facade can run original `autonomous()` source using
-  motors, wheel encoders, IMU and simulated timing via `./sim pros-run`. It is
-  tested with a small competition program, not yet with HoloLib, LemLib or EZ.
+- A partial PROS 4 host facade runs original `autonomous()` source via
+  `./sim pros-run`: motors and mechanism encoders, brake modes, IMU, screen,
+  and deterministic tasks and mutexes. The 1516X HoloLib/liftlib repository
+  runs unchanged to completion; its heading accuracy has not been compared
+  with the real robot. LemLib and EZ-Template are untried and need `MotorGroup`.
   A separate first VEXcode facade runs a small original-source autonomous
   program using motors, wheel encoders, IMU and timing. JAR/RW default source
   still needs more devices and lifecycle support; the native adapter route

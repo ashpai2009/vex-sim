@@ -21,7 +21,7 @@ add_library(vexsim_config src/config.cpp src/field.cpp src/override_geometry.cpp
 target_include_directories(vexsim_config PUBLIC include PRIVATE "${VEXSIM_DEPS}/json")
 target_compile_options(vexsim_config PRIVATE -Wall -Wextra -Wpedantic)
 include(CTest)
-add_library(vexsim_core src/simulation.cpp src/model.cpp src/visuals.cpp src/driver.cpp src/v5_input.cpp src/v5_usb.cpp src/autonomous.cpp src/external_auton.cpp)
+add_library(vexsim_core src/simulation.cpp src/model.cpp src/visuals.cpp src/driver.cpp src/v5_input.cpp src/v5_usb.cpp src/autonomous.cpp src/external_auton.cpp src/saved_autons.cpp)
 target_link_libraries(vexsim_core PUBLIC vexsim_config mujoco_native "-framework IOKit" "-framework CoreFoundation")
 target_include_directories(vexsim_core PRIVATE "${VEXSIM_DEPS}/json")
 target_compile_options(vexsim_core PRIVATE -Wall -Wextra -Wpedantic)

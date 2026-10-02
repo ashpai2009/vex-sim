@@ -1,0 +1,48 @@
+{
+  "name": "Draft autonomous",
+  "schema_version": 1,
+  "steps": [
+    {
+      "action": "drive",
+      "power": 0.5,
+      "timeout_s": 3.0,
+      "value": 0.3
+    },
+    {
+      "action": "turn",
+      "power": 0.6,
+      "timeout_s": 3.0,
+      "value": 90.0
+    },
+    {
+      "action": "drive",
+      "power": 0.5,
+      "timeout_s": 3.0,
+      "value": 0.5
+    },
+    {
+      "action": "lift",
+      "power": 0.5,
+      "timeout_s": 3.0,
+      "value": 0.4
+    },
+    {
+      "action": "turn",
+      "power": 0.5,
+      "timeout_s": 3.0,
+      "value": 50.0
+    },
+    {
+      "action": "lift",
+      "power": 0.5,
+      "timeout_s": 3.0,
+      "value": 0.0
+    },
+    {
+      "action": "score",
+      "power": 0.5,
+      "timeout_s": 3.0,
+      "value": 0.0
+    }
+  ]
+}

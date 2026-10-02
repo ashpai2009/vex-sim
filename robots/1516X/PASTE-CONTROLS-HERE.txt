@@ -1,0 +1,20 @@
+PASTE YOUR DRIVER CONTROLS BELOW, THEN TELL ME TO READ THIS FILE.
+
+Anything works. Whatever you have is fine:
+  - your opcontrol() from PROS, pasted as-is
+  - or just plain english, e.g. "R1 lift up, R2 lift down, L1 claw out, A intake"
+
+I will translate it into the controls block of robots/1516X/robot.json, which is
+what the simulator actually reads, and tell you exactly what I changed.
+
+Things worth saying if you know them, because I cannot see them from code alone:
+  - which stick axis drives which motion, and whether any of them feel inverted
+  - whether a button is hold-to-run or press-to-toggle
+  - any preset positions a button jumps the lift or wrist to
+  - whether the gripper flexwheels run while you hold a button, or latch on
+
+--------------------------------------------------------------------------------
+PASTE BELOW THIS LINE
+--------------------------------------------------------------------------------
+
+

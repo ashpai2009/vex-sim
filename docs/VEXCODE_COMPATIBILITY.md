@@ -9,12 +9,14 @@ Source is compiled in a temporary copy; bundled V5 SDK headers are replaced
 there without editing the team repository. Compilation is an explicit action.
 
 This is an **early, limited VEXcode path**. Supported: open-loop `motor` and
-`motor_group` spin in volts or percent, wheel position/velocity, inertial
+`motor_group` spin in volts or percent, `stop`/`setStopping` with coast,
+brake or hold on wheel motors ([stop modes](PROS_COMPATIBILITY.md#motor-stop-modes)),
+wheel position/velocity, inertial
 heading/rotation, `wait`, simulated `Brain.timer`, and the `autonomous()`
 competition entry. A small
 original-source fixture proves a 0.5 s route and repeatable sensor feedback.
 Unsupported calls fail at compilation or with an explicit runtime error.
-Digital outputs, distance/optical/rotation sensors, threads, dynamic brake/hold,
+Digital outputs, distance/optical/rotation sensors, threads, mechanism brake/hold,
 controller input and `pre_auton()` lifecycle are pending. The public JAR
 Template currently declares empty drive motor groups; its source must be
 configured before it can drive any robot. RW Template's default autonomous
@@ -39,6 +41,17 @@ has empty drive motor groups and placeholder ports; it cannot move until a
 team configures them and supplies a matching robot profile. RW's default
 `redGoalRush()` calls background threads, distance and optical sensors, and
 digital outputs that this facade explicitly rejects. Neither template's
-default autonomous has passed a physics route. The next acceptance test is a
+default autonomous has passed a physics route.
+
+A locally configured RW copy (`exampleAuton`, drive 60 in, six turns, drive
+back) now runs through its own `driveTo`/`turnToAngle` PID and `stop(hold)`
+calls to completion in 16.1 s. That is **not** a passing route: a per-move
+trace shows every move ending at its time limit with heading unchanged. The ad
+hoc 6-wheel tank validation profile it used reaches only 0.22 m/s after 0.6 s
+at 7.8 V even with all wheels driven forward and no field, and its middle
+wheels' encoders read backward while the robot advances. That profile has to
+be fixed or replaced with a reviewed one before RW's motion code can be judged.
+`./sim vex-run` also stops after 15 s, shorter than this routine's 18 s worst
+case, so use `vex-sim-headless ... auton-plugin ... LIMIT_S` for longer runs. The next acceptance test is a
 configured JAR or RW project with a matching robot profile, using original
 motion code and simulated sensor feedback.

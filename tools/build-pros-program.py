@@ -38,6 +38,7 @@ def main():
             wheels[port] = int(assignment[5:])
     imu = profile.get('sensors', {}).get('imu', {})
     imu_port = imu.get('port', -1) if imu.get('enabled') else -1
+    imu_calibrate_s = float(imu.get('calibrate_s', 0)) if imu.get('enabled') else 0.0
     output = args.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     header = output.parent / 'pros_port_map.hpp'
@@ -47,7 +48,8 @@ def main():
                       + ','.join(json.dumps(port) for port in ports) + '};\n'
                       + 'inline constexpr bool port_reversed[22]={' + ','.join('true' if value else 'false' for value in reversed_ports) + '};\n'
                       + 'inline constexpr int port_rpm[22]={' + ','.join(map(str, rpm)) + '};\n'
-                      + f'inline constexpr int imu_port={imu_port};\n' + '}\n')
+                      + f'inline constexpr int imu_port={imu_port};\n'
+                      + f'inline constexpr double imu_calibrate_s={imu_calibrate_s!r};\n' + '}\n')
     sources = []
     options = []
     temporary_projects = []
@@ -69,10 +71,13 @@ def main():
                 origin = path / folder
                 if origin.is_dir():
                     def ignored(directory, names):
-                        if Path(directory) == origin and folder == 'include':
+                        skipped = {name for name in names if (Path(directory) / name).is_symlink()}
+                        # A vendored library (e.g. src/Hololib) can carry its
+                        # own copy of the SDK in a nested include folder.
+                        if Path(directory).name == 'include':
                             sdk_headers = {'pros', 'api.h'} if args.sdk == 'pros' else {'v5.h', 'v5_vcs.h'}
-                            return sdk_headers & set(names)
-                        return {name for name in names if (Path(directory) / name).is_symlink()}
+                            skipped |= sdk_headers & set(names)
+                        return skipped
                     shutil.copytree(origin, mirror / folder, ignore=ignored)
                     options.append('-I' + str(mirror / folder))
             nested_includes = [p for folder in ('src', 'lib', 'custom') for p in (mirror / folder).rglob('include')

@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix='vexsim-vexcode-') as directory:
         match=re.search(r'done at ([\d.]+) s; robot at ([-\deE+.]+), ([-\deE+.]+) m, heading ([-\deE+.]+)',run.stdout)
         assert match,run.stdout
         elapsed,x,y,heading=map(float,match.groups())
-        assert 0.49<=elapsed<=0.52 and abs(x)<0.02 and y>0.14 and abs(heading)<2,(elapsed,x,y,heading)
+        assert 0.79<=elapsed<=0.82 and abs(x)<0.02 and y>0.14 and abs(heading)<2,(elapsed,x,y,heading)
         positions.append((elapsed,x,y,heading))
     assert positions[0]==positions[1], 'VEXcode autonomous is not deterministic'
 
