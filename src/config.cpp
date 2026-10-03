@@ -48,7 +48,7 @@ void Config::validate() const {
   if (ticks < 1 || std::abs(ticks - std::round(ticks)) > 1e-8)
     throw std::runtime_error("control_period_s must be an integer multiple of timestep_s");
   if (contact_time_s < 2 * timestep_s) throw std::runtime_error("contact_time_s must be >= 2*timestep_s");
-  if (mass_kg <= 4 * wheel_mass_kg) throw std::runtime_error("mass_kg must exceed total wheel mass");
+  if (mass_kg <= double(wheels.size()) * wheel_mass_kg) throw std::runtime_error("mass_kg must exceed total wheel mass");
   if (wheel_axial_inertia_kg_m2 > 2 * wheel_radial_inertia_kg_m2)
     throw std::runtime_error("wheel inertia violates the rigid-body triangle inequality");
   if (width_m >= field_side_m || length_m >= field_side_m) throw std::runtime_error("robot does not fit field");
@@ -175,7 +175,7 @@ void Config::validate() const {
     if(I[0]+I[1]<I[2]||I[1]+I[2]<I[0]||I[2]+I[0]<I[1])
       throw std::runtime_error("chassis_inertia_kg_m2 violates the rigid-body triangle inequality");
     const double span=std::max({width_m,length_m,height_m});
-    const double chassis_mass=mass_kg-4*wheel_mass_kg;
+    const double chassis_mass=mass_kg-double(wheels.size())*wheel_mass_kg;
     for(double value:I)if(value>chassis_mass*span*span)
       throw std::runtime_error("chassis_inertia_kg_m2 exceeds the chassis mass at its largest extent");
   }
@@ -305,7 +305,7 @@ void Config::validate() const {
     if(roller.parent=="chassis")chassis_roller_mass+=roller.mass_kg;else claw_roller_mass+=roller.mass_kg;
   }
   if(claw.enabled && claw.mass_kg-claw_roller_mass<=.01)throw std::runtime_error("rollers must leave positive wrist mass");
-  if(mass_kg-4*wheel_mass_kg-(lift.enabled?lift.carriage_mass_kg:0)-chassis_roller_mass<=.05)
+  if(mass_kg-double(wheels.size())*wheel_mass_kg-(lift.enabled?lift.carriage_mass_kg:0)-chassis_roller_mass<=.05)
     throw std::runtime_error("wheels, carriage and rollers must leave positive chassis mass");
   if(has_field){
     field.validate();
@@ -356,11 +356,22 @@ void Config::validate() const {
     for(const auto& motor:motors){
       if(motor.name.empty()||motor.name.size()>40)throw std::runtime_error("each motor needs a name of 1..40 characters");
       if(!names.insert(motor.name).second)throw std::runtime_error("motor names must be unique: "+motor.name);
-      if(motor.port<1||motor.port>21)throw std::runtime_error("motor port must be a V5 smart port 1..21: "+motor.name);
-      if(!ports.insert(motor.port).second)throw std::runtime_error("two motors share port "+std::to_string(motor.port));
+      if(motor.port_assigned){
+        if(motor.port<1||motor.port>21)throw std::runtime_error("motor port must be a V5 smart port 1..21: "+motor.name);
+        if(!ports.insert(motor.port).second)throw std::runtime_error("two motors share port "+std::to_string(motor.port));
+      }else if(motor.assignment.rfind("wheel",0)==0)
+        throw std::runtime_error("drive motor "+motor.name+" has no port; only a mechanism motor may be left unassigned");
       if(motor.cartridge_rpm!=100&&motor.cartridge_rpm!=200&&motor.cartridge_rpm!=600)
         throw std::runtime_error("cartridge_rpm must be 100, 200 or 600: "+motor.name);
+      if(motor.power_w!=11&&motor.power_w!=5.5)throw std::runtime_error("motor power_w must be 11 or 5.5: "+motor.name);
+      // A 5.5 W motor has a fixed 200 rpm gearbox and takes no cartridge.
+      if(motor.power_w==5.5&&motor.cartridge_rpm!=200)
+        throw std::runtime_error("a 5.5 W motor runs at a fixed 200 rpm; cartridge_rpm must be 200: "+motor.name);
       if(motor.assignment.rfind("wheel",0)==0){
+        // The drive law gives every drive motor one torque curve. A 5.5 W motor in
+        // that list would silently receive the 11 W curve, so it is refused.
+        if(motor.power_w!=11)
+          throw std::runtime_error("drive motor "+motor.name+" is 5.5 W; the drive model has one 11 W torque curve for every drive motor");
         const size_t index=motor.assignment.size()==6?static_cast<size_t>(motor.assignment[5]-'0'):99;
         if(index>=wheels.size())throw std::runtime_error("drive assignment must be wheel0..wheel"+std::to_string(wheels.size()-1)+": "+motor.name);
         if(motor.cartridge_rpm!=free_speed_rpm)
@@ -386,6 +397,9 @@ void Config::validate() const {
           if(count!=body->motors)
             throw std::runtime_error("body '"+assignment+"' states "+std::to_string(body->motors)+" motors but "
                                      +std::to_string(count)+" are wired to it");
+          for(const auto& motor:motors)if(motor.assignment==assignment&&motor.power_w!=body->motor_power_w)
+            throw std::runtime_error("motor "+motor.name+" is "+(motor.power_w==5.5?"5.5":"11")+" W but body '"
+                                     +assignment+"' models its motors as "+(body->motor_power_w==5.5?"5.5":"11")+" W");
           continue;
         }
         if(builtin.count(assignment))continue;
@@ -480,6 +494,24 @@ void Config::validate() const {
         throw std::runtime_error("body start must lie inside its measured travel"+where);
       if(body.joint=="hinge"&&(body.min<-360||body.max>360))
         throw std::runtime_error("hinge travel must be within +/-360 degrees"+where);
+      if(body.continuous){
+        if(body.joint!="hinge")throw std::runtime_error("only a hinge can turn continuously"+where);
+        // A shaft with no end stop has no pose to keep.
+        if(body.hold)throw std::runtime_error("a continuous hinge has no end stop and no pose to hold; set hold false"+where);
+      }
+      if(!body.ratchet_from.empty()){
+        if(!body.command.empty())throw std::runtime_error("a ratchet body is driven through its clutch and cannot have a command of its own"+where);
+        if(!body.linked_to.empty())throw std::runtime_error("a ratchet body cannot also be linked to another joint"+where);
+        if(body.hold)throw std::runtime_error("a ratchet body freewheels one way and holds nothing; set hold false"+where);
+        if(body.ratchet_direction!=1&&body.ratchet_direction!=-1)
+          throw std::runtime_error("ratchet_direction must be 1 or -1: the sign of the source command that engages the clutch"+where);
+        const auto source=std::find_if(bodies.begin(),bodies.end(),[&](const auto& b){return b.name==body.ratchet_from;});
+        if(source==bodies.end()||source->command.empty()||source->actuator!="motor")
+          throw std::runtime_error("ratchet_from must name a motor-driven body"+where);
+        const double output=body.output_per_motor_rev;
+        if(!std::isfinite(output)||output==0||(body.joint=="hinge"&&std::abs(output)>20)||(body.joint=="slide"&&std::abs(output)>1))
+          throw std::runtime_error("a ratchet body needs a finite, nonzero output_per_motor_rev within the gearbox limits"+where);
+      }
       if(body.joint=="slide"&&(body.max-body.min)>2)
         throw std::runtime_error("slide travel must be at most 2 m"+where);
       if(!std::isfinite(body.damping)||body.damping<0)throw std::runtime_error("body damping must be finite and nonnegative"+where);
@@ -510,7 +542,10 @@ void Config::validate() const {
         // A mechanism that cannot lift its own weight through its whole travel is a
         // mistyped ratio, not a robot. Checked at the worst case, which for a hinge
         // is horizontal and for a slide is straight up against gravity.
-        const double stall=body.motors*(body.cartridge_rpm==100?2.1:body.cartridge_rpm==200?1.05:.35)*body.efficiency;
+        if(body.motor_power_w!=11&&body.motor_power_w!=5.5)throw std::runtime_error("body motor_power_w must be 11 or 5.5"+where);
+        if(body.motor_power_w==5.5&&body.cartridge_rpm!=200)
+          throw std::runtime_error("a 5.5 W motor runs at a fixed 200 rpm; body cartridge_rpm must be 200"+where);
+        const double stall=body.motors*motor_stall_nm(body.cartridge_rpm,body.motor_power_w)*body.efficiency;
         const double reach=std::max({std::abs(body.com_offset_m[0]),std::abs(body.com_offset_m[1]),std::abs(body.com_offset_m[2])});
         if(body.joint=="hinge"){
           const double available=stall/std::abs(output);
@@ -523,7 +558,7 @@ void Config::validate() const {
         }
       }
     }
-    if(mass_kg-4*wheel_mass_kg-(lift.enabled?lift.carriage_mass_kg:0)-body_mass<=.05)
+    if(mass_kg-double(wheels.size())*wheel_mass_kg-(lift.enabled?lift.carriage_mass_kg:0)-body_mass<=.05)
       throw std::runtime_error("wheels, carriage and bodies must leave positive chassis mass");
     // Parent chains and joint links are both walked, because either can be made to
     // point at itself and MuJoCo would take a body that is its own parent as a
@@ -900,7 +935,8 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
         static const std::set<std::string> understood_body{"axis","cartridge_rpm","collision_boxes",
           "com_offset_m","command","damping","efficiency","hold","hold_kd","hold_kp","inertia_size_m",
           "joint","link_ratio","linked_to","mass_kg","max","min","motors","name","output_per_motor_rev","actuator","pneumatic_force",
-          "parent","pivot_m","reflected_inertia","rest_rotation_deg","start"};
+          "parent","pivot_m","reflected_inertia","rest_rotation_deg","start","motor_power_w","continuous",
+          "ratchet_from","ratchet_direction"};
         for(const auto& field:entry.items()){
           if(!field.key().empty()&&field.key().front()=='_')continue;
           if(!understood_body.count(field.key()))
@@ -937,6 +973,10 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
         body.reflected_inertia=entry.value("reflected_inertia",0.);
         body.linked_to=entry.value("linked_to",std::string{});
         body.link_ratio=entry.value("link_ratio",body.link_ratio);
+        body.motor_power_w=entry.value("motor_power_w",body.motor_power_w);
+        body.continuous=entry.value("continuous",false);
+        body.ratchet_from=entry.value("ratchet_from",std::string{});
+        body.ratchet_direction=entry.value("ratchet_direction",0);
         // The axis is stored normalised so every downstream consumer -- the MJCF
         // writer, the mapper's rest-pose check and the ratio maths -- reads the same
         // direction regardless of how the CAD stated it.
@@ -948,10 +988,15 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
     if(j.contains("motors")){
       const auto& entries=j.at("motors");
       if(!entries.is_array())throw std::runtime_error("motors must be an array");
-      for(const auto& entry:entries)
-        c.motors.push_back({entry.at("name").get<std::string>(), entry.at("assignment").get<std::string>(),
-                            entry.at("port").get<int>(), entry.value("reversed",false),
-                            entry.at("cartridge_rpm").get<double>()});
+      for(const auto& entry:entries){
+        MotorConfig motor{entry.at("name").get<std::string>(), entry.at("assignment").get<std::string>(),
+                          0, entry.value("reversed",false), entry.at("cartridge_rpm").get<double>()};
+        // "port": null is a decision not yet made, stated as such; a missing key is still an error.
+        const auto& port=entry.at("port");
+        if(port.is_null())motor.port_assigned=false;else motor.port=port.get<int>();
+        motor.power_w=entry.value("power_w",motor.power_w);
+        c.motors.push_back(std::move(motor));
+      }
     }
     if(j.contains("controls")){
       const auto& v=j.at("controls");

@@ -7,6 +7,8 @@
 #include <concepts>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
+#include <stdexcept>
 #include <limits>
 #include <memory>
 #include <string>
@@ -34,6 +36,7 @@ enum controller_digital_e_t { E_CONTROLLER_DIGITAL_L1=6, E_CONTROLLER_DIGITAL_L2
   E_CONTROLLER_DIGITAL_X, E_CONTROLLER_DIGITAL_B, E_CONTROLLER_DIGITAL_Y,
   E_CONTROLLER_DIGITAL_A };
 enum class MotorGears { red=100, rpm_100=100, green=200, rpm_200=200, blue=600, rpm_600=600, invalid=INT32_MAX };
+using MotorGearset=MotorGears; // PROS 4 spells it both ways
 using MotorGear=MotorGears;
 using MotorCart=MotorGears;
 using MotorCartridge=MotorGears;
@@ -90,6 +93,63 @@ class Motor {
   bool is_reversed() const {return port_<0;}
  private:
   std::int8_t port_;
+};
+
+// Motors that act as one (PROS 4). Each member is a Motor on its own port, so a
+// group drives and reads exactly what those simulated ports do; a negative port
+// reverses that member as it does for a Motor. Per-motor reads take an index
+// (default 0); the *_all forms cover every member in declaration order.
+class MotorGroup {
+  std::vector<Motor> motors_;
+  template<class Read> auto all(Read read) const {
+    std::vector<decltype(read(motors_.front()))> values;
+    for(const auto& m:motors_)values.push_back(read(m));
+    return values;
+  }
+ public:
+  MotorGroup(std::initializer_list<std::int8_t> ports, MotorGears gears=MotorGears::invalid,
+             MotorEncoderUnits units=MotorEncoderUnits::invalid)
+    :MotorGroup(std::vector<std::int8_t>(ports),gears,units){}
+  explicit MotorGroup(const std::vector<std::int8_t>& ports, MotorGears gears=MotorGears::invalid,
+                      MotorEncoderUnits units=MotorEncoderUnits::invalid){
+    for(const auto port:ports)motors_.emplace_back(port,gears,units);
+  }
+  std::int32_t move(std::int32_t power) const {for(const auto& m:motors_)m.move(power);return 1;}
+  std::int32_t move_voltage(std::int32_t millivolts) const {for(const auto& m:motors_)m.move_voltage(millivolts);return 1;}
+  std::int32_t move_velocity(std::int32_t rpm) const {for(const auto& m:motors_)m.move_velocity(rpm);return 1;}
+  std::int32_t brake() const {for(const auto& m:motors_)m.brake();return 1;}
+  double get_position(std::uint8_t index=0) const {return at(index).get_position();}
+  double get_actual_velocity(std::uint8_t index=0) const {return at(index).get_actual_velocity();}
+  std::int32_t get_voltage(std::uint8_t index=0) const {return at(index).get_voltage();}
+  std::int32_t get_current_draw(std::uint8_t index=0) const {return at(index).get_current_draw();}
+  double get_temperature(std::uint8_t index=0) const {return at(index).get_temperature();}
+  std::int32_t tare_position(std::uint8_t index=0) const {return at(index).tare_position();}
+  std::int32_t set_zero_position(double position, std::uint8_t index=0) const {return at(index).set_zero_position(position);}
+  std::int32_t set_brake_mode(MotorBrake mode, std::uint8_t index=0) const {return at(index).set_brake_mode(mode);}
+  std::int32_t set_brake_mode(motor_brake_mode_e_t mode, std::uint8_t index=0) const {return at(index).set_brake_mode(mode);}
+  std::int32_t set_encoder_units(MotorEncoderUnits units, std::uint8_t index=0) const {return at(index).set_encoder_units(units);}
+  std::int32_t set_gearing(MotorGears gears, std::uint8_t index=0) const {return at(index).set_gearing(gears);}
+  MotorGears get_gearing(std::uint8_t index=0) const {return at(index).get_gearing();}
+  motor_brake_mode_e_t get_brake_mode(std::uint8_t index=0) const {return at(index).get_brake_mode();}
+  std::int8_t get_port(std::uint8_t index=0) const {return at(index).get_port();}
+  std::vector<double> get_position_all() const {return all([](const Motor& m){return m.get_position();});}
+  std::vector<double> get_actual_velocity_all() const {return all([](const Motor& m){return m.get_actual_velocity();});}
+  std::vector<std::int32_t> get_voltage_all() const {return all([](const Motor& m){return m.get_voltage();});}
+  std::vector<std::int32_t> get_current_draw_all() const {return all([](const Motor& m){return m.get_current_draw();});}
+  std::vector<std::int8_t> get_port_all() const {return all([](const Motor& m){return m.get_port();});}
+  std::int32_t tare_position_all() const {for(const auto& m:motors_)m.tare_position();return 1;}
+  std::int32_t set_zero_position_all(double position) const {for(const auto& m:motors_)m.set_zero_position(position);return 1;}
+  std::int32_t set_brake_mode_all(MotorBrake mode) const {for(const auto& m:motors_)m.set_brake_mode(mode);return 1;}
+  std::int32_t set_brake_mode_all(motor_brake_mode_e_t mode) const {for(const auto& m:motors_)m.set_brake_mode(mode);return 1;}
+  std::int32_t set_encoder_units_all(MotorEncoderUnits units) const {for(const auto& m:motors_)m.set_encoder_units(units);return 1;}
+  std::int32_t set_gearing_all(MotorGears gears) const {for(const auto& m:motors_)m.set_gearing(gears);return 1;}
+  std::int8_t size() const {return static_cast<std::int8_t>(motors_.size());}
+ private:
+  const Motor& at(std::uint8_t index) const {
+    if(index>=motors_.size())throw std::out_of_range("pros::MotorGroup index "+std::to_string(index)+" is past its "+
+                                                    std::to_string(motors_.size())+" motor(s)");
+    return motors_[index];
+  }
 };
 
 class Imu {
@@ -260,6 +320,16 @@ inline void register_btn0(void(*)()) {}
 inline void register_btn1(void(*)()) {}
 inline void register_btn2(void(*)()) {}
 inline std::uint8_t read_buttons() {return 0;}
+}
+// The simulator acts as a competition switch that selects one period per run:
+// autonomous() runs enabled in autonomous, opcontrol() enabled in driver control.
+namespace competition {
+std::uint8_t get_status();
+std::uint8_t is_autonomous();
+std::uint8_t is_connected();
+std::uint8_t is_disabled();
+std::uint8_t is_field_control();
+std::uint8_t is_competition_switch();
 }
 namespace c {
 std::int32_t controller_rumble(controller_id_e_t id, const char* pattern);

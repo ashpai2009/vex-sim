@@ -25,6 +25,7 @@ setup.json or assignments.json and run with --rebuild, which re-runs the steps
 after mates-to-bodies and keeps your edits.
 """
 import argparse
+import importlib.util
 import json
 import math
 import shutil
@@ -133,6 +134,66 @@ def checked_controls(path):
     return data
 
 
+def write_package_manifest(package, proof):
+    """package.json in tools/robot-package.py's format, so verify and seal work on an import.
+
+    Provenance is the files inside the package (the fetched document when it was
+    fetched into the package, the converted assembly and the program copies). The
+    review starts unreviewed and lists what the import could not confirm: every
+    provisional profile value, unreviewed program controls and each "Check these" item.
+    A re-import resets the review, because the profile it covered has been rebuilt.
+    """
+    spec = importlib.util.spec_from_file_location('robot_package', TOOLS / 'robot-package.py')
+    robot_package = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(robot_package)
+    manifest_path = package / 'package.json'
+    try:
+        previous = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    except ValueError:
+        previous = {}
+    if (previous.get('review') or {}).get('state') == 'reviewed':
+        print(f'\nnote: {manifest_path} recorded a review of the previous profile; this import rebuilt the '
+              'profile, so the review is reset to unreviewed')
+    profile = json.loads((package / 'robot.json').read_text())
+    sources = {}
+    for label, path in (('onshape document', package / 'onshape' / 'assembly.json'),
+                        ('converted assembly', package / 'cad' / 'assembly.json'),
+                        ('onshape mates', package / 'cad' / 'mates.json')):
+        if path.is_file():
+            sources[label] = robot_package.record(package, path)
+    if (package / 'program').is_dir():
+        for path in sorted(p for p in (package / 'program').rglob('*') if p.is_file()):
+            sources[f'program {path.relative_to(package / "program")}'] = robot_package.record(package, path)
+    unreviewed = list(profile.get('provisional') or [])
+    controls_path = package / 'controls.json'
+    if controls_path.exists() and not json.loads(controls_path.read_text()).get('reviewed'):
+        unreviewed.append('controls.json: ports, cartridges and buttons read from the program')
+    reasoning_path = package / 'mechanisms.json'
+    checks = json.loads(reasoning_path.read_text()).get('checks', []) if reasoning_path.exists() else []
+    unreviewed += [f'check: {text}' for text in checks]
+    manifest = {
+        'package_version': robot_package.PACKAGE_VERSION,
+        'name': profile.get('name', package.name),
+        'created': previous.get('created') or robot_package.today(),
+        'tool': robot_package.VERSION,
+        'importer': 'tools/import-onshape.py',
+        '_paths': 'every path below is relative to this file, so the package can be copied '
+                  'to another computer and still work',
+        'source': sources,
+        'artifacts': {},
+        'assets': {},
+        'physics_proof': proof,
+        'review': {'state': 'unreviewed', 'unresolved': None, 'reviewed_by': None, 'reviewed_at': None,
+                   'unreviewed': unreviewed,
+                   '_note': 'taken from CAD or code without a measurement. robot-package.py seal refuses '
+                            'while this list is not empty unless --accept-review records that a person '
+                            'looked at each item; sealing does not make a value measured'},
+    }
+    manifest = robot_package.refresh(package, manifest)
+    manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
+    return unreviewed
+
+
 def run(label, command, quiet=False):
     print(f'\n=== {label} ===', flush=True)
     result = subprocess.run([str(c) for c in command], capture_output=True, text=True)
@@ -239,6 +300,8 @@ def main():
             changes.append(f'- Display name: {setup["name"]}')
         if args.mass_kg is not None:
             setup['mass_kg'] = args.mass_kg
+            # A weighing replaces Onshape's sum, so the total is no longer a guess.
+            setup['provisional'] = [name for name in setup.get('provisional') or [] if name != 'mass_kg']
             changes.append(f'- Measured mass: {args.mass_kg:g} kg')
         if args.external_ratio is not None:
             setup.setdefault('drivetrain', {})['external_ratio'] = args.external_ratio
@@ -284,15 +347,21 @@ def main():
         profile['start_x_m'], profile['start_y_m'], profile['start_heading_deg'] = 0.0, -1.2, 0.0
         (package / 'robot.json').write_text(json.dumps(profile, indent=2) + '\n')
 
+    proof = 'skipped: simulator not built'
     if args.simulator.exists():
         for mode in ('forward', 'mechanisms'):
             if run(f'prove it: {mode}', [args.simulator, package / 'robot.json', mode, '2'], quiet=True):
                 print(f'\nthe profile was written but the robot failed "{mode}"; see above')
                 return 1
+        proof = 'forward and mechanisms passed (buildable, not measured)'
     else:
         print(f'\n{args.simulator} not built; skipping the physics proof')
+    unreviewed = write_package_manifest(package, proof)
     print(f'\nimported. Drive it:  ./build/vex-sim {package / "robot.json"}')
     print(f'Decisions to look over: {package / "IMPORT_REPORT.md"}')
+    print(f'{len(unreviewed)} item(s) are unreviewed (package.json review.unreviewed). Check each on the robot, '
+          'remove what you measured from setup.json "provisional" and re-run with --rebuild; then record the '
+          f'review with: tools/robot-package.py seal {package} --reviewed-by "NAME"')
     return 0
 
 

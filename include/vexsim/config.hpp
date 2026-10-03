@@ -27,9 +27,16 @@ struct CameraConfig {
 };
 struct MotorConfig {
   std::string name, assignment;   // assignment: wheel0..wheel3, or a mechanism name.
-  int port{};                     // V5 smart port, 1..21.
+  int port{};                     // V5 smart port, 1..21; 0 when the profile states it as null.
   bool reversed{};
   double cartridge_rpm{};
+  // A mechanism motor whose port the team has not decided yet is written with
+  // "port": null. It still powers its mechanism, but no team program can address
+  // it, so an unassigned port is never mistaken for a guessed one.
+  bool port_assigned{true};
+  // Rated output: 11 W (cartridge motor, 276-4840) or 5.5 W (276-4842, fixed
+  // 200 rpm, no cartridge). The two share a speed but not a torque.
+  double power_w{11};
 };
 struct AxisBinding {
   std::string axis;               // left_x, left_y, right_x, right_y, trigger_l, trigger_r, none.
@@ -188,6 +195,19 @@ struct BodySpec {
   // how a cascade stage, a chained roller or a linked four-bar side behaves.
   std::string linked_to;
   double link_ratio{1};
+  // Rated power of the motors on this joint: 11 or 5.5 W. A 5.5 W motor runs at a
+  // fixed 200 rpm with about half the torque of an 11 W green cartridge.
+  double motor_power_w{11};
+  // A hinge with no end stop -- a roller or flex-wheel shaft that turns as long
+  // as it is driven. min/max then only bound the displayed range.
+  bool continuous{};
+  // A one-way clutch: this joint has no motor of its own and is driven by the
+  // motor of body `ratchet_from` only while that body's command has the sign
+  // `ratchet_direction`; the other way it freewheels. A claw whose motor closes
+  // the jaws and spins intake flex wheels inward, but opens without spinning
+  // them, is this. `output_per_motor_rev` is the gearing from that motor.
+  std::string ratchet_from;
+  int ratchet_direction{};
   // Reflected inertia of the motor's own rotor at this joint, in kg m^2 for a
   // hinge and kg for a slide. Zero derives it from the gearing, which is almost
   // always what you want: a reduction multiplies rotor inertia by the square of
@@ -296,6 +316,13 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes = 
 // Standard-physics figures. V5 Smart Motor specification: 2.1 N m at stall with
 // the 100 rpm cartridge, scaling inversely with cartridge speed.
 inline double standard_stall_torque_nm(double cartridge_rpm) { return 2.1 * 100 / cartridge_rpm; }
+// Mechanism motor stall torque by cartridge and rated power. The 5.5 W motor has
+// no published torque curve here; it is taken as half the 11 W motor at the same
+// 200 rpm, the ratio of their rated powers, and is a nominal value, not a measurement.
+inline double motor_stall_nm(double cartridge_rpm, double power_w) {
+  const double full = cartridge_rpm == 100 ? 2.1 : cartridge_rpm == 200 ? 1.05 : .35;
+  return power_w < 8 ? full * .5 : full;
+}
 // Rotor inertia at the output shaft of a 600 rpm cartridge, the figure the
 // drivetrain's 0.002 kg m^2 behind a 2:1 implies. A slower cartridge gears the
 // same rotor down further, and inertia reflects as the square of the ratio.

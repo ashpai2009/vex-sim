@@ -72,9 +72,31 @@ typedef struct vexsim_auton_command {
   int32_t wheel_stop[VEXSIM_AUTON_MAX_WHEELS];
 } vexsim_auton_command;
 
+// Optional driver-control extension. A library that exports the two functions
+// below can also run a team's driver code (PROS opcontrol(), VEXcode
+// usercontrol()); one without them is autonomous only. It needs no ABI bump.
+#define VEXSIM_RUN_AUTONOMOUS 0
+#define VEXSIM_RUN_DRIVER 1
+// One V5 Controller sample. analog is left X, left Y, right X, right Y in VEX
+// counts -127..127 (up and right positive). Button bits, from bit 0: L1, L2,
+// R1, R2, Y, B, X, A, Up, Down, Left, Right. connected 0 means no controller:
+// every reading is neutral, as on a V5 Brain whose controller dropped out.
+#define VEXSIM_CONTROLLER_BUTTONS 12
+typedef struct vexsim_controller_input {
+  int32_t connected;
+  int32_t analog[4];
+  uint32_t buttons;
+} vexsim_controller_input;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+// Optional: called before vexsim_auton_reset with VEXSIM_RUN_AUTONOMOUS or
+// VEXSIM_RUN_DRIVER. Return 0 when the library can run that mode.
+int vexsim_program_mode(int32_t mode);
+// Optional: in driver mode, called before every vexsim_auton_step with the
+// controller as it is at that control tick.
+void vexsim_controller_update(const vexsim_controller_input* input);
 // Return VEXSIM_AUTON_ABI_VERSION. A mismatch is rejected before reset/step.
 int vexsim_auton_abi(void);
 // Called at the chosen start pose. Return 0 on success; any other value fails.

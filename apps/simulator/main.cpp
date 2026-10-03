@@ -19,11 +19,13 @@
 #include <chrono>
 #include <future>
 #include <memory>
+#include <optional>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <array>
 #include <filesystem>
+#include <tuple>
 #include <vector>
 #include <utility>
 
@@ -127,6 +129,10 @@ struct App {
   double auton_last_time_s{};
   std::unique_ptr<vexsim::ExternalAuton> external_auton;
   bool plugin_selected{true},plugin_running{};
+  // Driver code: the selected program runs opcontrol() instead of autonomous(),
+  // fed by this window's controller each control tick.
+  bool plugin_driver{}, saved_driver_request{};
+  std::optional<vexsim_controller_input> scripted_controller; // smoke tests only
   double plugin_last_time_s{};
   // Team code advances once per control tick inside the physics loop, exactly
   // as the headless runner does, so a run does not depend on the frame rate.
@@ -143,9 +149,13 @@ struct App {
   std::filesystem::path profile_path, repo_root;
   vexsim::AutonBuild saved_build;
   bool saved_open{}, saved_was_paused{};
-  std::vector<bool> saved_stale; // cached when the list opens: checking walks the source tree
+  std::vector<vexsim::AutonFreshness> saved_fresh; // cached when the list opens: checking walks the source tree
   size_t saved_cursor{};
-  int saved_active{-1}, saved_pending{-1};
+  int saved_active{-1}, saved_pending{-1}, saved_failed{-1};
+  // The last build's outcome stays on screen until dismissed or replaced.
+  std::string saved_build_title, saved_build_text;
+  double saved_selected_at{}, saved_build_done_at{};
+  bool saved_building() const { return saved_pending>=0&&saved_build.status()==vexsim::AutonBuild::Status::Building; }
   std::string auton_value_label(const vexsim::AutonStep& step) const {
     if(step.action=="wait"||step.action=="score")return "--";
     if(step.action=="load")return step.pair?"Cup+Pin":step.cups?"Cup":"Pin";
@@ -422,37 +432,64 @@ struct App {
     if(saved_autons.empty()){
       notice="No saved autons yet. Add one: ./sim save-auton NAME GITHUB_URL";notice_until=glfwGetTime()+6;return;
     }
-    saved_stale.clear();
-    for(const auto& entry:saved_autons)saved_stale.push_back(vexsim::saved_auton_stale(entry,profile_path,repo_root));
+    saved_fresh.clear();
+    for(const auto& entry:saved_autons)saved_fresh.push_back(vexsim::saved_auton_freshness(entry,profile_path,repo_root));
     saved_cursor=std::min(saved_cursor,saved_autons.size()-1);
     saved_was_paused=paused;saved_open=true;paused=true;accumulator=0;
   }
   void close_saved(){saved_open=false;paused=saved_was_paused;accumulator=0;}
   std::string saved_status(size_t index) const {
     const auto& entry=saved_autons[index];
-    if(saved_pending==int(index))return saved_build.status()==vexsim::AutonBuild::Status::Building?"BUILDING":"STARTING";
+    if(saved_pending==int(index)){
+      if(saved_build.status()!=vexsim::AutonBuild::Status::Building)return "STARTING";
+      const auto progress=saved_build.progress();
+      return progress.stage=="compile"&&progress.total>0?
+        "BUILD "+std::to_string(progress.done)+"/"+std::to_string(progress.total):"BUILDING";
+    }
     if(!entry.code())return "ROUTINE";
-    return index<saved_stale.size()&&saved_stale[index]?"BUILDS FIRST":"READY";
+    if(saved_failed==int(index))return "FAILED";
+    if(index>=saved_fresh.size())return "READY";
+    return saved_fresh[index]==vexsim::AutonFreshness::Stale?"NEEDS BUILD":
+           saved_fresh[index]==vexsim::AutonFreshness::CheckDevices?"CHECK PORTS":"READY";
   }
   // Select an entry, building its code first when the source has changed.
-  void launch_saved(size_t index){
+  // just_built skips the freshness check: the program was built a moment ago,
+  // and a file dated in the future must not make it rebuild forever.
+  void launch_saved(size_t index,bool just_built=false){
     if(index>=saved_autons.size())return;
     saved_open=false;
     const auto& entry=saved_autons[index];
+    if(!just_built&&saved_pending!=int(index))saved_selected_at=glfwGetTime();
+    if(saved_build.status()==vexsim::AutonBuild::Status::Building&&saved_pending!=int(index)){
+      notice="Still building "+saved_autons[size_t(saved_pending)].name+"; Esc cancels it";
+      notice_until=glfwGetTime()+4;return;
+    }
     if(mode_rebuild_requested||saved_build.status()==vexsim::AutonBuild::Status::Building){
       saved_pending=int(index);return;
     }
-    if(entry.code()&&vexsim::saved_auton_stale(entry,profile_path,repo_root)){
-      saved_build.start(entry,profile_path,repo_root);saved_pending=int(index);
-      notice="Building "+entry.name+" from its source...";notice_until=glfwGetTime()+600;return;
+    if(entry.code()&&!just_built){
+      const double checked_at=glfwGetTime();
+      const auto fresh=vexsim::saved_auton_freshness(entry,profile_path,repo_root);
+      std::cout<<"Saved auton '"<<entry.name<<"': freshness check "<<int((glfwGetTime()-checked_at)*1000)<<" ms, "
+               <<(fresh==vexsim::AutonFreshness::Ready?"program is current":
+                  fresh==vexsim::AutonFreshness::CheckDevices?"profile changed, checking port map":"building")<<"\n";
+      if(fresh!=vexsim::AutonFreshness::Ready&&saved_pending!=int(index)){
+        saved_build.start(entry,profile_path,repo_root);saved_pending=int(index);saved_failed=-1;
+        saved_build_title=(fresh==vexsim::AutonFreshness::Stale?"Building ":"Checking ")+entry.name;
+        saved_build_text.clear();notice_until=0;return;
+      }
     }
+    saved_build_title.clear();
     try{
       if(entry.code()){
         if(!external_auton)
           external_auton=std::make_unique<vexsim::ExternalAuton>(repo_root/"build/pros/bridge.dylib",sim.config());
         setenv("VEXSIM_PROS_EXECUTABLE",entry.executable.c_str(),1);
-        plugin_selected=true;
+        plugin_selected=true;plugin_driver=saved_driver_request;
       }else{
+        if(saved_driver_request){notice=entry.name+" is a routine; only team code has driver control";
+          notice_until=glfwGetTime()+5;saved_driver_request=false;return;}
+        plugin_driver=false;
         auton_program=std::make_unique<vexsim::AutonProgram>(vexsim::load_auton(entry.source));
         plugin_selected=false;
       }
@@ -467,18 +504,37 @@ struct App {
     }
     saved_active=int(index);
     plugin_running=false;auton.reset();
+    const double starting_at=glfwGetTime();
     begin_driving();
     key(GLFW_KEY_Y); // starts from the chosen pose
+    const double now=glfwGetTime();
+    std::cout<<"Saved auton '"<<entry.name<<"': "<<(plugin_running||auton?"running":"not running")
+             <<" after startup "<<int((now-starting_at)*1000)<<" ms";
+    if(saved_build_done_at>0)std::cout<<", "<<int((now-saved_build_done_at)*1000)<<" ms after the build ended";
+    std::cout<<", "<<int((now-saved_selected_at)*1000)<<" ms after selection\n";
+    saved_build_done_at=0;
   }
   void poll_saved(){
     if(saved_pending<0||mode_rebuild_requested)return;
     const auto status=saved_build.status();
     if(status==vexsim::AutonBuild::Status::Building)return;
-    const int index=saved_pending;saved_pending=-1;saved_build.acknowledge();
+    const int index=saved_pending;
+    // Selected while the field was rebuilding: nothing was built yet.
+    if(status==vexsim::AutonBuild::Status::Idle){saved_pending=-1;launch_saved(size_t(index));return;}
+    const auto progress=saved_build.progress();
+    saved_build_done_at=glfwGetTime();
     if(status==vexsim::AutonBuild::Status::Failed){
-      notice="Build failed: "+saved_build.failure();notice_until=glfwGetTime()+12;return;
+      saved_failed=index;
+      saved_build_title="Build failed after "+std::to_string(int(progress.elapsed_s))+" s: "+
+        (index<int(saved_autons.size())?saved_autons[size_t(index)].name:std::string("auton"));
+      saved_build_text=saved_build.failure()+"\nLog: "+saved_build.log().string()+"\nEnter or Esc dismisses";
+      std::cout<<saved_build_title<<"\n"<<saved_build_text<<"\n";
+      saved_pending=-1;saved_build_done_at=0;saved_build.acknowledge();return;
     }
-    launch_saved(size_t(index));
+    std::cout<<"Saved auton build finished in "<<progress.elapsed_s<<" s (log: "<<saved_build.log().string()<<")\n";
+    saved_pending=-1;saved_build.acknowledge();saved_build_title.clear();
+    if(index<int(saved_fresh.size()))saved_fresh[size_t(index)]=vexsim::AutonFreshness::Ready;
+    launch_saved(size_t(index),true);
   }
   void begin_selected(){
     if(ready_screen){
@@ -506,11 +562,16 @@ struct App {
       auton_selected=0;auton_editor_open=true;paused=true;accumulator=0;return;
     }
     if(auton_editor_open){edit_auton(key);return;}
+    // A build in progress: Esc cancels it. A failure report stays up until dismissed.
+    if(saved_building()&&key==GLFW_KEY_ESCAPE){saved_build.cancel();return;}
+    if(!saved_building()&&saved_failed>=0&&!saved_build_title.empty()&&
+       (key==GLFW_KEY_ESCAPE||key==GLFW_KEY_ENTER||key==GLFW_KEY_KP_ENTER)){saved_build_title.clear();return;}
     if(saved_open){
       if(key==GLFW_KEY_ESCAPE||key==GLFW_KEY_L)close_saved();
       else if(key==GLFW_KEY_UP&&saved_cursor>0)--saved_cursor;
       else if(key==GLFW_KEY_DOWN&&saved_cursor+1<saved_autons.size())++saved_cursor;
-      else if(key==GLFW_KEY_ENTER||key==GLFW_KEY_KP_ENTER)launch_saved(saved_cursor);
+      else if(key==GLFW_KEY_ENTER||key==GLFW_KEY_KP_ENTER){saved_driver_request=false;launch_saved(saved_cursor);}
+      else if(key==GLFW_KEY_D){saved_driver_request=true;launch_saved(saved_cursor);}
       return;
     }
     if(key==GLFW_KEY_L){open_saved();return;}
@@ -590,12 +651,15 @@ struct App {
     if(key==GLFW_KEY_V){collision_shapes=!collision_shapes;options.geomgroup[3]=collision_shapes;}
     if(key==GLFW_KEY_Y){
       if(external_auton&&plugin_selected){
-        if(plugin_running){plugin_running=false;notice="Autonomous plug-in stopped";}
+        if(plugin_running){plugin_running=false;notice=plugin_driver?"Driver code stopped":"Autonomous plug-in stopped";}
         else try{
-          if(session_mode==SessionMode::Auton&&!reset_to_start())return;
-          external_auton->reset(sim.state());plugin_last_time_s=sim.state().time_s;
+          // Driver code starts wherever the robot is; autonomous from the start pose.
+          if(session_mode==SessionMode::Auton&&!plugin_driver&&!reset_to_start())return;
+          external_auton->reset(sim.state(),plugin_driver);plugin_last_time_s=sim.state().time_s;
           plugin_start_ticks=sim.ticks();plugin_command={};
-          plugin_running=true;auton.reset();notice="Autonomous plug-in running";
+          plugin_running=true;auton.reset();
+          notice=plugin_driver?"Driver code running: your controller drives opcontrol()   Y stops":
+                               "Autonomous plug-in running";
         }catch(const std::exception& e){notice=std::string("Plug-in could not start: ")+e.what();}
         notice_until=glfwGetTime()+4;return;
       }
@@ -672,6 +736,55 @@ struct App {
     previous_pad={};previous_v5={};v5_frame={};
     driver.reset(sim.state());
     return vexsim::Command{};
+  }
+  // The V5 Controller that driver code reads, from whichever input this window
+  // uses. A V5 Controller (Brain bridge or USB) is passed through and reports
+  // its own dropouts. A gamepad maps by position names (bumpers L1/R1, triggers
+  // L2/R2). The keyboard drives the left stick (forward, strafe) and right X
+  // (turn), and its mechanism keys press the V5 buttons the profile binds to
+  // them. Keyboard and gamepad count as a connected controller; an unfocused
+  // window reads neutral, like a driver letting go.
+  vexsim_controller_input driver_controller(GLFWwindow* window){
+    if(scripted_controller)return *scripted_controller;
+    vexsim_controller_input out{};
+    if(v5||(v5_usb&&v5_usb->device_present())){
+      out.connected=v5_frame.connected;
+      if(out.connected){for(int i=0;i<4;++i)out.analog[i]=v5_frame.sticks[i];out.buttons=v5_frame.buttons;}
+      return out;
+    }
+    out.connected=1;
+    if(!glfwGetWindowAttrib(window,GLFW_FOCUSED))return out;
+    static const std::array<const char*,VEXSIM_CONTROLLER_BUTTONS> names{
+      "l1","l2","r1","r2","y","b","x","a","up","down","left","right"};
+    auto press=[&](const std::string& name){
+      for(size_t i=0;i<names.size();++i)if(name==names[i])out.buttons|=1u<<i;
+    };
+    double stick[4]{};
+    const auto keys=keyboard_axes(window);
+    stick[1]=keys[0];stick[0]=keys[1];stick[2]=-keys[2]; // V5 right X is clockwise-positive
+    const auto& controls=sim.config().controls;
+    const std::array<const std::string*,8> slots{&controls.lift_up,&controls.lift_down,&controls.claw_up,
+      &controls.claw_down,&controls.intake,&controls.eject,&controls.grip,&controls.release};
+    for(size_t i=0;i<slots.size();++i)
+      if(glfwGetKey(window,sim.config().mechanism_keys[i])==GLFW_PRESS)press(*slots[i]);
+    for(const auto& binding:controls.actions)
+      if(binding.key&&glfwGetKey(window,binding.key)==GLFW_PRESS)for(const auto& name:binding.buttons)press(name);
+    GLFWgamepadstate state{};
+    if(pad>=0&&glfwGetGamepadState(pad,&state)){
+      const int axes[4]{GLFW_GAMEPAD_AXIS_LEFT_X,GLFW_GAMEPAD_AXIS_LEFT_Y,GLFW_GAMEPAD_AXIS_RIGHT_X,GLFW_GAMEPAD_AXIS_RIGHT_Y};
+      for(int i=0;i<4;++i){
+        const double value=state.axes[axes[i]]*(i%2?-1:1); // GLFW Y is down-positive
+        if(std::abs(value)>std::abs(stick[i]))stick[i]=value;
+      }
+      for(const char* name:{"a","b","x","y","l1","r1","up","down","left","right"}){
+        const int index=gamepad_button(name);
+        if(index>=0&&state.buttons[index]==GLFW_PRESS)press(name);
+      }
+      if(state.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER]>.3)press("l2");
+      if(state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER]>.3)press("r2");
+    }
+    for(int i=0;i<4;++i)out.analog[i]=int(std::lround(std::clamp(stick[i],-1.,1.)*127));
+    return out;
   }
   vexsim::Command input(GLFWwindow* window,double dt){
     if(auton_editor_open)return neutral();
@@ -799,7 +912,7 @@ mjrRect saved_button_bounds(mjrRect setup,mjrRect map){
 }
 void key_callback(GLFWwindow* w,int key,int,int action,int){
   if(action!=GLFW_PRESS)return;
-  if(key==GLFW_KEY_ESCAPE&&!app(w).auton_editor_open&&!app(w).saved_open&&
+  if(key==GLFW_KEY_ESCAPE&&!app(w).auton_editor_open&&!app(w).saved_open&&app(w).saved_build_title.empty()&&
      !(app(w).ready_screen&&app(w).setup_stage!=App::SetupStage::Mode))
     glfwSetWindowShouldClose(w,1);
   else app(w).key(key);
@@ -814,7 +927,7 @@ void menu_click_callback(GLFWwindow* window,int button,int action,int){
   if(a.saved_open){
     const auto list=saved_panel_bounds(width,height,a.saved_autons.size());
     for(size_t i=0;i<saved_visible_rows(list,a.saved_autons.size());++i)
-      if(inside(saved_row_bounds(list,i))){a.saved_cursor=i;a.launch_saved(i);return;}
+      if(inside(saved_row_bounds(list,i))){a.saved_cursor=i;a.saved_driver_request=false;a.launch_saved(i);return;}
     if(!inside(list))a.close_saved();
     return;
   }
@@ -894,6 +1007,7 @@ int main(int argc,char** argv){
     if(argc<2)throw std::runtime_error("Usage: vex-sim PROFILE [--auton=routines/NAME.json|--auton-plugin=LIBRARY] [--smoke|--skills] [--driver-view] [--overlap-render] [--high-quality|--fast-lighting]");
     std::string v5_port,audit_dir;
     std::string auton_path,auton_plugin_path;
+    bool driver_plugin=false,smoke_driver=false;
     bool smoke_saved=false;
     bool smoke_field=false,smoke=false,smoke_menu=false,smoke_plugin=false,smoke_resize=false,skills_mode=false,high_quality=false,fast_lighting=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false,native_resolution=false,large_window=false,uncapped=false,station_view=false,overlap_render=false;
     for(int i=2;i<argc;++i){const std::string arg=argv[i];
@@ -923,6 +1037,8 @@ int main(int argc,char** argv){
       else if(arg=="--uncapped")uncapped=true;
       else if(arg.rfind("--auton=",0)==0)auton_path=arg.substr(8);
       else if(arg.rfind("--auton-plugin=",0)==0)auton_plugin_path=arg.substr(15);
+      else if(arg.rfind("--driver-plugin=",0)==0){auton_plugin_path=arg.substr(16);driver_plugin=true;}
+      else if(arg=="--smoke-driver"){smoke=true;smoke_driver=true;}
       else if(arg=="--smoke-plugin"){smoke=true;smoke_plugin=true;}
       else if(arg=="--smoke-plugin-menu"){smoke=true;smoke_plugin=true;smoke_menu=true;}
       else if(arg=="--smoke-saved"){smoke=true;smoke_saved=true;}
@@ -932,6 +1048,7 @@ int main(int argc,char** argv){
     if(!auton_path.empty()&&!auton_plugin_path.empty())
       throw std::runtime_error("Choose either --auton=ROUTINE or --auton-plugin=LIBRARY");
     if(smoke_plugin&&auton_plugin_path.empty())throw std::runtime_error("--smoke-plugin needs --auton-plugin=LIBRARY");
+    if(smoke_driver&&!driver_plugin)throw std::runtime_error("--smoke-driver needs --driver-plugin=LIBRARY");
     auto config=vexsim::load_config(argv[1]);
     config.shadow_map_size=high_quality?2048:1024;
     if(config.has_field&&config.claw.enabled)
@@ -1069,6 +1186,16 @@ int main(int argc,char** argv){
                              :(i%2?body.min:body.max);
           const double reached=state.joints[i].position;
           const double tolerance=.05*(body.max-body.min);
+          // A piston has two poses, not a range: it is judged on reaching the end the
+          // request selects, which for halfway is either one.
+          if(body.actuator=="pneumatic"){
+            const bool extended=target>(body.min+body.max)/2;
+            if(std::abs(reached-(extended?body.max:body.min))>tolerance&&
+               !(pose==1&&std::min(std::abs(reached-body.min),std::abs(reached-body.max))<=tolerance))
+              throw std::runtime_error("pose "+std::string(names[pose])+": piston "+body.name+" settled at "
+                +std::to_string(reached)+", at neither requested end");
+            continue;
+          }
           if(std::abs(reached-target)>tolerance)
             throw std::runtime_error("pose "+std::string(names[pose])+": "+body.name+" settled at "
               +std::to_string(reached)+" against a requested "+std::to_string(target));
@@ -1093,6 +1220,17 @@ int main(int argc,char** argv){
         mjr_render({0,0,width,height},&r.scene,&r.context);
         const auto path=(std::filesystem::path(audit_dir)/(std::string(names[pose])+".ppm")).string();
         save_frame(r.context,width,height,path.c_str());glfwSwapBuffers(r.window);
+        // The same pose from behind and from the side: a part left on the wrong body
+        // can hide behind the mechanism from any single viewpoint.
+        for(const auto& [suffix,azimuth,elevation,distance,target_z]:{std::tuple{"-back",215.,-17.,1.65,.3},
+                                                                     std::tuple{"-side",125.,-8.,1.65,.3},
+                                                                     std::tuple{"-close",300.,-25.,.75,.15}}){
+          a.camera.azimuth=azimuth;a.camera.elevation=elevation;a.camera.distance=distance;a.camera.lookat[2]=target_z;
+          mjv_updateScene(sim.model(),sim.render_data(),&a.options,nullptr,&a.camera,mjCAT_ALL,&r.scene);
+          mjr_render({0,0,width,height},&r.scene,&r.context);
+          const auto view=(std::filesystem::path(audit_dir)/(std::string(names[pose])+suffix+".ppm")).string();
+          save_frame(r.context,width,height,view.c_str());glfwSwapBuffers(r.window);
+        }
         std::cout<<"PASS pose "<<names[pose]<<": ";
         for(size_t i=0;i<bodies.size();++i)
           std::cout<<bodies[i].name<<'='<<state.joints[i].position<<(bodies[i].joint=="slide"?"m ":"deg ");
@@ -1180,7 +1318,12 @@ int main(int argc,char** argv){
     }
     if(!auton_plugin_path.empty()){
       a.external_auton=std::make_unique<vexsim::ExternalAuton>(auton_plugin_path,sim.config());
-      std::cout<<"Desktop autonomous plug-in loaded: "<<auton_plugin_path
+      a.plugin_selected=true;a.plugin_driver=driver_plugin;
+      if(driver_plugin&&!a.external_auton->supports_driver())
+        throw std::runtime_error(auton_plugin_path+" has no driver-control extension");
+      if(driver_plugin)std::cout<<"Driver code loaded: "<<auton_plugin_path
+               <<". Start driving, then press Y to run opcontrol() from your controller.\n";
+      else std::cout<<"Desktop autonomous plug-in loaded: "<<auton_plugin_path
                <<". Choose Auton Simulator or press Y to run it.\n";
       if(smoke_plugin&&!smoke_menu)a.key(GLFW_KEY_Y);
     }
@@ -1215,7 +1358,13 @@ int main(int argc,char** argv){
     double physics_total=0,render_total=0,swap_total=0,copy_total=0,scene_total=0;int measured_frames=0;
     double frame_physics=0,frame_render=0,frame_swap=0,frame_copy=0,frame_scene=0;
     int last_scene_width=0,last_scene_height=0,last_width=0,last_height=0;
-    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false,resize_requested=false,resize_verified=false,plugin_finished=false,plugin_failed=false;int smoke_editor_state=0,smoke_setup_state=0,smoke_plugin_setup_state=0,smoke_saved_state=0;vexsim::State smoke_saved_end,plugin_end;double smoke_saved_frame=0;std::array<bool,3> captured_help{};
+    // The setup picker pauses the model. Retain its offscreen 3D image while
+    // the UI changes, instead of submitting the full CAD on every menu frame.
+    bool setup_scene_cached=false;
+    int setup_scene_width=0,setup_scene_height=0,setup_scene_lighting=-1;
+    bool setup_scene_collision_shapes=false;
+    mjvCamera setup_scene_camera{};
+    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false,resize_requested=false,resize_verified=false,plugin_finished=false,plugin_failed=false;int smoke_editor_state=0,smoke_setup_state=0,smoke_plugin_setup_state=0,smoke_saved_state=0;bool smoke_saved_building_frame=false;int smoke_driver_state=0;vexsim::State smoke_driver_start;vexsim::State smoke_saved_end,plugin_end;double smoke_saved_frame=0;std::array<bool,3> captured_help{};
     bool model_skills=skills_mode;
     while(!glfwWindowShouldClose(r.window)){
       const double now=glfwGetTime(),elapsed=now-previous;previous=now;glfwPollEvents();
@@ -1240,6 +1389,7 @@ int main(int argc,char** argv){
           sim=std::move(replacement);
           mjv_makeScene(sim.model(),&r.scene,5000);
           mjr_makeContext(sim.model(),&r.context,high_quality?mjFONTSCALE_200:mjFONTSCALE_100);
+          setup_scene_cached=false;
           model_skills=a.skills;
           a.accumulator=0;a.lag_s=0;a.driver.reset(sim.state());a.chase.recenter(sim.state());
           std::cout<<(model_skills?"Skills":"Practice")<<" field ready: "
@@ -1280,7 +1430,7 @@ int main(int argc,char** argv){
           a.notice_until=now+5;a.auton_finished=true;a.auton.reset();command={};
         }
       }
-      if(smoke&&!smoke_plugin&&!smoke_saved&&(!smoke_menu||!a.ready_screen))command=sim.state().time_s>.25?
+      if(smoke&&!smoke_plugin&&!smoke_saved&&!smoke_driver&&(!smoke_menu||!a.ready_screen))command=sim.state().time_s>.25?
         vexsim::Command{.forward=.4,.strafe=.15,.turn=.05}:vexsim::Command{};
       if(a.ready_screen)command={};
       if(a.skills){
@@ -1322,7 +1472,10 @@ int main(int argc,char** argv){
       // Timing uses steady_clock rather than glfwGetTime: GLFW's clock is shared
       // mutable state, and this runs off the main thread.
       vexsim::ExternalAuton* plugin=a.external_auton&&a.plugin_running&&!paused?a.external_auton.get():nullptr;
-      auto advance=[&sim,command,paused,single,remaining,input_at,plugin,plugin_command=a.plugin_command,
+      // Sampled once per rendered frame, like every other input; each control
+      // tick in this frame's physics batch reads the same controller state.
+      const vexsim_controller_input controller=plugin&&plugin->driver()?a.driver_controller(r.window):vexsim_controller_input{};
+      auto advance=[&sim,command,paused,single,remaining,input_at,plugin,controller,plugin_command=a.plugin_command,
                     plugin_start=a.plugin_start_ticks]() mutable {
           const auto start=std::chrono::steady_clock::now();double rest=remaining;
           const double age=std::chrono::duration<double>(start-input_at).count();
@@ -1331,7 +1484,8 @@ int main(int argc,char** argv){
           auto step_once=[&]{
             if(plugin&&(sim.ticks()-plugin_start)%control_ticks==0){
               try{
-                const auto next=plugin->advance(sim.state(),control_ticks*sim.config().timestep_s);
+                const auto next=plugin->advance(sim.state(),control_ticks*sim.config().timestep_s,
+                                                plugin->driver()?&controller:nullptr);
                 if(next){
                   plugin_command=*next;
                   const auto load=plugin->load_request();
@@ -1357,9 +1511,9 @@ int main(int argc,char** argv){
         a.accumulator=result.remainder;a.lag_s=result.remainder;
         if(a.plugin_running)a.plugin_command=result.plugin_command;
         if(result.plugin_event==1){a.plugin_running=false;plugin_finished=true;plugin_end=result.plugin_end;
-          a.notice="Autonomous finished";a.notice_until=glfwGetTime()+5;}
+          a.notice=a.plugin_driver?"Driver code returned from opcontrol()":"Autonomous finished";a.notice_until=glfwGetTime()+5;}
         else if(result.plugin_event==2){a.plugin_running=false;plugin_failed=true;
-          a.notice="Autonomous stopped: "+result.plugin_error;a.notice_until=glfwGetTime()+8;}
+          a.notice=(a.plugin_driver?"Driver code stopped: ":"Autonomous stopped: ")+result.plugin_error;a.notice_until=glfwGetTime()+8;}
         physics_total+=result.seconds;frame_physics+=result.seconds;
         frame_input_age=result.input_age;
       };
@@ -1400,14 +1554,33 @@ int main(int argc,char** argv){
         // A single-sample scene can be scaled only into a single-sample window.
         // Fall back to a direct render if a platform supplies a multisampled
         // default framebuffer despite the GLFW hint.
-        if(scale<1.&&r.context.offFBO&&r.context.windowSamples==0){
+        if((scale<1.||a.ready_screen)&&r.context.offFBO&&r.context.windowSamples==0){
           last_scene_width=scene_width;last_scene_height=scene_height;
-          if(r.context.offWidth!=scene_width||r.context.offHeight!=scene_height)
+          if(r.context.offWidth!=scene_width||r.context.offHeight!=scene_height){
             mjr_resizeOffscreen(scene_width,scene_height,&r.context);
+            setup_scene_cached=false;
+          }
           mjr_setBuffer(mjFB_OFFSCREEN,&r.context);const mjrRect source{0,0,scene_width,scene_height};
-          mjr_render(source,&r.scene,&r.context);mjr_blitBuffer(source,viewport,1,0,&r.context);
+          const bool same_camera=setup_scene_camera.type==a.camera.type&&
+            setup_scene_camera.fixedcamid==a.camera.fixedcamid&&
+            setup_scene_camera.trackbodyid==a.camera.trackbodyid&&
+            setup_scene_camera.azimuth==a.camera.azimuth&&setup_scene_camera.elevation==a.camera.elevation&&
+            setup_scene_camera.distance==a.camera.distance&&
+            std::equal(std::begin(setup_scene_camera.lookat),std::end(setup_scene_camera.lookat),
+                       std::begin(a.camera.lookat));
+          const bool reuse_setup=a.ready_screen&&setup_scene_cached&&
+            setup_scene_width==scene_width&&setup_scene_height==scene_height&&
+            setup_scene_lighting==a.lighting&&
+            setup_scene_collision_shapes==a.collision_shapes&&same_camera;
+          if(!reuse_setup)mjr_render(source,&r.scene,&r.context);
+          if(a.ready_screen){
+            setup_scene_cached=true;setup_scene_width=scene_width;setup_scene_height=scene_height;
+            setup_scene_lighting=a.lighting;setup_scene_collision_shapes=a.collision_shapes;
+            setup_scene_camera=a.camera;
+          }else setup_scene_cached=false;
+          mjr_blitBuffer(source,viewport,1,0,&r.context);
           mjr_setBuffer(mjFB_WINDOW,&r.context);
-        }else mjr_render(viewport,&r.scene,&r.context);
+        }else{setup_scene_cached=false;mjr_render(viewport,&r.scene,&r.context);}
         int ui_width,ui_height;glfwGetWindowSize(r.window,&ui_width,&ui_height);
         ui_width=std::max(1,ui_width);ui_height=std::max(1,ui_height);
         const int font_scale=50*std::clamp(int(std::lround(2.*width/ui_width)),2,6);
@@ -1442,9 +1615,10 @@ int main(int argc,char** argv){
           robot_name.c_str(),a.paused?"Paused":"Running",source,a.skills_remaining_s,a.skills_done?"Run complete":"Practice timer",view,a.fps,response);
         else std::snprintf(header,sizeof(header),"%s\n%s  |  %s\n%s view  |  %.0f FPS  |  %s",
           robot_name.c_str(),sim.config().cad_preview?"CAD preview":a.paused?"Paused":"Running",source,view,a.fps,response);
-        card({18,ui_height-100,std::min(320,ui_width-305),82},header,
-          a.paused?std::array<float,3>{.96f,.62f,.16f}:std::array<float,3>{.15f,.83f,.58f});
-        if(!sim.config().cad_preview && sim.config().claw.enabled && !a.show_help && !a.show_telemetry) {
+        const bool field_hud=!a.paused&&!a.show_help&&!a.show_telemetry&&!a.auton_editor_open;
+        if(field_hud)card({18,ui_height-100,std::min(320,ui_width-305),82},header,
+          std::array<float,3>{.15f,.83f,.58f});
+        if(field_hud && !sim.config().cad_preview && sim.config().claw.enabled) {
           const auto& m=s.mechanisms;
           const char* held=m.held==2?"Pin + Cup":m.held_pin?"Pin":m.held_cup?"Cup":"Empty";
           char goal_status[64];
@@ -1474,7 +1648,7 @@ int main(int argc,char** argv){
         // An imported robot's mechanisms have no fixed place in the 1516X status
         // card, so they get their own: one line per joint, in the units the profile
         // measured them in, which is how a driver tells a jammed joint from a slow one.
-        if(!a.show_help&&!a.show_telemetry&&!s.joints.empty()){
+        if(field_hud&&!s.joints.empty()){
           // Six lines at most. A driver is looking at the field, not at this, so a
           // robot with a dozen joints gets its six and a count of the rest rather
           // than a panel down the whole side of the window.
@@ -1500,7 +1674,7 @@ int main(int argc,char** argv){
           const int lines=int(shown)+(s.joints.size()>shown?1:0);
           card({18,ui_height-150-lines*16,318,58+lines*16},panel.c_str(),{.42f,.72f,.98f});
         }
-        if(!a.show_help&&!a.show_telemetry&&!sim.config().cad_preview&&a.nearest_loader()>=0){
+        if(field_hud&&!sim.config().cad_preview&&a.nearest_loader()>=0){
           const int loader=a.nearest_loader();char loading[360];
           std::snprintf(loading,sizeof(loading),"NEAREST LOADER %d  /  %s\n%s  |  Height %.0f%%\nStock: %d Pins / %d Cups / %d pairs\n[Up] Add   [Left] Raise/lower\n[Right] Pin / Cup / Cup+Pin",
             loader+1,loader<2?"RED":"BLUE",a.load_type_name(),s.field.loader_height_m[loader]/.2185*100,
@@ -1517,7 +1691,7 @@ int main(int argc,char** argv){
           focused?"Click / drag to look around":"Click simulator window to drive",a.native_resolution?"Native scene resolution":a.lighting==2?"Studio reflections":a.lighting==1?"Studio shadows":"Fast lighting",
           placements.c_str(),
           now<a.notice_until?"\n":"",now<a.notice_until?a.notice.c_str():"");
-        card({18,18,std::min(ui_width-36,820),now<a.notice_until?82:56},footer,{.96f,.69f,.13f});
+        if(field_hud)card({18,18,std::min(ui_width-36,820),now<a.notice_until?82:56},footer,{.96f,.69f,.13f});
         if(a.show_help) {
           if(smoke&&controls_open)a.help_page=std::min(2,int(s.time_s/2));
           const auto& drive=sim.config().drive_keys;const auto& keys=sim.config().mechanism_keys;
@@ -1856,14 +2030,14 @@ int main(int argc,char** argv){
             }
             const int side=map.left+map.width+22,side_width=panel.left+panel.width-side-24;
             const char* name=a.session_mode==App::SessionMode::Skills?"Skills":
-                             a.session_mode==App::SessionMode::Auton?"Auton Sim":"Free Practice";
+                             a.session_mode==App::SessionMode::Auton?"Autonomous":"Free Practice";
             button({side,map.bottom+map.height-34,side_width,32},std::string("Session:  ")+name,Look::Chip);
             const char* hint=stage==1?"Select a field quadrant\nThe robot must start against a wall":
               stage==2?"Click along the glowing wall\nThe robot snaps flush to it":
                        "Click inside the map to aim\nThe orange arrow is the front";
             lines({side+4,map.bottom+map.height-110,side_width-8,64},hint,title_ink,body_ink);
             if(a.session_mode==App::SessionMode::Auton)
-              button(saved_button_bounds(panel,map),"L   Saved Autons",Look::Selected);
+              button(saved_button_bounds(panel,map),"L   Saved Programs",Look::Selected);
             else lines({side+4,map.bottom+map.height-186,side_width-8,56},
               a.session_mode==App::SessionMode::Skills?
                 "Override Skills\nRed station quadrant only":"Start requirements\nPins, Cups and Toggles may touch",
@@ -1895,8 +2069,7 @@ int main(int argc,char** argv){
             button({panel.left+24,panel.bottom+20,146,48},"Esc   Back",Look::Secondary);
             button({panel.left+panel.width-254,panel.bottom+20,230,48},
               stage==3?(a.session_mode==App::SessionMode::Auton?
-                (a.external_auton&&a.plugin_selected?"Start Robot Code":"Open Auton Editor"):
-                "Start Session"):"Continue   Enter",
+                "Confirm Start":"Start Session"):"Continue   Enter",
               Look::Primary);
             if(now<a.notice_until){
               const mjrRect box{side,map.bottom+212,side_width,54};
@@ -1909,19 +2082,29 @@ int main(int argc,char** argv){
           shape(panel,18,{.058f,.072f,.095f,.985f},{1,1,1,.07f});
           std::string robot_name;
           for(unsigned char ch:sim.config().name){
-            if(ch>=128||robot_name.size()>=36)break; // MuJoCo's label font is ASCII-only.
+            if(ch>=128)break; // MuJoCo's label font is ASCII-only.
             robot_name.push_back(char(ch));
           }
           while(!robot_name.empty()&&robot_name.back()==' ')robot_name.pop_back();
-          const std::string station=(robot_name.empty()?"Robot":robot_name)+"   |   Driver Station";
+          const std::string suffix="  |  Driver Station";
+          const int station_limit=ui_pixels({0,0,panel.width-48,1}).width;
+          if(robot_name.empty())robot_name="Robot";
+          if(ui::text_width(r.context,mjFONT_NORMAL,robot_name+suffix)>station_limit){
+            while(robot_name.size()>4&&ui::text_width(r.context,mjFONT_NORMAL,robot_name+"..."+suffix)>station_limit)
+              robot_name.pop_back();
+            const auto last_word=robot_name.find_last_of(' ');
+            if(last_word!=std::string::npos&&last_word>12)robot_name.resize(last_word);
+            robot_name+="...";
+          }
+          const std::string station=robot_name+suffix;
           words({panel.left+24,panel.bottom+420,panel.width-48,28},mjFONT_NORMAL,station,accent_ink);
           words({panel.left+24,panel.bottom+356,panel.width-48,58},mjFONT_BIG,
-            a.ready_screen?"Ready to Drive":"Paused",title_ink);
+            a.ready_screen?"Set Up a Session":"Session Paused",title_ink);
           words({panel.left+24,panel.bottom+319,panel.width-48,27},mjFONT_NORMAL,
             a.session_mode==App::SessionMode::Skills?"Driver skills  -  a timed run":
             a.session_mode==App::SessionMode::Auton?
-              (a.external_auton&&a.plugin_selected?"Autonomous  -  run your robot code":
-                "Autonomous  -  build and run a routine"):
+              (a.external_auton&&a.plugin_selected?"Autonomous - run your robot code":
+                "Autonomous - build and run a routine"):
             "Free practice  -  drive at your own pace",body_ink);
           const int third=(panel.width-64)/3;
           if(a.ready_screen){
@@ -1932,23 +2115,26 @@ int main(int argc,char** argv){
             mode_card(0,App::SessionMode::Practice,"1   Free Practice");
             mode_card(1,App::SessionMode::Skills,sim.config().has_field?"2   Skills":"2   Skills (no field)",
                       sim.config().has_field);
-            mode_card(2,App::SessionMode::Auton,"3   Auton Sim");
+            mode_card(2,App::SessionMode::Auton,"3   Autonomous");
           }else button({panel.left+24,panel.bottom+250,panel.width-48,54},
             "Session paused  -  press Enter to resume",Look::Chip);
           shape({panel.left+24,panel.bottom+160,panel.width-48,72},10,{.075f,.093f,.12f,1});
           words({panel.left+40,panel.bottom+198,panel.width-80,28},mjFONT_NORMAL,"Input",muted_ink,ui::Align::Left);
           words({panel.left+40,panel.bottom+198,panel.width-80,28},mjFONT_NORMAL,a.input_source(),title_ink,ui::Align::Right);
           words({panel.left+40,panel.bottom+166,panel.width-80,28},mjFONT_NORMAL,"Controls",muted_ink,ui::Align::Left);
+          char keyboard_hint[90];const auto& drive_keys=sim.config().drive_keys;
+          std::snprintf(keyboard_hint,sizeof(keyboard_hint),"%c/%c drive   %c/%c strafe   %c/%c turn",
+            drive_keys[0],drive_keys[1],drive_keys[3],drive_keys[2],drive_keys[4],drive_keys[5]);
+          const bool keyboard_input=std::string(a.input_source()).find("Keyboard")!=std::string::npos;
           words({panel.left+40,panel.bottom+166,panel.width-80,28},mjFONT_NORMAL,
-            sim.config().bodies.empty()?"Sticks drive   R1/R2 lift   Y/B intake":
-              "Sticks drive   F1 shows this robot's bindings",body_ink,ui::Align::Right);
+            keyboard_input?keyboard_hint:sim.config().bodies.empty()?
+              "Sticks drive   R1/R2 lift   Y/B intake":"F1 shows this robot's controls",
+            body_ink,ui::Align::Right);
           const int half=(panel.width-60)/2;
           button({panel.left+24,panel.bottom+105,half,40},"F1   Controls",Look::Secondary);
           button({panel.left+panel.width-24-half,panel.bottom+105,half,40},"T   Driver POV",Look::Secondary);
           button({panel.left+24,panel.bottom+26,panel.width-48,54},
-            a.ready_screen?(a.session_mode==App::SessionMode::Auton?
-              (a.external_auton&&a.plugin_selected?"Start Robot Code":"Open Auton Editor"):
-              "Start Driving"):"Resume Driving",
+            a.ready_screen?"Choose Starting Position":"Resume Driving",
             Look::Primary,mjFONT_BIG);
           if(now<a.notice_until)words({panel.left+24,panel.bottom+5,panel.width-48,20},mjFONT_NORMAL,
             a.notice,{.98f,.72f,.32f,1});
@@ -1966,9 +2152,9 @@ int main(int argc,char** argv){
             ui::rounded_outline(lp.left,lp.bottom,lp.width,lp.height,16*unit,unit,{1,1,1,.07f});
           }
           const mjrRect heading{list.left+20,list.bottom+list.height-50,list.width-40,34};
-          ui::label(r.context,mjFONT_NORMAL,"Saved Autons",ui_pixels(heading),{.96f,.97f,.99f,1},width,height,
+          ui::label(r.context,mjFONT_NORMAL,"Saved Programs",ui_pixels(heading),{.96f,.97f,.99f,1},width,height,
                     ui::Align::Left,4*unit);
-          ui::label(r.context,mjFONT_NORMAL,"Each run starts at your start pose",ui_pixels(heading),
+          ui::label(r.context,mjFONT_NORMAL,"Select a program for this robot",ui_pixels(heading),
                     {.50f,.57f,.65f,1},width,height,ui::Align::Right,4*unit);
           for(size_t i=0;i<saved_visible_rows(list,a.saved_autons.size());++i){
             const auto row=saved_row_bounds(list,i);const bool selected=i==a.saved_cursor;
@@ -1992,8 +2178,68 @@ int main(int argc,char** argv){
             ui::label(r.context,mjFONT_NORMAL,status,ui_pixels(pill),
                       ready?ui::Color{.48f,.92f,.74f,1}:ui::Color{.99f,.79f,.42f,1},width,height);
           }
-          ui::label(r.context,mjFONT_NORMAL,"Click or Enter to run     Arrows select     Esc closes",
+          ui::label(r.context,mjFONT_NORMAL,"Enter: autonomous    D: driver control    Esc: back",
                     ui_pixels({list.left+20,list.bottom+12,list.width-40,30}),{.50f,.57f,.65f,1},width,height);
+        }
+        // Saved auton build: what the builder is doing now and for how long, or
+        // why it failed and where the full log is. Drawn above everything else.
+        if(!a.saved_build_title.empty()){
+          std::string text=a.saved_build_title;
+          double fraction=-1;
+          if(a.saved_building()){
+            const auto progress=a.saved_build.progress();
+            std::string stage=progress.stage=="scan"?"Reading the profile and source":
+              progress.stage=="copy"?"Copying source: "+progress.detail:
+              progress.stage=="portmap"?"Port/device map "+progress.detail:
+              progress.stage=="compile"?(progress.total>0?"Compiling "+std::to_string(progress.done)+" of "+
+                std::to_string(progress.total)+" changed files":"Checking cached objects: "+progress.detail):
+              progress.stage=="link"?"Linking: "+progress.detail:
+              progress.stage=="done"?"Built; starting the program":"Starting the builder";
+            char elapsed[64];std::snprintf(elapsed,sizeof(elapsed),"  (%.0f s)",progress.elapsed_s);
+            text+="\n"+stage+elapsed+"\nEsc cancels   |   Build log: "+a.saved_build.log().filename().string();
+            if(progress.stage=="compile"&&progress.total>0)fraction=double(progress.done)/progress.total;
+          }else text+="\n"+a.saved_build_text;
+          // The compiler can return arbitrarily long lines and absolute paths.
+          // Keep the overlay inside the window; the terminal retains full text.
+          const double line_limit=std::max(140,std::min(ui_width-36,960)-44)*unit;
+          std::string visible;
+          size_t offset=0;int visible_rows=0;
+          while(offset<text.size()&&visible_rows<5){
+            const size_t end=text.find('\n',offset);
+            std::string row=text.substr(offset,end==std::string::npos?std::string::npos:end-offset);
+            if(ui::text_width(r.context,mjFONT_NORMAL,row)>line_limit){
+              const bool path=row.rfind("Log: ",0)==0;
+              if(path){
+                const std::string prefix="Log: ...";
+                while(row.size()>5&&ui::text_width(r.context,mjFONT_NORMAL,prefix+row.substr(5))>line_limit)
+                  row.erase(5,1);
+                row=prefix+row.substr(5);
+              }else{
+                while(!row.empty()&&ui::text_width(r.context,mjFONT_NORMAL,row+"...")>line_limit)row.pop_back();
+                row+="...";
+              }
+            }
+            if(!visible.empty())visible+='\n';visible+=row;++visible_rows;
+            if(end==std::string::npos){offset=text.size();break;}
+            offset=end+1;
+          }
+          if(offset<text.size()&&visible_rows==5)visible+="\nFull details are in the build log";
+          text=std::move(visible);
+          const int rows=int(std::count(text.begin(),text.end(),'\n'))+1;
+          const mjrRect box{18,112,std::min(ui_width-36,960),24*rows+(fraction>=0?30:16)};
+          {
+            // Opaque, so setup buttons underneath never read through the text.
+            const auto backing=ui_pixels(box);
+            ui::Scope paint(width,height);
+            ui::rounded_rect(backing.left,backing.bottom,backing.width,backing.height,10*unit,{.035f,.045f,.06f,1});
+          }
+          card(box,text.c_str(),a.saved_building()?std::array<float,3>{.20f,.86f,.67f}:std::array<float,3>{.98f,.36f,.30f});
+          if(fraction>=0){
+            const auto bar=ui_pixels({box.left+18,box.bottom+10,box.width-36,6});
+            ui::Scope paint(width,height);
+            ui::rounded_rect(bar.left,bar.bottom,bar.width,bar.height,3*unit,{1,1,1,.10f});
+            ui::rounded_rect(bar.left,bar.bottom,std::max(double(bar.height),bar.width*fraction),bar.height,3*unit,{.20f,.86f,.67f,1});
+          }
         }
         if(a.auton_editor_open){
           mjr_rectangle({0,0,width,height},.008f,.012f,.022f,.94f);
@@ -2119,6 +2365,34 @@ int main(int argc,char** argv){
           if(!a.paused||a.single_step||sim.ticks()!=0)throw std::runtime_error("CAD preview must remain static");
           smoke_checked=true;glfwSetWindowShouldClose(r.window,1);
         }
+        // Driver code through the window: a scripted controller pushes the left
+        // stick forward for one simulated second through opcontrol(), then X,
+        // which makes the fixture return. Proves the window's controller reaches
+        // the program on the same control ticks as autonomous.
+        if(smoke_driver&&measured_frames>=30){
+          if(smoke_driver_state==0){
+            if(a.ready_screen)a.begin_driving();
+            vexsim_controller_input forward{};forward.connected=1;forward.analog[1]=127;
+            a.scripted_controller=forward;a.key(GLFW_KEY_Y);
+            if(!a.plugin_running||!a.external_auton->driver())throw std::runtime_error("driver code did not start: "+a.notice);
+            smoke_driver_start=sim.state();smoke_driver_state=1;
+          }else if(smoke_driver_state==1){
+            if(plugin_failed)throw std::runtime_error("driver code failed: "+a.notice);
+            if(s.time_s-smoke_driver_start.time_s>=1){
+              const double moved=std::hypot(s.x_m-smoke_driver_start.x_m,s.y_m-smoke_driver_start.y_m);
+              std::cout<<"Driver code drove "<<moved<<" m in "<<s.time_s-smoke_driver_start.time_s<<" s from the left stick\n";
+              if(moved<.2)throw std::runtime_error("the forward stick did not drive the robot through opcontrol()");
+              vexsim_controller_input exit{};exit.connected=1;exit.buttons=1u<<6; // X
+              a.scripted_controller=exit;smoke_driver_state=2;
+            }
+          }else if(smoke_driver_state==2){
+            if(plugin_failed)throw std::runtime_error("driver code failed: "+a.notice);
+            if(plugin_finished){
+              std::cout<<"PASS: window controller drives original opcontrol(); X returned from it\n";
+              smoke_checked=true;glfwSetWindowShouldClose(r.window,1);
+            }else if(s.time_s-smoke_driver_start.time_s>4)throw std::runtime_error("opcontrol() did not see the X button");
+          }
+        }
         // Saved Autons, as a team uses it: Auton Sim, a start pose, the list,
         // a run, then a re-run that must start from the same pose and end in
         // the same place.
@@ -2139,6 +2413,9 @@ int main(int argc,char** argv){
             }
           }else if(smoke_saved_state==5){
             if(plugin_failed)throw std::runtime_error("saved auton failed: "+a.notice);
+            if(a.saved_building()&&a.saved_build.progress().stage=="compile"&&!smoke_saved_building_frame){
+              save_frame(r.context,width,height,"/private/tmp/vex-sim-saved-building.ppm");smoke_saved_building_frame=true;}
+            if(!a.saved_building()&&a.saved_failed>=0)throw std::runtime_error("saved auton build failed: "+a.saved_build_text);
             if(a.plugin_running&&s.time_s>=smoke_saved_frame){
               const std::string path="/private/tmp/vex-sim-saved-t"+std::to_string(int(smoke_saved_frame))+".ppm";
               save_frame(r.context,width,height,path.c_str());smoke_saved_frame+=1;
@@ -2167,7 +2444,7 @@ int main(int argc,char** argv){
           }
           if(!hold)++smoke_saved_state;
         }
-        if(smoke&&!smoke_saved&&!sim.config().cad_preview&&s.time_s>=6){
+        if(smoke&&!smoke_saved&&!smoke_driver&&!sim.config().cad_preview&&s.time_s>=6){
           if(smoke_plugin&&(!plugin_finished||plugin_failed))
             throw std::runtime_error("graphical autonomous plug-in did not finish cleanly");
           if(std::hypot(s.x_m-sim.config().start_x_m,s.y_m-sim.config().start_y_m)<.05)throw std::runtime_error("drive smoke failure: robot did not move");

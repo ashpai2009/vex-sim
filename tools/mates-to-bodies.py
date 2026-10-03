@@ -50,9 +50,9 @@ VERSION = 'vexsim mates-to-bodies.py v1'
 WHEEL = re.compile(r'omni|traction|wheel|mecanum|276-8026|276-3526|276-1497', re.I)
 NOT_WHEEL = re.compile(r'flex\s*wheel|flexwheel|217-6451|spacer|insert|hub|pulley|sprocket', re.I)
 MOTOR = re.compile(r'smart\s*motor|276-4840|276-4841|v5\s*motor|exp\s*motor|\bmotor\b(?!\s*(mount|plate|cap|screw|guard))', re.I)
-CARTRIDGE = [(re.compile(r'6\s*:\s*1|600\s*rpm|blue', re.I), 600),
-             (re.compile(r'18\s*:\s*1|200\s*rpm|green', re.I), 200),
-             (re.compile(r'36\s*:\s*1|100\s*rpm|red', re.I), 100)]
+CARTRIDGE = [(re.compile(r'(?<!\d)6\s*:\s*1|\b600\s*rpm|blue', re.I), 600),
+             (re.compile(r'(?<!\d)18\s*:\s*1|\b200\s*rpm|green', re.I), 200),
+             (re.compile(r'(?<!\d)36\s*:\s*1|\b100\s*rpm|red', re.I), 100)]
 TEETH = re.compile(r'(\d{1,3})\s*T\b|(\d{1,3})\s*tooth', re.I)
 ROLLER_HINT = re.compile(r'flex|roller|intake|conveyor|sprocket|chain|hood|belt', re.I)
 ROLE_WORDS = {
@@ -150,6 +150,11 @@ class Union:
 class Report:
     def __init__(self):
         self.lines, self.checks, self.problems = [], [], []
+        self.provisional = []   # profile parameters taken from CAD or code, not measured
+
+    def unsure(self, name):
+        if name not in self.provisional:
+            self.provisional.append(name)
 
     def say(self, text):
         self.lines.append(text)
@@ -283,14 +288,23 @@ def fold_pistons(groups, joints, mates, root, by_id, report):
             report.check(f'a piston closes a loop through "{closing["name"]}" but which hinge it swings is not '
                          'clear; the loop was cut and the piston does nothing')
             continue
+        pending_merge = {}
         for g in pistons:
             # Ride the non-piston body it is pinned to; failing that, the frame side.
             neighbours = [j['groups'][1] if j['groups'][0] == g else j['groups'][0]
                           for j in cycle if g in j['groups']]
             host = next((n for n in neighbours if n in plain), None)
             if host is None:
-                host = next(n for n in neighbours if n != g)
-            merge[g] = host
+                host = next((n for n in neighbours if n != g), None)
+            if host is None:
+                report.check(f'a piston group in the loop through "{closing["name"]}" has no other '
+                             'body to ride; its CAD loop needs review')
+                pending_merge = None
+                break
+            pending_merge[g] = host
+        if pending_merge is None:
+            continue
+        merge.update(pending_merge)
         driven.add(swung[0]['id'])
         quiet.update(j['id'] for j in cycle if j['id'] != swung[0]['id'])
         report.say(f'a piston swings "{swung[0]["name"]}"; its barrel and rod ride the parts they are pinned to')
@@ -615,11 +629,30 @@ def match_mechanisms(mechanisms, program_motors, report):
             if len(motor.get('ports', [])) == mech['motor_count']:
                 score += .5
             scored.append((score, mech['body'], motor['name']))
+    score_of = {(body, name): score for score, body, name in scored}
     for score, body, name in sorted(scored, reverse=True):
         if body in pairs or name in taken or score <= 0:
             continue
+        # A pairing is only as good as what separated it from the next one. Equal
+        # scores mean the sort order decided, which is not evidence; a pairing with
+        # no name match rests on a cartridge or a motor count alone.
+        rival_motors = sorted(other for (b, other), s in score_of.items()
+                              if b == body and other != name and other not in taken and s == score)
+        rival_bodies = sorted(other for (other, n), s in score_of.items()
+                              if n == name and other != body and other not in pairs and s == score)
         pairs[body] = name
         taken.add(name)
+        if rival_motors or rival_bodies:
+            alternatives = [f'motor "{m}"' for m in rival_motors] + [f'mechanism {b}' for b in rival_bodies]
+            report.check(f'{body} was paired with program motor "{name}" by a tie-break: '
+                         f'{" and ".join(alternatives)} fit equally well, and nothing in the names or cartridges '
+                         'tells them apart. Press its button in the simulator and watch which body moves; set '
+                         f'mechanisms.{body}.motor in setup.json if it is wrong')
+            report.unsure(f'bodies.{body}.motor')
+        elif score < 2:
+            report.check(f'{body} was paired with program motor "{name}" on its cartridge or motor count '
+                         'only, not its name; confirm which motor drives it')
+            report.unsure(f'bodies.{body}.motor')
     left = [m for m in mechanisms if m['body'] not in pairs]
     spare = [m for m in program_motors if m['name'] not in taken]
     # One left of each: that is the only pairing possible.
@@ -627,10 +660,24 @@ def match_mechanisms(mechanisms, program_motors, report):
         pairs[left[0]['body']] = spare[0]['name']
         report.check(f'{left[0]["body"]} was paired with program motor "{spare[0]["name"]}" because it was the '
                      'only one left, not because anything named it')
+        report.unsure(f'bodies.{left[0]["body"]}.motor')
     else:
         for mech in left:
             report.problem(f'{mech["body"]} ({mech["role"]}) could not be matched to a motor in your program; '
                            f'set mechanisms.{mech["body"]}.motor in setup.json to its variable name')
+    # The CAD's motor part and the program can name different cartridges. The profile
+    # takes the program's, because that is what the code was tuned against, but which
+    # one is installed is a fact about the robot that neither file settles.
+    mech_by = {m['body']: m for m in mechanisms}
+    motor_by = {m['name']: m for m in program_motors}
+    colour = {100: 'red', 200: 'green', 600: 'blue'}
+    for body, name in pairs.items():
+        cad, program = mech_by[body].get('cartridge_rpm'), motor_by[name].get('free_rpm')
+        if cad and program and cad != program:
+            report.check(f'{body}: the CAD motor part is a {cad} rpm ({colour.get(cad, "?")}) cartridge but the '
+                         f'program declares "{name}" as {program} rpm ({colour.get(program, "?")}); the profile '
+                         'uses the program\'s cartridge. Check the cartridge actually installed')
+            report.unsure(f'bodies.{body}.cartridge_rpm')
     return pairs
 
 
@@ -649,7 +696,7 @@ def analyse(package, controls=None):
         report.check(problem)
 
     if mates.get('mass_source') and 'shared by part volume' in mates['mass_source']:
-        report.check(f'part masses are {mates["mass_source"]} -- right in total, estimated per mechanism. '
+        report.check(f'part masses are {mates["mass_source"]}, so each mechanism\'s mass is an estimate. '
                      'Weigh any mechanism whose mass matters and put it in setup.json')
     groups = rigid_groups(components, mates, report)
     joints = build_joints(groups, mates, report)
@@ -955,6 +1002,7 @@ def analyse(package, controls=None):
 
     # --- write the assignment file ----------------------------------------------
     bodies_out = []
+    travel_from_mates = []   # bodies whose min/max are the CAD's mate limits
     for g in order:
         name = body_name.get(g)
         if name is None:
@@ -989,6 +1037,7 @@ def analyse(package, controls=None):
                                  'and Onshape did not say where the mate currently sits; check its travel')
                 lo, hi = min(lo, 0.), max(hi, 0.)
                 entry.update({'min': round(lo, 4), 'max': round(hi, 4), 'start': 0})
+                travel_from_mates.append(name)
             elif joint['kind'] == 'hinge':
                 entry.update({'min': -360, 'max': 360, 'start': 0, 'hold': False})
             else:
@@ -1014,6 +1063,14 @@ def analyse(package, controls=None):
                 per_rev = ratio * (1 if joint['kind'] == 'hinge' else 2 * math.pi)
                 entry.update({'command': name, 'output_per_motor_rev': round(per_rev, 6),
                               'motors': len(motor_parts)})
+                if all(m['joint'] == target for m in motor_parts):
+                    # No relation and no meshing gear between motor and joint: the motor
+                    # sits on the joint's own axle, which says nothing about a reduction
+                    # the CAD does not model (a gear pair left unmated, a sprocket set).
+                    report.check(f'{name}: its motor sits on the joint\'s own axis, so it was taken as 1:1 '
+                                 f'(output_per_motor_rev {per_rev:g}); count the teeth on the way, or turn the '
+                                 'motor one revolution and measure the output')
+                    report.unsure(f'bodies.{name}.output_per_motor_rev')
                 rpm = motor_parts[0]['cartridge_rpm']
                 if rpm:
                     entry['cartridge_rpm'] = rpm
@@ -1035,6 +1092,16 @@ def analyse(package, controls=None):
                 ends = [math.radians(v) for v in ends]
             entry.update({'min': round(ends[0], 4), 'max': round(ends[1], 4), 'start': 0})
             entry.pop('hold', None)
+            if leader['name'] in travel_from_mates and entry['name'] not in travel_from_mates:
+                travel_from_mates.append(entry['name'])
+    # Mate limits are where the CAD designer put the stops, which is not where the
+    # built robot's hard stops, zip ties and cable slack actually stop it.
+    if travel_from_mates:
+        report.check(f'joint travel of {", ".join(travel_from_mates)} is copied from the Onshape mate limits, '
+                     'the CAD designer\'s stops rather than measured ones; measure each joint\'s real stops and '
+                     'edit min/max in assignments.json, then re-import with --rebuild')
+        for name in travel_from_mates:
+            report.unsure(f'bodies.{name}.travel')
 
     assignments = {'_tool': VERSION, '_note': 'derived from Onshape mates; edit and re-run map-bodies.py to change',
                    'bodies': bodies_out}
@@ -1054,6 +1121,8 @@ def analyse(package, controls=None):
             mass = group_mass(group)
             if mass > 0 and len(massless) < len(components) * .2:
                 form['mass_kg'] = round(mass, 4)
+                if 'shared by part volume' in (mates.get('mass_source') or ''):
+                    report.unsure(f'bodies.{entry["name"]}.mass_kg')
             mechanisms_form[entry['name']] = form
     setup = {
         '_tool': VERSION,
@@ -1065,6 +1134,13 @@ def analyse(package, controls=None):
                        'external_ratio': (drivetrain or {}).get('external_ratio')},
         'mechanisms': mechanisms_form,
     }
+    if setup['mass_kg'] is not None:
+        # Onshape's sum is only as right as the CAD: a part needs a material to weigh
+        # anything, and the battery, wires, screws and zip ties are usually not modelled.
+        report.check(f'the robot\'s mass {setup["mass_kg"]:g} kg is Onshape\'s sum of part masses, not a weighing; '
+                     'parts without a material and unmodelled battery, wires and screws are missing from it. '
+                     'Weigh the robot with its battery and re-import with --mass-kg')
+        report.unsure('mass_kg')
     if massless:
         report.check(f'{len(massless)} part(s) have no material in Onshape, so no mass'
                      + ('; the total mass and each mechanism\'s mass are provisional' if len(massless) >= len(components) * .2 else
@@ -1077,6 +1153,19 @@ def analyse(package, controls=None):
         if drivetrain['layout'] == 'tank' and controls and not (drive_side_names['left'] and drive_side_names['right']):
             report.problem('the program\'s drive motors could not be split into left and right; set '
                            'drivetrain.left_motors and right_motors in setup.json')
+
+    handlers = sorted(body_name[g] for g, role in roles.items()
+                      if g in body_name and role.split()[0] in ('intake', 'roller', 'claw'))
+    if handlers:
+        # A role is a name read from mates and part names. It moves the body; it does
+        # not give it game-piece behaviour, which no mate states.
+        report.check(f'{", ".join(handlers)}: the role names only say what the body is likely for. Game-piece '
+                     'handling (gripping, feeding, the 1516X Pin/Cup behaviour) is not inferred from mates; '
+                     'an imported roller or claw moves pieces by contact alone, so compare it with the real robot')
+    setup['provisional'] = list(report.provisional)
+    setup['_provisional_note'] = ('values taken from the CAD or the program without a measurement; the simulator '
+                                  'prints them as NOT MEASURED. Remove a name once you have checked it on the robot, '
+                                  'then re-import with --rebuild')
 
     proposal = {'schema_version': 1, 'tool': VERSION, 'source_file': assembly.get('source_file'),
                 'reviewed': False, 'drivetrain': drivetrain,
@@ -1105,6 +1194,8 @@ def write_report(path, result, controls):
             unit_text = '°' if entry['joint'] == 'hinge' else ' m'
             travel = f' {entry["min"]:g}..{entry["max"]:g}{unit_text}' if entry.get('hold', True) else ' free spin'
         driver = pairs.get(entry['name'], '')
+        if driver and f'bodies.{entry["name"]}.motor' in report.provisional:
+            driver += ' (unconfirmed)'
         if entry.get('command') and not driver:
             driver = f'{entry.get("motors", "?")} motor(s), program name unknown'
         if entry.get('linked_to'):

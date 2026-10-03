@@ -124,6 +124,14 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles/arm.json" auton-plugin "$<TARGET_FILE:arm-auton-plugin>" 5)
   add_test(NAME auton-plugin-wheels COMMAND vex-sim-headless
     "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json" auton-plugin "$<TARGET_FILE:wheel-auton-plugin>" 5)
+  add_executable(saved-auton-build-tests tests/saved_auton_build_tests.cpp)
+  target_link_libraries(saved-auton-build-tests PRIVATE vexsim_core)
+  add_test(NAME saved-auton-build COMMAND saved-auton-build-tests
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles/pros_basic.json")
+  # This test deliberately exercises a one-second build timeout. Keep it
+  # isolated from other compiler-heavy tests so host load cannot fake a
+  # timeout and hide an actual cache/build regression.
+  set_tests_properties(saved-auton-build PROPERTIES RUN_SERIAL TRUE)
   add_executable(start-placement-tests tests/start_placement_tests.cpp)
   target_link_libraries(start-placement-tests PRIVATE vexsim_core)
   add_test(NAME start-placement COMMAND start-placement-tests
@@ -144,6 +152,15 @@ if(BUILD_TESTING)
   # The same fixture driven through the physics: every imported joint to both of
   # its measured limits, then held there with the button released.
   add_test(NAME imported-mechanisms COMMAND vex-sim-headless "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles/arm.json" mechanisms 2)
+  # A ratchet-driven claw, continuous hinges, 5.5 W motors and unassigned mechanism
+  # ports on a six-wheel tank; then the same fixture through the mechanisms sweep and
+  # a scripted V5 Controller run through the profile's own bindings.
+  add_executable(claw-ratchet-tests tests/claw_ratchet_tests.cpp)
+  target_link_libraries(claw-ratchet-tests PRIVATE vexsim_core vexsim_config)
+  add_test(NAME claw-ratchet COMMAND claw-ratchet-tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles/ratchet_claw.json")
+  add_test(NAME ratchet-mechanisms COMMAND vex-sim-headless "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles/ratchet_claw.json" mechanisms 2)
+  add_test(NAME controller-script COMMAND vex-sim-headless "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles/ratchet_claw.json"
+           controller "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/ratchet_claw.script")
   # The Python side of the import pipeline. These need only a plain python3: the
   # fixtures are synthetic assemblies built from VEX catalogue names, so they run
   # on a clean checkout with no CAD dependencies and nobody's private robot.
@@ -163,15 +180,31 @@ if(BUILD_TESTING)
     add_test(NAME pros-compat COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/pros_compat_tests.py"
              "$<TARGET_FILE:vex-sim-headless>")
+    add_test(NAME pros-driver COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/pros_driver_tests.py"
+             "$<TARGET_FILE:vex-sim-headless>" "$<TARGET_FILE:sample-auton-plugin>")
+    add_test(NAME saved-auton-hololib COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/saved_auton_hololib_tests.py"
+             "$<TARGET_FILE:vex-sim-headless>")
     add_test(NAME vexcode-compat COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/vexcode_compat_tests.py"
              "$<TARGET_FILE:vex-sim-headless>")
+    # This starts a native team-code child plus a headless simulator; concurrent
+    # compiler stress can starve the protocol and create a false route failure.
+    set_tests_properties(vexcode-compat PROPERTIES RUN_SERIAL TRUE)
     add_test(NAME import-failures COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_failure_tests.py")
     # The Onshape path: mates, relations and a program in, a driven robot out, with
     # no Onshape account -- the fixtures are fetched-document folders built in the test.
     add_test(NAME onshape-import COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/onshape_import_tests.py"
+             "$<TARGET_FILE:vex-sim-headless>")
+    # What that drivable import still has not proven: guarantees that guessed values
+    # are flagged, and the known gaps docs/IMPORT_YOUR_ROBOT.md warns about.
+    add_test(NAME import-review-gaps COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_review_gaps_tests.py")
+    add_test(NAME import-acceptance COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/acceptance_check_tests.py"
              "$<TARGET_FILE:vex-sim-headless>")
   endif()
   add_executable(config-tests tests/config_tests.cpp)

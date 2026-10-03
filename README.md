@@ -32,10 +32,11 @@ Double-click `Robot-Studio.command` in Finder, or run `./sim studio`. Select a l
 
 ## Import and share a different robot
 
-A mated Onshape assembly can supply the rigid groups, moving joints, limits and gear relations. The importer reads a local PROS/VEXcode project for motor ports and Controller bindings, then builds and checks a driveable profile. This import step only **reads** team code. For custom frameworks, provide the same ports and bindings in a small `--controls-file` JSON. To execute desktop-compiled autonomous code against an imported robot, use a [native autonomous plug-in](docs/CUSTOM_AUTONOMOUS_CODE.md).
+A mated Onshape assembly can supply the rigid groups, moving joints, limits and gear relations. The importer reads a local PROS/VEXcode project for motor ports and Controller bindings, then builds and checks a driveable profile. This import step only **reads** team code. For custom frameworks, provide the same ports and bindings in a small `--controls-file` JSON. After review, `./sim check-robot ROBOT_DIR --program PROJECT` runs a simulation-only acceptance check of the imported robot and the original `autonomous()` and `opcontrol()` where the supported PROS/VEXcode facade covers that project's calls. See [team-code runtime](docs/TEAM_CODE_RUNTIME.md) for limitations and [native adapters](docs/CUSTOM_AUTONOMOUS_CODE.md) for unsupported libraries.
 
 ```sh
 ./sim import robots/myteam --url "ONSHAPE_ASSEMBLY_LINK" --program-root ~/robot-code
+./sim check-robot robots/myteam --program ~/robot-code
 ./sim drive robots/myteam
 ./sim bundle robots/myteam
 ./sim install robots/myteam.vexrobot.zip robots/teammate-copy

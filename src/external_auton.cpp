@@ -57,18 +57,32 @@ ExternalAuton::ExternalAuton(const std::filesystem::path& library,const Config& 
       throw std::runtime_error("autonomous plug-in ABI version mismatch; rebuild against this simulator's auton_plugin.h");
     reset_=reinterpret_cast<int(*)(const vexsim_auton_state*)>(symbol("vexsim_auton_reset"));
     step_=reinterpret_cast<int(*)(const vexsim_auton_state*,double,vexsim_auton_command*)>(symbol("vexsim_auton_step"));
+    // Optional: libraries without them run autonomous only.
+    mode_=reinterpret_cast<int(*)(int32_t)>(dlsym(handle_,"vexsim_program_mode"));
+    controller_=reinterpret_cast<void(*)(const vexsim_controller_input*)>(dlsym(handle_,"vexsim_controller_update"));
   }catch(...){dlclose(handle_);handle_=nullptr;throw;}
 }
 ExternalAuton::~ExternalAuton(){if(handle_)dlclose(handle_);}
-void ExternalAuton::reset(const State& state){
+void ExternalAuton::reset(const State& state,bool driver){
+  if(driver&&!supports_driver())
+    throw std::runtime_error("this plug-in has no driver-control extension (vexsim_program_mode, vexsim_controller_update)");
+  if(mode_&&mode_(driver?VEXSIM_RUN_DRIVER:VEXSIM_RUN_AUTONOMOUS)!=0)
+    throw std::runtime_error(std::string("plug-in cannot run ")+(driver?"driver control":"autonomous"));
+  driver_=driver;
   const auto frame=sensor_frame(state);
   if(reset_(&frame)!=0)throw std::runtime_error("autonomous plug-in reset failed");
   running_=true;
   load_request_={};
 }
-std::optional<Command> ExternalAuton::advance(const State& state,double dt_s){
+std::optional<Command> ExternalAuton::advance(const State& state,double dt_s,const vexsim_controller_input* controller){
   if(!running_)return std::nullopt;
   if(!std::isfinite(dt_s)||dt_s<=0||dt_s>.1)throw std::runtime_error("autonomous plug-in dt must be in (0, 0.1] s");
+  if(driver_){
+    vexsim_controller_input input=controller?*controller:vexsim_controller_input{};
+    for(auto& value:input.analog)value=std::clamp(value,-127,127);
+    input.buttons&=(1u<<VEXSIM_CONTROLLER_BUTTONS)-1;
+    controller_(&input);
+  }
   const auto frame=sensor_frame(state);
   vexsim_auton_command out{};
   const int status=step_(&frame,dt_s,&out);

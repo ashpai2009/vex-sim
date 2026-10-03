@@ -101,6 +101,43 @@ int main(int argc, char** argv) {
     require(omni>traction+.1,"traction tread should resist sideways motion more than omni rollers");
     require(traction<.15,"traction tank slid too far across the tile");
   });
+  // The 1516X cascade stage rails stand 0.113 m off centre, inside the 0.04 m
+  // support sphere of a middle tank wheel at x 0.14. The thin wheel never touches
+  // them, but the sphere did: it rubbed the middle wheels backwards and the base
+  // barely accelerated.
+  test("cascade stage rails beside the middle wheels do not drag them", [&] {
+    auto config = tank(base, false);
+    auto& lift = config.lift;
+    lift.enabled = true; lift.channels = 2; lift.travel_m = .64; lift.carriage_mass_kg = 2; lift.stage_mass_kg = .25;
+    // Lower than on 1516X so the rail feet stand level with this base's wheel tops.
+    lift.position_m = {0, -.06, .05}; lift.size_m = {.12, .1, .14}; lift.stage_size_m = {.2625, .0254, .3683};
+    for (double x : {-.1127, .1127}) lift.stage_collision_boxes.push_back({{.014, .0254, .3683}, {x, .0854, .1824}});
+    Simulation sim(config);
+    const auto* m = sim.model();
+    const auto rubs = [&] {
+      for (int k = 0; k < sim.data()->ncon; ++k) {
+        const auto& contact = sim.data()->contact[k];
+        const std::string a = mj_id2name(m, mjOBJ_BODY, m->geom_bodyid[contact.geom[0]]);
+        const std::string b = mj_id2name(m, mjOBJ_BODY, m->geom_bodyid[contact.geom[1]]);
+        if ((a.rfind("wheel", 0) == 0 && b.rfind("lift_stage", 0) == 0) || (b.rfind("wheel", 0) == 0 && a.rfind("lift_stage", 0) == 0))
+          return true;
+      }
+      return false;
+    };
+    bool rubbed = false;
+    for (int i = 0; i < 300; ++i) { sim.step({.65, 0, 0}); rubbed = rubbed || rubs(); }
+    const auto s = sim.state();
+    std::cout << "  speed " << s.vy_m_s << " m/s after 0.6 s; middle wheels " << s.wheels[1].encoder_deg << ", "
+              << s.wheels[4].encoder_deg << " deg vs front " << s.wheels[0].encoder_deg << '\n';
+    require(!rubbed, "a wheel support touched a cascade stage");
+    for (size_t side = 0; side < 2; ++side)
+      require(std::abs(s.wheels[side*3+1].encoder_deg - s.wheels[side*3].encoder_deg) < .05 * std::abs(s.wheels[side*3].encoder_deg),
+              "a middle wheel turns with the front wheel while the base drives forward");
+    auto plain = config; plain.lift = {};
+    Simulation bare(plain);
+    run(bare, {.65, 0, 0}, .6);
+    require(s.vy_m_s > .8 * bare.state().vy_m_s, "the lift does not hold the base back");
+  });
   test("tank layouts that cannot work are refused", [&] {
     auto refused = [&](const std::function<void(Config&)>& edit, const char* why) {
       auto c = tank(base, true); edit(c);

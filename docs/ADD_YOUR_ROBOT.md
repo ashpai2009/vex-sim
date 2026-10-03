@@ -42,6 +42,17 @@ See [the CAD checklist](ONSHAPE_IMPORT.md#what-the-cad-needs-the-checklist-for-w
    these** decisions. Correct the CAD or the generated setup/assignment files and
    rebuild when a joint, motor or body is wrong. The importer runs headless driving
    and mechanism-travel checks; these checks do not establish real-world accuracy.
+   Onshape decisions taken without a measurement (motor pairing by tie-break, joint
+   travel from mate limits, a 1:1 ratio for a motor on the joint axis, ports,
+   cartridges and total mass) are under "Check these", shown as **NOT MEASURED** in
+   the simulator and listed in `package.json` until a review is recorded with
+   `tools/robot-package.py seal`. See [Known review gaps](IMPORT_YOUR_ROBOT.md#known-review-gaps-what-still-looks-verified-but-is-not);
+   press every mechanism button in the simulator and confirm the right body moves.
+   Before accepting a new mated robot, run
+   `./sim check-robot robots/local/<name> --program /path/to/matching/team-code`.
+   Read `ACCEPTANCE.md`: **FAIL** needs a fix and **REVIEW** needs a person to
+   confirm or measure it. The check runs the original autonomous and driver code
+   where the simulator supports that project's SDK, but passing is not real-robot calibration.
 6. **Drive and share.** Use **Drive selected**, or run
    `./sim drive robots/local/<name>`. After review, package it for a teammate with
    `./sim bundle robots/local/<name>`. They can run
@@ -68,8 +79,11 @@ For autonomous work, the built-in routine editor is available in the simulator. 
 run **desktop-compiled** controller code, use the versioned
 [native plug-in interface](CUSTOM_AUTONOMOUS_CODE.md) and a small adapter around
 portable parts of your library. It is a separate step from CAD import. The plug-in
-executes native code in the simulator process, so load only code you trust. Original PROS/VEXcode program execution needs a desktop device runtime; see the
-[team-code runtime design](TEAM_CODE_RUNTIME.md) and [PROS compatibility](PROS_COMPATIBILITY.md).
+executes native code in the simulator process, so load only code you trust. Original
+PROS/VEXcode `autonomous()` source can run against the virtual devices through
+`./sim pros-run`, `./sim vex-run` or Saved Autons, for a subset of each SDK; see the
+[team-code runtime](TEAM_CODE_RUNTIME.md) and [PROS compatibility](PROS_COMPATIBILITY.md).
+It trusts the profile's ports, gearing and reversal, so review the import first.
 
 ## More control from the command line
 

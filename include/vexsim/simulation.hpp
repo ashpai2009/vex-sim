@@ -125,6 +125,8 @@ struct MotorEncoderState {
 };
 struct State {
   double time_s{}, x_m{}, y_m{}, z_m{}, heading_rad{}, vx_m_s{}, vy_m_s{}, yaw_rate_rad_s{};
+  // Angle between the chassis' up axis and vertical: 0 upright, 90 on its side.
+  double tilt_deg{};
   std::vector<WheelState> wheels;
   std::vector<MotorEncoderState> motors; // One per profile motor, in profile order.
   MechanismState mechanisms{};

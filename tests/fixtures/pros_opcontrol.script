@@ -1,0 +1,12 @@
+# Controller script for tests/fixtures/pros_opcontrol.cpp (vex-sim-headless driver-plugin).
+# UNTIL_S then the controller state held until that simulated time.
+0.5  left_y=100
+0.6  left_y=100 buttons=a
+0.7  left_y=100
+0.8  buttons=a
+0.9
+1.0  buttons=a
+1.4  right_x=80
+1.6  connected=0 left_y=127
+2.0
+2.1  buttons=x

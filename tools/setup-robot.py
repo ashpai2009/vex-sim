@@ -134,6 +134,30 @@ class Build:
         return value
 
 
+PROVISIONAL_LIMIT = 32   # src/config.cpp refuses a longer list
+
+
+def compact_provisional(names, b):
+    """The provisional list, folded per field when it is longer than the simulator takes.
+
+    `bodies.lift.travel` and `bodies.claw.travel` become `bodies.*.travel`; the
+    report and setup.json still name each body. Nothing is dropped.
+    """
+    names = sorted(set(names))
+    if len(names) <= PROVISIONAL_LIMIT:
+        return names
+    folded = sorted({f'bodies.*.{n.split(".", 2)[2]}' if n.startswith('bodies.') and n.count('.') >= 2 else n
+                     for n in names})
+    if len(folded) > PROVISIONAL_LIMIT:
+        folded = sorted({n.split('.', 1)[0] + '.*' if '.' in n else n for n in folded})
+    b.notes.append(f'{len(names)} provisional values folded into {len(folded)} entries to fit the '
+                   f'simulator\'s limit of {PROVISIONAL_LIMIT}; setup.json lists each one')
+    if len(folded) > PROVISIONAL_LIMIT:
+        b.problems.append(f'{len(folded)} provisional groups still exceed {PROVISIONAL_LIMIT}; '
+                          'measure some values and remove them from setup.json')
+    return folded
+
+
 def load(path):
     return json.loads(Path(path).read_text()) if path else None
 
@@ -212,6 +236,18 @@ def bindings_to_roles(controls, mechanism_motors):
 def build(answers, proposal, controls, build_state, manifest=None, meshes_dir=None,
           out_path=None, assembly=None):
     b = build_state
+    # Values an earlier step took from CAD or code without a measurement (mates-to-bodies
+    # lists them in the form). Removing a name from the form's list is how a person
+    # records that they checked it.
+    for name in answers.get('provisional') or []:
+        if isinstance(name, str) and 0 < len(name) <= 64:
+            b.provisional.append(name)
+        else:
+            b.problems.append(f'provisional entry {name!r} must be a parameter name of 1-64 characters')
+    # Ports and cartridges are copied from the program, which states what the code
+    # expects and not how the robot is wired, until someone marks controls.json reviewed.
+    if controls is not None and not controls.get('reviewed'):
+        b.provisional += ['motors.port', 'motors.cartridge_rpm']
     drivetrain = answers.get('drivetrain') or {}
     mechanisms_in = answers.get('mechanisms') or {}
     mechanism_motors = {name: (spec or {}).get('motor')
@@ -409,7 +445,7 @@ def build(answers, proposal, controls, build_state, manifest=None, meshes_dir=No
             profile['visual_meshes'] = found
             b.notes.append(f'{len(found)} packed mesh file(s) attached to '
                            f'{len({m["body"] for m in found})} bodies')
-        profile['provisional'] = sorted(set(b.provisional))
+        profile['provisional'] = compact_provisional(b.provisional, b)
         profile['_setup'] = {'tool': VERSION,
                              'from_cad': (proposal or {}).get('source_file'),
                              'from_bodies': manifest.get('mapper'),
@@ -521,7 +557,7 @@ def build(answers, proposal, controls, build_state, manifest=None, meshes_dir=No
                              **{name: next((m['ports'] for m in (controls or {}).get('motors', [])
                                             if m['name'] == motor), None)
                                 for name, motor in mechanism_motors.items()}}
-    profile['provisional'] = sorted(set(b.provisional))
+    profile['provisional'] = compact_provisional(b.provisional, b)
     profile['_setup'] = {'tool': VERSION,
                          'from_cad': (proposal or {}).get('source_file'),
                          'from_program': bool(controls),

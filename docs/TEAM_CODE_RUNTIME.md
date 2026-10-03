@@ -35,6 +35,33 @@ same device and physics path. All library state is reset between runs.
   still needs more devices and lifecycle support; the native adapter route
   remains available.
 
+### Saved Autons build cache
+
+`tools/build-pros-program.py` (used by `pros-run`, `vex-run`, `save-auton` and
+the window's Saved Autons list) compiles each source file to its own object,
+in parallel, under `PROGRAM.cache/` beside the program: the mirrored source
+(ARM SDK headers removed), the generated `pros_port_map.hpp`, objects and
+`build.log`. An object is reused only if its compile command and the content of
+every file the compiler read for it are unchanged, so:
+
+- an unchanged rerun compiles and links nothing; the window's timestamp check
+  against `build.stamp` skips the builder entirely and starts the program;
+- a profile edit runs a quick check that regenerates the port map; only a
+  change to ports, assignments, reversal, cartridges or IMU port/calibration
+  recompiles (the runtime file that includes the map), while mass, friction
+  or geometry edits reuse everything;
+- a team-source or SDK-facade change recompiles only the files that read it.
+
+Team code is built at `-O2` like before; `--opt O0|O1` exists for experiments.
+On HoloLib all three levels produced identical simulation results, but `-O0`
+saved only about a quarter of the heavy files' time because parsing Eigen
+dominates. The window shows the build stage, file count, elapsed time and log
+path; Esc cancels. The first compiler errors appear on failure, and a build
+stops after 15 minutes (`VEXSIM_AUTON_BUILD_TIMEOUT_S`) rather than leaving
+"Building" up. A file whose time is
+set into the past (for example copied with `cp -p`) can escape the window's
+timestamp check; touch it, or run `./sim save-auton` again, to force a check.
+
 A parser is useful for setup and diagnostics; it cannot discover the behavior of
 arbitrary C++ or replace the runtime and linker that its library expects. The
 implementation below is the required step from source audit to original-code

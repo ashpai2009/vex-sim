@@ -1,0 +1,13 @@
+# Scripted driver input for the 1516X HoloLib opcontrol(); not a recorded match.
+0.5
+1.5  left_y=127
+2.0
+3.0  left_x=127
+3.5
+4.5  right_x=100
+5.0
+6.0  buttons=r1
+6.5
+7.0  buttons=b
+7.5  buttons=l2
+9.0

@@ -787,6 +787,30 @@ void Simulation::apply_imported(const Command& command) {
     const auto& entry = imported_[i];
     if (entry.dof < 0) continue;
     const auto& body = config_.bodies[entry.body];
+    if (!body.ratchet_from.empty()) {
+      // One-way clutch: the source motor turns this joint only while its command
+      // has the engaging sign. The other way the clutch slips and the joint keeps
+      // only its own damping, so opening a claw does not spin its flex wheels.
+      const auto source = std::find_if(config_.bodies.begin(), config_.bodies.end(),
+                                       [&](const auto& b) { return b.name == body.ratchet_from; });
+      const ActionCommand* request = nullptr;
+      for (const auto& action : command.actions) if (action.name == source->command) { request = &action; break; }
+      const double value = request && !request->latch ? std::clamp(request->value, -1.0, 1.0) : 0.;
+      const bool engaged = value * body.ratchet_direction > 1e-9;
+      const double speed = data_->qvel[entry.dof];
+      imported_driven_[i] = engaged;
+      imported_target_[i] = data_->qpos[entry.qpos];
+      imported_voltage_[i] = engaged ? value * config_.supply_voltage_v : 0;
+      if (engaged)
+        data_->qfrc_applied[entry.dof] += geared_motor_torque(imported_voltage_[i], speed * entry.leverage,
+            motor_stall_nm(source->cartridge_rpm, source->motor_power_w), source->cartridge_rpm, source->motors,
+            source->efficiency, config_.supply_voltage_v) * entry.leverage;
+      // A slipping clutch still drags: pawl, gear mesh and bearings bring a coasting
+      // shaft to rest. Modelled as a 0.1 s spin-down of its own geared inertia, a
+      // fixed model constant rather than a measurement.
+      else data_->qfrc_applied[entry.dof] -= body_armature(body) / .1 * speed;
+      continue;
+    }
     if (body.command.empty()) continue;   // Passive linkage: it moves, nothing drives it.
     const double position = data_->qpos[entry.qpos], speed = data_->qvel[entry.dof];
     const double low = body.min * entry.scale, high = body.max * entry.scale;
@@ -810,7 +834,7 @@ void Simulation::apply_imported(const Command& command) {
       imported_voltage_[i] = 0;
       continue;
     }
-    const double stall = cartridge_stall(body.cartridge_rpm);
+    const double stall = motor_stall_nm(body.cartridge_rpm, body.motor_power_w);
     const double capacity = stall * body.motors * body.efficiency;
     const double free_speed = body.cartridge_rpm * 2 * pi / 60;
     double voltage = 0;
@@ -1619,6 +1643,7 @@ State Simulation::state() const {
   s.x_m = data_->xpos[3*chassis_]; s.y_m = data_->xpos[3*chassis_+1]; s.z_m = data_->xpos[3*chassis_+2];
   const auto* q = data_->xquat+4*chassis_;
   s.heading_rad = std::atan2(2*(q[0]*q[3]+q[1]*q[2]), 1-2*(q[2]*q[2]+q[3]*q[3]));
+  s.tilt_deg = std::acos(std::clamp(data_->xmat[9*chassis_+8], -1.0, 1.0)) * 180 / pi;
   s.vx_m_s=data_->qvel[chassis_dof_];s.vy_m_s=data_->qvel[chassis_dof_+1];
   const auto* r=data_->xmat+9*chassis_;
   s.yaw_rate_rad_s=config_.keep_upright?data_->qvel[chassis_dof_+3]:

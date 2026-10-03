@@ -4,11 +4,13 @@
 
 namespace vexsim::pros_wire {
 constexpr std::uint32_t magic=0x50524f53; // PROS
-constexpr std::uint32_t version=2; // 2: wheel stop modes in the command
+constexpr std::uint32_t version=3; // 2: wheel stop modes in the command; 3: run mode and controller
 struct Frame {
   std::uint32_t tag{magic},protocol{version};
   vexsim_auton_state sensors{};
   double dt_s{};
+  std::int32_t mode{VEXSIM_RUN_AUTONOMOUS};
+  vexsim_controller_input controller{};
 };
 struct Reply {
   std::uint32_t tag{magic};

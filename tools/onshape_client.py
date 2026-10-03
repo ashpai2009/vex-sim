@@ -5,13 +5,16 @@ Keys come from the environment and are never written anywhere:
     export ONSHAPE_ACCESS_KEY=...   ONSHAPE_SECRET_KEY=...
     # optional, for an enterprise stack:  ONSHAPE_API=https://yourco.onshape.com
 
-Create them at https://dev-portal.onshape.com (API keys, read scope is enough).
+Create them at https://dev-portal.onshape.com. Document-read scope is enough
+for --mates-only; the full geometry path starts an export and may also need
+document-write scope.
 
 The signing scheme and the endpoints used here follow Onshape's published API and
 the MIT-licensed onshape-to-robot project (Rhoban), which reads the same assembly,
-feature and mass-property data. Responses are cached on disk by request, so a
-re-import of an unchanged document costs no API calls, and so a fetched document
-can be re-processed offline.
+feature and mass-property data. Responses are cached on disk by request. An
+unchanged workspace still needs one discovery call to check its microversion;
+an immutable version or microversion with a verified local snapshot needs none.
+Fetched data can also be re-processed offline.
 """
 import base64
 import datetime

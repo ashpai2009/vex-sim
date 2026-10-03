@@ -15,9 +15,16 @@ class ExternalAuton {
   ~ExternalAuton();
   ExternalAuton(const ExternalAuton&) = delete;
   ExternalAuton& operator=(const ExternalAuton&) = delete;
-  void reset(const State& state);
+  // driver selects the team's driver code (opcontrol) instead of autonomous;
+  // it throws when the library has no driver-control extension.
+  void reset(const State& state, bool driver = false);
+  // True when the library exports the optional driver-control functions.
+  bool supports_driver() const { return mode_ && controller_; }
+  bool driver() const { return driver_; }
   // nullopt means finished. Throws on plug-in error or invalid motor output.
-  std::optional<Command> advance(const State& state, double dt_s);
+  // In driver mode, controller is this control tick's input (nullptr: neutral).
+  std::optional<Command> advance(const State& state, double dt_s,
+                                 const vexsim_controller_input* controller = nullptr);
   bool running() const { return running_; }
   ExternalLoadRequest load_request() const { return load_request_; }
  private:
@@ -25,7 +32,9 @@ class ExternalAuton {
   const Config& profile_;
   int (*reset_)(const vexsim_auton_state*){};
   int (*step_)(const vexsim_auton_state*,double,vexsim_auton_command*){};
-  bool running_{};
+  int (*mode_)(int32_t){};
+  void (*controller_)(const vexsim_controller_input*){};
+  bool running_{}, driver_{};
   ExternalLoadRequest load_request_{};
 };
 }

@@ -30,7 +30,11 @@ bool entry_missing=false;
   void cppname() __asm__(cpp_symbol) __attribute__((weak)); \
   void cppname() {entry_missing=true;}
 VEXSIM_ENTRY(vexsim_c_initialize,vexsim_cpp_initialize,"_initialize","__Z10initializev")
+VEXSIM_ENTRY(vexsim_c_pre_auton,vexsim_cpp_pre_auton,"_pre_auton","__Z9pre_autonv")
 VEXSIM_ENTRY(vexsim_c_autonomous,vexsim_cpp_autonomous,"_autonomous","__Z10autonomousv")
+VEXSIM_ENTRY(vexsim_c_opcontrol,vexsim_cpp_opcontrol,"_opcontrol","__Z9opcontrolv")
+// VEXcode names its driver function usercontrol() by convention.
+VEXSIM_ENTRY(vexsim_c_usercontrol,vexsim_cpp_usercontrol,"_usercontrol","__Z11usercontrolv")
 #undef VEXSIM_ENTRY
 namespace {
 // Returns false when the project defines the entry under neither name.
@@ -71,7 +75,10 @@ struct Shared {
   // Scheduler: tasks are never erased, so handles stay valid after removal.
   std::vector<std::unique_ptr<TaskRecord>> tasks;
   TaskRecord* running{};     // the one task allowed to execute, or none
-  TaskRecord* competition{}; // initialize() then autonomous()
+  TaskRecord* competition{}; // initialize() then autonomous() or opcontrol()
+  std::int32_t mode{-1};       // run mode fixed by the first frame
+  // Buttons already reported by get_digital_new_press, per controller button.
+  std::uint32_t reported_presses{};
   std::uint32_t next_id{};
   std::string error;
   std::array<std::string,8> lcd;
@@ -290,11 +297,12 @@ void fill_command(vexsim_auton_command& command){
     const double output=effort*(vexsim_pros_config::port_reversed[port]?-1.:1.);
     const std::string name=assignment;
     auto built=[&](double& value,int index){value+=output;++built_count[index];};
-    if(name=="lift")built(command.lift,0);
-    else if(name=="claw")built(command.claw,1);
-    else if(name=="intake")built(command.intake,2);
-    else if(name=="gripper")built(command.gripper,3);
-    else if(name=="toggle_roller")built(command.toggle_roller,4);
+    const bool builtin=vexsim_pros_config::port_builtin[port];
+    if(builtin&&name=="lift")built(command.lift,0);
+    else if(builtin&&name=="claw")built(command.claw,1);
+    else if(builtin&&name=="intake")built(command.intake,2);
+    else if(builtin&&name=="gripper")built(command.gripper,3);
+    else if(builtin&&name=="toggle_roller")built(command.toggle_roller,4);
     else {
       unsigned index=0;
       for(;index<command.action_count;++index)
@@ -469,15 +477,62 @@ std::int32_t DigitalIn::get_value() const {unavailable("ADI digital input on por
 std::int32_t DigitalIn::get_new_press() const {unavailable("ADI digital input on port "+std::to_string(port_));}
 }
 
-// Autonomous runs with the controller disabled, as under competition control.
-std::int32_t Controller::is_connected() const {return id_==E_CONTROLLER_MASTER;}
-std::int32_t Controller::get_analog(controller_analog_e_t) const {
-  if(id_!=E_CONTROLLER_MASTER)throw std::runtime_error("partner Controller is not mapped yet");return 0;
+// Autonomous runs with the controller disabled, as under competition control:
+// the master reads as connected but neutral. In driver control the master is
+// the simulator's controller input (V5 Controller, gamepad or keyboard), and a
+// disconnected one reads neutral, as on a V5 Brain. No partner controller is
+// simulated: it reports not connected and reads neutral.
+namespace {
+int controller_bit(controller_digital_e_t button){
+  switch(button){ // vexsim_controller_input bit order
+    case E_CONTROLLER_DIGITAL_L1:return 0;   case E_CONTROLLER_DIGITAL_L2:return 1;
+    case E_CONTROLLER_DIGITAL_R1:return 2;   case E_CONTROLLER_DIGITAL_R2:return 3;
+    case E_CONTROLLER_DIGITAL_Y:return 4;    case E_CONTROLLER_DIGITAL_B:return 5;
+    case E_CONTROLLER_DIGITAL_X:return 6;    case E_CONTROLLER_DIGITAL_A:return 7;
+    case E_CONTROLLER_DIGITAL_UP:return 8;   case E_CONTROLLER_DIGITAL_DOWN:return 9;
+    case E_CONTROLLER_DIGITAL_LEFT:return 10;case E_CONTROLLER_DIGITAL_RIGHT:return 11;
+  }
+  throw std::runtime_error("invalid PROS controller button "+std::to_string(static_cast<int>(button)));
 }
-std::int32_t Controller::get_digital(controller_digital_e_t) const {
-  if(id_!=E_CONTROLLER_MASTER)throw std::runtime_error("partner Controller is not mapped yet");return 0;
+// The live master controller, or nullptr when it reads neutral. Callers hold the lock.
+const vexsim_controller_input* live_master(controller_id_e_t id){
+  if(id!=E_CONTROLLER_MASTER&&id!=E_CONTROLLER_PARTNER)throw std::runtime_error("invalid PROS controller id");
+  const auto& frame=shared().frame;
+  if(id!=E_CONTROLLER_MASTER||frame.mode!=VEXSIM_RUN_DRIVER||!frame.controller.connected)return nullptr;
+  return &frame.controller;
 }
-std::int32_t Controller::get_digital_new_press(controller_digital_e_t button) const {return get_digital(button);}
+}
+std::int32_t Controller::is_connected() const {
+  std::lock_guard guard(shared().lock);
+  if(id_==E_CONTROLLER_PARTNER)return 0;
+  if(id_!=E_CONTROLLER_MASTER)throw std::runtime_error("invalid PROS controller id");
+  return shared().frame.mode!=VEXSIM_RUN_DRIVER||shared().frame.controller.connected?1:0;
+}
+std::int32_t Controller::get_analog(controller_analog_e_t axis) const {
+  if(axis<E_CONTROLLER_ANALOG_LEFT_X||axis>E_CONTROLLER_ANALOG_RIGHT_Y)
+    throw std::runtime_error("invalid PROS controller axis "+std::to_string(static_cast<int>(axis)));
+  std::lock_guard guard(shared().lock);
+  const auto* live=live_master(id_);
+  return live?std::clamp(live->analog[axis],-127,127):0;
+}
+std::int32_t Controller::get_digital(controller_digital_e_t button) const {
+  const int bit=controller_bit(button);
+  std::lock_guard guard(shared().lock);
+  const auto* live=live_master(id_);
+  return live&&(live->buttons>>bit&1u)?1:0;
+}
+// True once per press: when the button is down and was not already reported
+// down since it was last released (PROS semantics, tracked per button).
+std::int32_t Controller::get_digital_new_press(controller_digital_e_t button) const {
+  const int bit=controller_bit(button);
+  auto& s=shared();std::lock_guard guard(s.lock);
+  const auto* live=live_master(id_);
+  const bool down=live&&(live->buttons>>bit&1u);
+  if(id_!=E_CONTROLLER_MASTER)return 0;
+  if(!down){s.reported_presses&=~(1u<<bit);return 0;}
+  if(s.reported_presses>>bit&1u)return 0;
+  s.reported_presses|=1u<<bit;return 1;
+}
 std::int32_t Controller::rumble(const char*) const {return 1;}
 
 std::uint32_t millis(){std::lock_guard guard(shared().lock);return static_cast<std::uint32_t>(std::llround(now_s()*1000));}
@@ -611,6 +666,18 @@ bool set_text(std::int16_t line,std::string text){
 bool clear(){std::lock_guard guard(shared().lock);shared().lcd={};return true;}
 bool clear_line(std::int16_t line){return set_text(line,"");}
 }
+namespace competition {
+// PROS status bits: disabled 1, autonomous 2, connected 4 (field control 8 is never set).
+std::uint8_t get_status(){
+  std::lock_guard guard(shared().lock);
+  return static_cast<std::uint8_t>(4|(shared().frame.mode==VEXSIM_RUN_DRIVER?0:2));
+}
+std::uint8_t is_autonomous(){return get_status()&2?1:0;}
+std::uint8_t is_connected(){return 1;}
+std::uint8_t is_disabled(){return 0;}
+std::uint8_t is_field_control(){return 0;}
+std::uint8_t is_competition_switch(){return 1;}
+}
 namespace c {
 std::int32_t controller_rumble(controller_id_e_t id,const char* pattern){return Controller(id).rumble(pattern);}
 }
@@ -628,13 +695,30 @@ int main(){
   auto& s=shared();
   vexsim::pros_wire::Frame frame;
   while(read_exact(STDIN_FILENO,&frame,sizeof(frame))){
-    if(frame.tag!=vexsim::pros_wire::magic||frame.protocol!=vexsim::pros_wire::version)return 2;
-    if(!s.competition)
-      s.competition=create_task([]{
+    if(frame.tag!=vexsim::pros_wire::magic||frame.protocol!=vexsim::pros_wire::version){
+      std::fprintf(stderr,"team program and simulator disagree on the protocol; rebuild the program\n");return 2;
+    }
+    if(!s.competition){
+      // Competition lifecycle without a field controller: initialize(), then
+      // the selected period. competition_initialize() runs only while a field
+      // controller holds the robot disabled, which a practice run never does.
+      s.mode=frame.mode;
+      const bool driver=frame.mode==VEXSIM_RUN_DRIVER;
+      s.competition=create_task([driver]{
         call_entry(vexsim_c_initialize,vexsim_cpp_initialize);
-        if(!call_entry(vexsim_c_autonomous,vexsim_cpp_autonomous))
-          throw std::runtime_error("project has no autonomous() entry point");
-      },TASK_PRIORITY_DEFAULT,"competition (initialize, autonomous)");
+        // VEXcode projects initialize sensors and odometry here before either
+        // competition period. PROS projects normally have no such entry.
+        call_entry(vexsim_c_pre_auton,vexsim_cpp_pre_auton);
+        if(!driver){
+          if(!call_entry(vexsim_c_autonomous,vexsim_cpp_autonomous))
+            throw std::runtime_error("project has no autonomous() entry point");
+        }else if(!call_entry(vexsim_c_opcontrol,vexsim_cpp_opcontrol)&&
+                 !call_entry(vexsim_c_usercontrol,vexsim_cpp_usercontrol))
+          throw std::runtime_error("project has no opcontrol() (PROS) or usercontrol() (VEXcode) entry point");
+      },TASK_PRIORITY_DEFAULT,driver?"competition (initialize, opcontrol)":"competition (initialize, autonomous)");
+    }else if(frame.mode!=s.mode){
+      std::fprintf(stderr,"run mode changed mid-run; start the program again\n");return 2;
+    }
     vexsim::pros_wire::Reply reply;
     {
       std::unique_lock guard(s.lock);

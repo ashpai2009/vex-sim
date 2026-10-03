@@ -1,0 +1,8 @@
+# Controller script for tests/profiles/ratchet_claw.json (vex-sim-headless controller).
+1.0  left_y=127
+1.5
+2.0  buttons=l2
+2.5  buttons=b
+3.0  buttons=l1
+3.5  buttons=y
+4.0

@@ -23,6 +23,10 @@ If the glTF route fails, --per-part fetches one mesh per distinct part instead. 
 is the old way, and a VEX robot has hundreds of distinct parts, so it is never done
 without being asked for, and the estimate is printed first.
 
+For a robot whose STEP assembly is already local, --mates-only fetches only the
+assembly and mate metadata. It does not create a drivable profile or fetch geometry.
+The separate STEP pipeline must supply the meshes and reviewed body assignments.
+
 Writes raw responses only; tools/onshape-assembly.py interprets them offline.
 Needs ONSHAPE_ACCESS_KEY and ONSHAPE_SECRET_KEY in the environment.
 """
@@ -42,7 +46,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from onshape_client import BudgetExceeded, Client, OnshapeError, parse_document_url  # noqa: E402
 
-VERSION = 'vexsim fetch-onshape.py v3'
+VERSION = 'vexsim fetch-onshape.py v4'
 MOVING = ('REVOLUTE', 'SLIDER', 'CYLINDRICAL')
 UNIT_WORDS = {'mm', 'millimeter', 'millimeters', 'cm', 'centimeter', 'm', 'meter', 'meters', 'in', 'inch',
               'inches', 'ft', 'foot', 'feet', 'yd', 'yard', 'deg', 'degree', 'degrees', 'rad', 'radian',
@@ -98,13 +102,14 @@ def moving_mates(definition):
             and str(f.get('featureData', {}).get('mateType', '')).upper() in MOVING]
 
 
-def needs_variables(feature_lists):
-    """Does any limit or relation expression name something that is not a unit?"""
+def needs_variables(feature_lists, configured_names=()):
+    """Fetch variables only for names not supplied by an assembly configuration."""
+    configured_names = set(configured_names)
     for features in feature_lists:
         for feature in features:
             for parameter in feature.get('message', {}).get('parameters', []):
                 expression = parameter.get('message', {}).get('expression')
-                if expression and any(word.lstrip('#') not in UNIT_WORDS
+                if expression and any(word.lstrip('#') not in UNIT_WORDS | configured_names
                                       for word in re.findall(r'#?[A-Za-z_]\w*', expression)):
                     return True
     return False
@@ -202,6 +207,8 @@ def reusable_snapshot(record, target, configuration, geometry, out):
         recorded = {name for name in hashes if name.startswith(folder.name + '/')}
         if actual != recorded:
             return False
+    if geometry == 'none':
+        return True
     if geometry == 'gltf':
         export = out / 'export'
         return export.is_dir() and any(p.suffix.lower() in ('.glb', '.gltf')
@@ -210,7 +217,10 @@ def reusable_snapshot(record, target, configuration, geometry, out):
     return parts.is_dir() and len(list(parts.glob('*.stl'))) >= record.get('distinct_parts', 1)
 
 
-def fetch(url, out, configuration='default', client=None, log=print, max_calls=40, per_part=False):
+def fetch(url, out, configuration='default', client=None, log=print, max_calls=40,
+          per_part=False, mates_only=False):
+    if per_part and mates_only:
+        raise ValueError('--mates-only cannot be combined with --per-part')
     target = parse_document_url(url)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -218,7 +228,7 @@ def fetch(url, out, configuration='default', client=None, log=print, max_calls=4
     did, wvm, wvmid, eid = target['did'], target['wvm'], target['wvmid'], target['eid']
     previous = json.loads((out / 'fetch.json').read_text()) if (out / 'fetch.json').exists() else {}
 
-    geometry = 'per-part' if per_part else 'gltf'
+    geometry = 'none' if mates_only else ('per-part' if per_part else 'gltf')
     snapshot_ready = reusable_snapshot(previous, target, configuration, geometry, out)
     if wvm in ('v', 'm') and snapshot_ready and previous.get('document', {}).get('wvmid') == wvmid:
         log(f'using the complete immutable {wvm} snapshot ({wvmid[:8]}); 0 API calls')
@@ -238,12 +248,15 @@ def fetch(url, out, configuration='default', client=None, log=print, max_calls=4
     moving_subs = {k: v for k, v in subassemblies.items() if moving_mates(v[1])}
     occurrences = len(assembly['rootAssembly'].get('occurrences', []))
 
-    estimate = 1 + 1 + len(moving_subs) + (1 if wvm == 'w' else 0) + 1 + 1
-    estimate += len(parts) if per_part else 5
+    estimate = 1 + 1 + len(moving_subs) + (1 if wvm == 'w' else 0)
+    if not mates_only:
+        estimate += 2 + (len(parts) if per_part else 5)
     log(f'{occurrences} placed parts ({len(parts)} distinct), {len(subassemblies)} sub-assembly definitions '
         f'({len(moving_subs)} with moving mates)')
-    log(f'this fetch needs about {estimate} API call(s)' + (' plus the status checks while Onshape builds the export'
-                                                            if not per_part else '')
+    log(f'this fetch needs at least {estimate} API call(s)' +
+        (' plus one if a mate limit uses an assembly variable' if mates_only else
+         ' plus export status checks and any variable lookup' if not per_part else
+         ' plus any variable lookup')
         + f'; the cap is {max_calls}')
     if estimate > max_calls:
         raise BudgetExceeded(f'about {estimate} calls are needed and the cap is {max_calls}; nothing more was '
@@ -279,7 +292,11 @@ def fetch(url, out, configuration='default', client=None, log=print, max_calls=4
             raise
         except OnshapeError as error:
             log(f'  warning: mate positions unavailable ({str(error).splitlines()[0]}); limits are read as stated')
-    if needs_variables(feature_lists):
+    configured_names = set()
+    for config in [configuration, assembly['rootAssembly'].get('fullConfiguration', '')] + [
+            instance.get('configuration', '') for instance, _ in moving_subs.values()]:
+        configured_names.update(part.split('=', 1)[0] for part in str(config).split(';') if '=' in part)
+    if needs_variables(feature_lists, configured_names):
         try:
             (out / 'variables.json').write_text(json.dumps(
                 client.variables(did, wvm, wvmid, eid, configuration, version=version), indent=1))
@@ -287,16 +304,19 @@ def fetch(url, out, configuration='default', client=None, log=print, max_calls=4
             raise
         except OnshapeError:
             log('  warning: a limit names an assembly variable, but the variables could not be read')
-    try:
-        (out / 'mass.json').write_text(json.dumps(
-            client.assembly_mass(did, wvm, wvmid, eid, configuration, version=version), indent=1))
-    except BudgetExceeded:
-        raise
-    except OnshapeError as error:
-        log(f'  warning: the robot\'s mass could not be read ({str(error).splitlines()[0]})')
+    if not mates_only:
+        try:
+            (out / 'mass.json').write_text(json.dumps(
+                client.assembly_mass(did, wvm, wvmid, eid, configuration, version=version), indent=1))
+        except BudgetExceeded:
+            raise
+        except OnshapeError as error:
+            log(f'  warning: the robot\'s mass could not be read ({str(error).splitlines()[0]})')
 
     problems = []
-    if per_part:
+    if mates_only:
+        log('mate metadata saved; local STEP conversion supplies geometry separately')
+    elif per_part:
         parts_dir = out / 'parts'
         parts_dir.mkdir(exist_ok=True)
         for number, (key, instance) in enumerate(sorted(parts.items()), 1):
@@ -315,7 +335,9 @@ def fetch(url, out, configuration='default', client=None, log=print, max_calls=4
         log('asking Onshape for one glTF export of the whole robot...')
         started = client.export_gltf(did, wvm, wvmid, eid, configuration)
         translation = started
-        delays = [2, 3, 5, 8, 10, 15, 15, 20, 20, 30, 30, 30]
+        # A large robot's translation can take minutes. Poll with backoff:
+        # status checks spend annual API calls but do not make the export faster.
+        delays = [3, 10, 20, 40, 60, 60, 60]
         for delay in delays:
             if translation.get('requestState') in ('DONE', 'FAILED'):
                 break
@@ -339,8 +361,9 @@ def fetch(url, out, configuration='default', client=None, log=print, max_calls=4
     snapshot = [out / 'assembly.json'] + [out / path for path in feature_index.values()]
     snapshot += [out / name for name in ('matevalues.json', 'variables.json', 'mass.json')
                  if (out / name).is_file()]
-    folder = out / ('parts' if per_part else 'export')
-    snapshot += [path for path in folder.rglob('*') if path.is_file()]
+    if not mates_only:
+        folder = out / ('parts' if per_part else 'export')
+        snapshot += [path for path in folder.rglob('*') if path.is_file()]
     record['snapshot_sha256'] = {str(path.relative_to(out)): file_digest(path) for path in snapshot}
     (out / 'fetch.json').write_text(json.dumps(record, indent=1))
     log(f'fetched into {out} with {client.calls} API call(s)')
@@ -358,9 +381,14 @@ def main():
                         help='refuse to spend more API calls than this (default 40)')
     parser.add_argument('--per-part', action='store_true',
                         help='one mesh call per distinct part instead of one glTF export (hundreds of calls)')
+    parser.add_argument('--mates-only', action='store_true',
+                        help='fetch assembly and mates without a geometry export (use with a local STEP)')
     args = parser.parse_args()
+    if args.mates_only and args.per_part:
+        parser.error('--mates-only cannot be combined with --per-part')
     try:
-        fetch(args.url, args.out, args.configuration, max_calls=args.max_calls, per_part=args.per_part)
+        fetch(args.url, args.out, args.configuration, max_calls=args.max_calls,
+              per_part=args.per_part, mates_only=args.mates_only)
     except OnshapeError as error:
         raise SystemExit(f'fetch-onshape: {error}')
 

@@ -42,7 +42,7 @@ error naming the device, rather than returning an invented reading.
 | Motors | `move`, `move_voltage`, `move_velocity`, `brake`, positions and velocity on wheels **and** mapped mechanisms, tare/zero, encoder units, brake modes, `get_voltage`, `get_current_draw` (from the motor law), `get_temperature` (fixed 25 °C: no thermal model) | — |
 | IMU | `reset`/`calibrate` (profile `calibrate_s`; reads `PROS_ERR_F` while calibrating, as a real one does), rotation, heading, `set_rotation`/`set_heading`/tare | — |
 | RTOS | `pros::Task` (lambda or C function, priorities, `delay_until`, `remove`, `join`, `suspend`/`resume`, notifications, `get_state`), `pros::Mutex`, `millis`, `micros`, `delay` | — |
-| Brain screen, controller | `pros::lcd` (the last screen is printed when the run ends), neutral master controller, `rumble` | partner controller |
+| Brain screen, controller | `pros::lcd` (the last screen is printed when the run ends), master controller `get_analog`/`get_digital`/`get_digital_new_press`/`is_connected` (live in driver control, neutral in autonomous), `rumble`; `pros::competition` status | partner controller (reports not connected, reads neutral); controller screen `print`/`set_text` are accepted and not shown |
 | Sensors | — | `Distance`, `Rotation`, `AIVision`, ADI digital in/out (pneumatics) |
 
 Not declared yet, so a project using them fails to compile with the name in the
@@ -57,12 +57,40 @@ task never runs again and is not unwound, like FreeRTOS. Taking a mutex the task
 already holds is reported (it would deadlock a V5 Brain). Tasks created by
 global constructors start with the first frame, and device reads made before
 then return the start state: time 0, encoders tared, IMU at zero. A task that
-does not block within two seconds stops the run. `opcontrol()` and virtual
-driver input are not implemented yet.
+does not block within two seconds stops the run.
 
-**Competition entry.** `initialize()` then `autonomous()` run in the
-`competition` task, whether the project declares them `extern "C"` (PROS
-`main.h`) or as plain C++. `competition_initialize()` is not called.
+**Competition entry.** The simulator acts as a competition switch that selects
+one period per run: `initialize()`, then `autonomous()` or, in driver control,
+`opcontrol()` (VEXcode: `usercontrol()`), in the `competition` task, whether
+the project declares them `extern "C"` (PROS `main.h`) or as plain C++.
+`competition_initialize()` is not called: it runs only while a field
+controller holds the robot disabled. `pros::competition::is_autonomous()`
+follows the period, `is_connected()` is 1 and `is_disabled()` 0. A run never
+switches period; start the program again.
+
+**Driver control.** `./sim pros-drive PROFILE PROJECT` (or **D** on a Saved
+Autons entry) runs the original `opcontrol()` through the same virtual motors,
+sensors, 100 Hz control loop and 500 Hz physics as autonomous; press **Y** to
+start or stop it. Each control tick the program reads the window's controller:
+
+- a V5 Controller (Brain bridge or USB) is passed through unchanged, and its
+  dropouts read as disconnected;
+- a gamepad maps sticks directly, bumpers to L1/R1, triggers to L2/R2, and
+  A/B/X/Y and the D-pad by name;
+- the keyboard drives the left stick (forward/strafe) and right X (turn), and
+  each mechanism key presses the V5 button the profile binds it to;
+- an unfocused window reads neutral. A disconnected controller reads neutral
+  on every axis and button, `is_connected()` returns 0, and `opcontrol()` keeps
+  running, as on a V5 Brain. The motors do what the code then commands.
+
+`./sim pros-drive --headless SCRIPT PROFILE PROJECT` replays a controller script
+(`tests/fixtures/pros_opcontrol.script` shows the format) for repeatable tests;
+`tests/pros_driver_tests.py` covers the lifecycle, button edges, dropout and the
+refusal of programs without `opcontrol()`. `./build/vex-sim PROFILE
+--driver-plugin=build/pros/bridge.dylib --smoke-driver` checks the window path
+(needs a display). The 1516X HoloLib `opcontrol()` runs unchanged from a
+scripted controller (sticks, R1 lift, B intake, L2 claw homing); that shows the
+code runs, not that it drives like the real robot.
 
 **Mechanism encoders.** The simulator reports every profile motor's own encoder
 from whatever it drives: wheel × external ratio, lift slide × spool leverage,

@@ -7,7 +7,10 @@ inertial inertial_sensor(PORT5);
 brain Brain;
 motor_group left_drive(front_left,back_left), right_drive(front_right,back_right);
 competition Competition;
+bool pre_auton_ran=false;
+void pre_auton(){pre_auton_ran=true;}
 void autonomous() {
+  if(!pre_auton_ran)throw std::runtime_error("VEXcode pre_auton was skipped");
   const auto start=Brain.timer(msec);
   while(Brain.timer(msec)-start<500){
     left_drive.spin(fwd,6,volt);right_drive.spin(fwd,6,volt);

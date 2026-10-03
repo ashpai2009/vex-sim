@@ -10,6 +10,8 @@
 namespace {
 pid_t child=-1;
 int input=-1, output=-1;
+std::int32_t run_mode=VEXSIM_RUN_AUTONOMOUS;
+vexsim_controller_input controller{};
 void close_child(){
   if(input>=0){close(input);input=-1;}
   if(output>=0){close(output);output=-1;}
@@ -30,6 +32,13 @@ bool transfer(int fd,void* buffer,size_t size,bool reading){
 }
 }
 extern "C" int vexsim_auton_abi(){return VEXSIM_AUTON_ABI_VERSION;}
+// The team program decides whether it has opcontrol(); it reports a missing
+// entry point as a failure on the first step.
+extern "C" int vexsim_program_mode(std::int32_t mode){
+  if(mode!=VEXSIM_RUN_AUTONOMOUS&&mode!=VEXSIM_RUN_DRIVER)return -1;
+  run_mode=mode;controller={};return 0;
+}
+extern "C" void vexsim_controller_update(const vexsim_controller_input* input){controller=input?*input:vexsim_controller_input{};}
 extern "C" int vexsim_auton_reset(const vexsim_auton_state*){
   close_child();
   // A team program can exit between polling and writing; never let SIGPIPE end the GUI.
@@ -53,6 +62,7 @@ extern "C" int vexsim_auton_reset(const vexsim_auton_state*){
 extern "C" int vexsim_auton_step(const vexsim_auton_state* state,double dt_s,vexsim_auton_command* command){
   if(child<=0||!state||!command)return -1;
   vexsim::pros_wire::Frame frame{};frame.sensors=*state;frame.dt_s=dt_s;
+  frame.mode=run_mode;frame.controller=run_mode==VEXSIM_RUN_DRIVER?controller:vexsim_controller_input{};
   if(!transfer(input,&frame,sizeof(frame),false)){close_child();return -1;}
   vexsim::pros_wire::Reply reply{};
   if(!transfer(output,&reply,sizeof(reply),true)||reply.tag!=vexsim::pros_wire::magic){close_child();return -1;}

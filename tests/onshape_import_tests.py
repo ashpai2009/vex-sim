@@ -372,6 +372,12 @@ def api_calls(work):
     """The whole robot in a handful of calls, and nothing at all when it has not changed."""
     fetch = load_tool('fetch-onshape')
     fetch.time.sleep = lambda seconds: None
+    configured_feature = {'message': {'parameters': [
+        {'message': {'expression': '#Piston_Angle + 10 deg'}}]}}
+    check(not fetch.needs_variables([[configured_feature]], {'Piston_Angle'}),
+          'a configured subassembly value avoids an unnecessary variables API call')
+    check(fetch.needs_variables([[configured_feature]]),
+          'an unresolved mate expression still fetches its variable')
     onshape_fixture.tank_robot(work / 'source')
     url = f'https://cad.onshape.com/documents/{onshape_fixture.DOC}/w/{onshape_fixture.MICRO}/e/{onshape_fixture.ELEMENT}'
     fake = FakeOnshape(work / 'source')
@@ -382,6 +388,31 @@ def api_calls(work):
           'every part\'s mesh and colour comes from one glTF export of the assembly')
     check('export/assembly.glb' in record.get('snapshot_sha256', {}),
           'the fetched geometry is recorded with a content hash for offline reuse')
+    mates = FakeOnshape(work / 'source')
+    mate_record = fetch.fetch(url, work / 'mates', client=mates, log=lambda text: None,
+                              max_calls=5, mates_only=True)
+    check(mates.calls == 4 and mates.log == ['assembly', 'features', 'features', 'matevalues'],
+          f'local STEP mate snapshot costs four GET calls and no export (got {mates.log})')
+    check(mate_record['geometry'] == 'none' and 'export/assembly.glb' not in mate_record['snapshot_sha256'],
+          'mate-only snapshot records no geometry as verified')
+    mate_again = FakeOnshape(work / 'source')
+    fetch.fetch(url, work / 'mates', client=mate_again, log=lambda text: None, mates_only=True)
+    check(mate_again.calls == 1, 'unchanged mate-only workspace snapshot costs one discovery call')
+    mate_immutable_url = url.replace('/w/', '/m/')
+    immutable_mates = FakeOnshape(work / 'source')
+    fetch.fetch(mate_immutable_url, work / 'immutable-mates', client=immutable_mates,
+                log=lambda text: None, mates_only=True)
+    immutable_mates_again = FakeOnshape(work / 'source')
+    fetch.fetch(mate_immutable_url, work / 'immutable-mates', client=immutable_mates_again,
+                log=lambda text: None, mates_only=True)
+    check(immutable_mates_again.calls == 0,
+          'verified immutable mate-only snapshot costs no repeat API calls')
+    mate_feature = work / 'immutable-mates' / 'features' / 'root.json'
+    mate_feature.write_text(mate_feature.read_text() + '\n')
+    tampered_mates = FakeOnshape(work / 'source')
+    fetch.fetch(mate_immutable_url, work / 'immutable-mates', client=tampered_mates,
+                log=lambda text: None, mates_only=True)
+    check(tampered_mates.calls > 0, 'damaged mate metadata is fetched again')
     again = FakeOnshape(work / 'source')
     fetch.fetch(url, work / 'fetched', client=again, log=lambda text: None)
     check(again.calls == 1, 'fetching an unchanged robot again costs one call, to ask whether it changed')

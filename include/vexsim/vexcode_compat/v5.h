@@ -169,12 +169,35 @@ class brain {
   }
   struct triport {int A=1,B=2,C=3,D=4,E=5,F=6,G=7,H=8;} ThreeWirePort;
 };
+// Reads the simulator's controller through the PROS layer: live in driver
+// control, neutral in autonomous; a partner controller is never connected.
 class controller {
  public:enum controllerType {primary,partner};
-  explicit controller(controllerType=primary){}
-  struct axis {int value() const {return 0;}} Axis1,Axis2,Axis3,Axis4;
-  struct button {bool pressing() const {return false;}} ButtonL1,ButtonL2,ButtonR1,ButtonR2,
-    ButtonA,ButtonB,ButtonX,ButtonY,ButtonUp,ButtonDown,ButtonLeft,ButtonRight;
+  explicit controller(controllerType type=primary)
+    :Axis1{type,pros::E_CONTROLLER_ANALOG_RIGHT_X},Axis2{type,pros::E_CONTROLLER_ANALOG_RIGHT_Y},
+     Axis3{type,pros::E_CONTROLLER_ANALOG_LEFT_Y},Axis4{type,pros::E_CONTROLLER_ANALOG_LEFT_X},
+     ButtonL1{type,pros::E_CONTROLLER_DIGITAL_L1},ButtonL2{type,pros::E_CONTROLLER_DIGITAL_L2},
+     ButtonR1{type,pros::E_CONTROLLER_DIGITAL_R1},ButtonR2{type,pros::E_CONTROLLER_DIGITAL_R2},
+     ButtonA{type,pros::E_CONTROLLER_DIGITAL_A},ButtonB{type,pros::E_CONTROLLER_DIGITAL_B},
+     ButtonX{type,pros::E_CONTROLLER_DIGITAL_X},ButtonY{type,pros::E_CONTROLLER_DIGITAL_Y},
+     ButtonUp{type,pros::E_CONTROLLER_DIGITAL_UP},ButtonDown{type,pros::E_CONTROLLER_DIGITAL_DOWN},
+     ButtonLeft{type,pros::E_CONTROLLER_DIGITAL_LEFT},ButtonRight{type,pros::E_CONTROLLER_DIGITAL_RIGHT},
+     type_(type){}
+  struct axis {
+    controllerType type; pros::controller_analog_e_t channel;
+    int value() const {return pros::Controller(id(type)).get_analog(channel);}
+    double position(velocityUnits=velocityUnits::pct) const {return value()*100./127.;}
+  } Axis1,Axis2,Axis3,Axis4;
+  struct button {
+    controllerType type; pros::controller_digital_e_t channel;
+    bool pressing() const {return pros::Controller(id(type)).get_digital(channel)!=0;}
+  } ButtonL1,ButtonL2,ButtonR1,ButtonR2,ButtonA,ButtonB,ButtonX,ButtonY,ButtonUp,ButtonDown,ButtonLeft,ButtonRight;
+  bool installed() const {return pros::Controller(id(type_)).is_connected()!=0;}
+ private:
+  static pros::controller_id_e_t id(controllerType type){
+    return type==primary?pros::E_CONTROLLER_MASTER:pros::E_CONTROLLER_PARTNER;
+  }
+  controllerType type_;
 };
 inline constexpr auto primary=controller::primary;
 class competition {

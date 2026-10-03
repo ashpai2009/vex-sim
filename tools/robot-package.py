@@ -213,7 +213,7 @@ def audit_bodies(package, problems, notes):
             if body['name'] not in attached:
                 notes.append(f'{body["name"]} has no render mesh of its own, so it draws as a '
                              'placeholder box while the rest of the robot is CAD')
-        known = {'chassis', 'field', 'wheel0', 'wheel1', 'wheel2', 'wheel3'}
+        known = {'chassis', 'field'} | {f'wheel{i}' for i in range(max(4, len(profile.get('wheels') or [])))}
         known.update(b['name'] for b in profile.get('bodies', []))
         for mesh in meshes:
             if mesh['body'] not in known:
@@ -264,7 +264,7 @@ def verify(args):
     bodies_path, profile_path = package / 'bodies.json', package / 'robot.json'
     if bodies_path.exists() and profile_path.exists():
         manifest_bodies = {b['name'] for b in json.loads(bodies_path.read_text())['bodies']
-                           if b['joint'] != 'fixed'}
+                           if b['joint'] not in ('fixed', 'builtin')}
         profile_bodies = {b['name'] for b in json.loads(profile_path.read_text()).get('bodies', [])}
         for name in sorted(profile_bodies - manifest_bodies):
             problems.append(f'the profile has a body "{name}" that the body manifest does not '
@@ -310,13 +310,23 @@ def seal(args):
     unresolved = []
     if bodies_path.exists():
         unresolved = json.loads(bodies_path.read_text()).get('review') or []
-    if unresolved and not args.accept_review:
+    # What an importer could not confirm (tools/import-onshape.py lists it): provisional
+    # values, unreviewed program wiring and the report's "Check these" items.
+    unconfirmed = (manifest.get('review') or {}).get('unreviewed') or []
+    if (unresolved or unconfirmed) and not args.accept_review:
         print(VERSION)
-        print(f'{len(unresolved)} assignment(s) are still marked for review. Resolve them in the '
-              'assignment file and re-run map-bodies.py, or pass --accept-review to record that '
-              'you looked at them and left them as they are:')
-        for entry in unresolved[:10]:
-            print(f'  - {entry["id"]:>4} {entry["name"][:44]:<44} -> {entry["body"]}: {entry["why"]}')
+        if unresolved:
+            print(f'{len(unresolved)} assignment(s) are still marked for review. Resolve them in the '
+                  'assignment file and re-run map-bodies.py, or pass --accept-review to record that '
+                  'you looked at them and left them as they are:')
+            for entry in unresolved[:10]:
+                print(f'  - {entry["id"]:>4} {entry["name"][:44]:<44} -> {entry["body"]}: {entry["why"]}')
+        if unconfirmed:
+            print(f'{len(unconfirmed)} imported value(s) were taken from CAD or code without a measurement. '
+                  'Measure them and re-import, or pass --accept-review to record that you looked at each '
+                  'one (they stay provisional in robot.json either way):')
+            for entry in unconfirmed[:40]:
+                print(f'  - {entry[:110]}')
         return 1
     manifest = refresh(package, manifest)
     manifest['review'] = {
@@ -327,6 +337,10 @@ def seal(args):
         '_note': ('accepted with the listed assignments left as the mapper placed them'
                   if unresolved else 'no assignment was left in doubt'),
     }
+    if unconfirmed:
+        manifest['review']['accepted_unverified'] = unconfirmed
+        manifest['review']['_note'] += ('; the listed imported values were looked at and accepted '
+                                        'unmeasured, and stay provisional in robot.json')
     (package / 'package.json').write_text(json.dumps(manifest, indent=2) + '\n')
     print(f'{VERSION}\nsealed {package} as reviewed by {args.reviewed_by} on {today()}')
     return 0

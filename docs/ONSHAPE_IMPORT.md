@@ -103,6 +103,51 @@ assembly, it spends one discovery
 call to count parts and moving sub-assemblies, then prints the estimate before the
 remaining calls. It refuses to go past `--max-calls` (default 40).
 
+If you already have the robot's STEP file and will map its moving bodies by hand,
+fetch the mates without asking Onshape to generate another large geometry export:
+
+```sh
+python3 tools/fetch-onshape.py "ONSHAPE_ASSEMBLY_LINK" \
+  robots/local/1516X-tank/onshape --mates-only --max-calls 15
+```
+
+This uses **3 + the number of moving sub-assembly definitions** calls for a live
+workspace, plus one only if a mate limit uses an assembly variable. It skips the
+mass request, glTF export, polling and download; this is a mate snapshot for a
+manual STEP import, **not** a driveable robot package. An unchanged workspace
+refetch costs one call, and a cached immutable version or microversion costs zero.
+The first assembly call reports the actual sub-assembly count before further calls.
+Only document-read permission is needed for this GET-only path. A full geometry
+import still starts an Onshape export and may require document-write permission.
+
+### Combine a local STEP export with a mate snapshot
+
+When a team already has a STEP export, keep geometry local and match the cached
+Onshape mate identities to its parts. This path makes **no additional API calls**.
+Use an immutable Onshape version or microversion URL when possible so the mate
+snapshot and STEP refer to the same CAD state. The CAD Python environment is
+created by `./sim` and includes the matcher dependencies.
+
+```sh
+./sim build
+python3 tools/onshape-assembly.py robots/myteam/onshape robots/myteam/onshape-derived
+.deps/cad-venv/bin/python tools/convert-step.py robots/myteam/cad/robot.step robots/myteam/cad/converted
+.deps/cad-venv/bin/python tools/match-onshape-step.py \
+  robots/myteam/onshape-derived/assembly.json robots/myteam/cad/converted/assembly.json \
+  robots/myteam/cad/onshape-step-map.json \
+  --mates robots/myteam/onshape-derived/mates.json \
+  --out-mates robots/myteam/cad/converted/mates.json
+```
+
+The matcher checks frame alignment and every part placement. It refuses a missing
+moving mate rather than attaching its joint to the wrong part. The resulting
+`onshape-step-map.json` records any unmatched decorative or hidden components.
+It is a mapping and review step, **not** a calibrated or driveable profile:
+the rigid groups, motor-to-axle assignments, gear/string ratios, control ports,
+and collision shapes still need verification. Large STEP files can be simplified
+with `tools/optimize-cad.py` and split under the native mesh limits with
+`tools/pack-cad-meshes.py` after the moving-body assignment is reviewed.
+
 Masses come from Onshape's total, shared between parts by their volume, because
 per-part masses would cost a call per part; the report says so, and a weighed
 mechanism can be entered in `setup.json`. If the glTF export cannot be matched to the
@@ -196,6 +241,15 @@ sides) or `assignments.json` (bodies, joints, travel) and run
   as a mechanism moving backwards; flip it in `assignments.json` and `--rebuild`.
 - **Game-specific handling** (the 1516X's measured claw grip) is its own code; an
   imported intake moves pieces by contact alone.
+
+Decisions taken from CAD or code are flagged rather than presented as measured:
+mechanism-motor pairing decided by a tie-break or by cartridge alone, a CAD cartridge that
+disagrees with the program, mate limits used as travel, a 1:1 ratio for a motor on the
+joint axis, program ports and cartridges, and Onshape's total mass are each under "Check
+these" and in the profile's `provisional` list. The import also writes `package.json`
+listing them under `review.unreviewed`; `tools/robot-package.py seal` records a review.
+What each flag means and how to check it is under
+[Known review gaps](IMPORT_YOUR_ROBOT.md#known-review-gaps-what-still-looks-verified-but-is-not).
 
 ## Files it writes
 

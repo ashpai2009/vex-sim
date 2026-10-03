@@ -1,7 +1,10 @@
 #include "vexsim/simulation.hpp"
 #include "vexsim/autonomous.hpp"
 #include "vexsim/external_auton.hpp"
+#include "vexsim/driver.hpp"
+#include "vexsim/v5_input.hpp"
 #include <chrono>
+#include <iomanip>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -10,9 +13,62 @@
 #include <vector>
 #include <algorithm>
 #include <array>
+#include <sstream>
+namespace {
+// A scripted V5 Controller for driver-plugin runs. One line per segment:
+//   UNTIL_S [left_x=N] [left_y=N] [right_x=N] [right_y=N] [buttons=r1,l2,...] [connected=0|1]
+// Each segment holds its controller state until UNTIL_S (simulated seconds);
+// unspecified fields are neutral and connected defaults to 1. # starts a comment.
+struct ControllerSegment { double until_s{}; vexsim_controller_input input{}; std::string text; };
+std::vector<ControllerSegment> load_controller_script(const std::string& path) {
+  std::ifstream file(path);
+  if (!file) throw std::runtime_error("cannot read controller script " + path);
+  static const std::array<const char*, VEXSIM_CONTROLLER_BUTTONS> names{
+    "l1","l2","r1","r2","y","b","x","a","up","down","left","right"};
+  static const std::array<const char*, 4> axes{"left_x","left_y","right_x","right_y"};
+  std::vector<ControllerSegment> script;
+  int number = 0;
+  for (std::string line; std::getline(file, line);) {
+    ++number;
+    line = line.substr(0, line.find('#'));
+    std::istringstream words(line);
+    ControllerSegment segment;
+    if (!(words >> segment.until_s)) continue;
+    const std::string where = path + ":" + std::to_string(number) + ": ";
+    if (!std::isfinite(segment.until_s) || segment.until_s <= (script.empty() ? 0 : script.back().until_s) || segment.until_s > 60)
+      throw std::runtime_error(where + "times must increase and stay within 60 s");
+    segment.input.connected = 1;
+    for (std::string word; words >> word;) {
+      const auto equals = word.find('=');
+      if (equals == std::string::npos) throw std::runtime_error(where + "expected field=value, got " + word);
+      const std::string key = word.substr(0, equals), value = word.substr(equals + 1);
+      segment.text += (segment.text.empty() ? "" : " ") + word;
+      if (key == "connected") segment.input.connected = value == "1" || value == "true";
+      else if (key == "buttons") {
+        std::istringstream list(value);
+        for (std::string button; std::getline(list, button, ',');) {
+          const auto found = std::find(names.begin(), names.end(), button);
+          if (found == names.end()) throw std::runtime_error(where + "unknown button " + button);
+          segment.input.buttons |= 1u << (found - names.begin());
+        }
+      } else {
+        const auto found = std::find(axes.begin(), axes.end(), key);
+        if (found == axes.end()) throw std::runtime_error(where + "unknown field " + key);
+        const int count = std::stoi(value);
+        if (count < -127 || count > 127) throw std::runtime_error(where + key + " must be in -127..127");
+        segment.input.analog[found - axes.begin()] = count;
+      }
+    }
+    if (segment.text.empty()) segment.text = "neutral";
+    script.push_back(segment);
+  }
+  if (script.empty()) throw std::runtime_error(path + " has no controller segments");
+  return script;
+}
+}
 int main(int argc, char** argv) {
   try {
-    if (argc < 2 || argc > 5) throw std::runtime_error("Usage: vex-sim-headless PROFILE [forward|strafe|turn|coast|brake|idle|lift|claw|intake|mechanisms|visual-poses|pickup|mechanics-cycle|route|score-route|field-audit|auton|auton-plugin] [seconds|routine.json|plugin.dylib] [output.csv|limit_s]");
+    if (argc < 2 || argc > 5) throw std::runtime_error("Usage: vex-sim-headless PROFILE [forward|strafe|turn|coast|brake|idle|lift|claw|intake|mechanisms|visual-poses|pickup|mechanics-cycle|route|score-route|field-audit|auton|auton-plugin|driver-plugin] [seconds|routine.json|plugin.dylib] [output.csv|limit_s|controller-script]");
     const std::string mode = argc > 2 ? argv[2] : "forward";
     // Physical scenarios omit private render assets. The visual-poses audit
     // explicitly loads them and inspects MuJoCo's prepared scene without GLFW.
@@ -74,7 +130,8 @@ int main(int argc, char** argv) {
                <<" moving bodies change visual pose without a window\n";
       return 0;
     }
-    const double seconds = (argc > 3 && mode != "field-audit" && mode != "auton" && mode != "auton-plugin") ? std::stod(argv[3]) : 2;
+    const double seconds = (argc > 3 && mode != "field-audit" && mode != "auton" && mode != "auton-plugin" &&
+                            mode != "driver-plugin" && mode != "controller") ? std::stod(argv[3]) : 2;
     if (!std::isfinite(seconds) || seconds <= 0 || seconds > 3600) throw std::runtime_error("seconds must be in (0, 3600]");
     vexsim::Command command{};
     const bool cycle=mode=="mechanics-cycle";
@@ -92,6 +149,14 @@ int main(int argc, char** argv) {
     // argument is a path rather than a duration.
     const bool auton = mode == "auton";
     const bool auton_plugin = mode == "auton-plugin";
+    // driver-plugin runs the team's driver code (opcontrol) against a scripted
+    // controller: vex-sim-headless PROFILE driver-plugin LIBRARY SCRIPT
+    const bool driver_plugin = mode == "driver-plugin";
+    // controller drives the profile itself -- its sticks and its own button
+    // bindings, no team code -- from a scripted V5 Controller, and prints the
+    // pose and every imported joint at the end of each script segment:
+    //   vex-sim-headless PROFILE controller SCRIPT
+    const bool controller = mode == "controller";
     // The Skills preset is a different layout, so it needs auditing separately:
     //   field-audit           the practice preset the profile ships with
     //   field-audit skills    the same audit after the Skills transform
@@ -102,7 +167,7 @@ int main(int argc, char** argv) {
     else if (mode == "lift") command.lift = 1;
     else if (mode == "claw") command.claw = 1;
     else if (mode == "intake") command.intake = 1;
-    else if (mode != "idle" && mode != "mechanisms" && !pickup && !route && !score_route && !audit && !auton && !auton_plugin) throw std::runtime_error("Unknown test mode: " + mode);
+    else if (mode != "idle" && mode != "mechanisms" && !pickup && !route && !score_route && !audit && !auton && !auton_plugin && !driver_plugin && !controller) throw std::runtime_error("Unknown test mode: " + mode);
     if ((mode == "lift" || mode == "claw" || pickup || route || score_route) && !config.lift.enabled)
       throw std::runtime_error("this profile has no mechanisms; add a mechanisms block first");
     if(config.has_field){
@@ -121,6 +186,48 @@ int main(int argc, char** argv) {
     // a ratio out by a decade, an axis through the wrong hole, a proxy wedged in the
     // chassis -- and this is the only check that tells those apart from a working
     // import, because it asks the physics rather than the JSON.
+    if (controller) {
+      if (argc < 4) throw std::runtime_error("controller needs a controller script");
+      const auto script = load_controller_script(argv[3]);
+      vexsim::Simulation sim(config);
+      vexsim::DriverInput driver(sim.config());
+      driver.reset(sim.state());
+      const int ticks = config.control_ticks();
+      const double dt = ticks * config.timestep_s;
+      static const std::array<const char*, 12> names{"l1","l2","r1","r2","y","b","x","a","up","down","left","right"};
+      double peak_tilt = 0, peak_z = sim.state().z_m;
+      std::cout << std::fixed << std::setprecision(4);
+      for (const auto& segment : script) {
+        while (sim.state().time_s + 1e-9 < segment.until_s) {
+          vexsim::V5Frame frame;
+          frame.connected = segment.input.connected;
+          for (int a = 0; a < 4; ++a) frame.sticks[a] = segment.input.analog[a];
+          frame.buttons = segment.input.buttons;
+          const auto& c = sim.config().controls;
+          auto command = driver.shape(vexsim::v5_axis(frame, c.forward), vexsim::v5_axis(frame, c.strafe),
+                                      vexsim::v5_axis(frame, c.turn), sim.state(), dt);
+          std::vector<std::string> held;
+          for (size_t b = 0; b < names.size(); ++b) if (vexsim::v5_button(frame, names[b])) held.push_back(names[b]);
+          std::vector<std::pair<std::string, double>> axes;
+          for (const char* name : {"left_x", "left_y", "right_x", "right_y"}) axes.emplace_back(name, vexsim::v5_axis(frame, {name, false}));
+          command.actions = vexsim::resolve_actions(c, held, {}, axes);
+          for (int tick = 0; tick < ticks; ++tick) {
+            sim.step(command);
+            const auto s = sim.state();
+            if (!std::isfinite(s.x_m) || !std::isfinite(s.z_m)) throw std::runtime_error("the simulation went non-finite");
+            peak_tilt = std::max(peak_tilt, s.tilt_deg);
+            peak_z = std::max(peak_z, s.z_m);
+          }
+        }
+        const auto s = sim.state();
+        std::cout << "t=" << s.time_s << " [" << segment.text << "] x=" << s.x_m << " y=" << s.y_m << " z=" << s.z_m
+                  << " heading=" << s.heading_rad * 180 / vexsim::pi << " tilt=" << s.tilt_deg;
+        for (const auto& joint : s.joints) std::cout << ' ' << joint.name << '=' << joint.position;
+        std::cout << '\n';
+      }
+      std::cout << "peak tilt " << peak_tilt << " deg, peak chassis height " << peak_z << " m\n";
+      return 0;
+    }
     if (mode == "mechanisms") {
       if (config.bodies.empty())
         throw std::runtime_error("this profile declares no `bodies`, so there are no imported mechanisms to exercise");
@@ -128,8 +235,36 @@ int main(int argc, char** argv) {
       int driven = 0, failed = 0;
       for (const auto& body : config.bodies) {
         if (body.joint == "fixed") { std::cout << "     " << body.name << ": fixed to " << body.parent << "\n"; continue; }
+        if (!body.ratchet_from.empty()) {
+          std::cout << "     " << body.name << ": driven through a one-way clutch by " << body.ratchet_from << "'s motor\n";
+          continue;
+        }
         if (body.command.empty()) { std::cout << "     " << body.name << ": passive " << body.joint << " joint, nothing drives it\n"; continue; }
         ++driven;
+        if (body.continuous) {
+          // A shaft with no end stop has no travel to reach; it has to turn each way
+          // when driven, at no more than its free speed.
+          const auto position = [&] {
+            for (const auto& joint : sim.state().joints) if (joint.name == body.name) return joint.position;
+            throw std::runtime_error("imported joint vanished from telemetry: " + body.name);
+          };
+          const double free_deg_s = body.cartridge_rpm / 60 * 360 * std::abs(body.output_per_motor_rev);
+          double turned[2]{};
+          for (int way = 0; way < 2; ++way) {
+            vexsim::Command drive{};
+            drive.actions.push_back({body.command, way ? -1.0 : 1.0, false, 0});
+            const double before = position();
+            for (int tick = 0; tick < static_cast<int>(1 / config.timestep_s); ++tick) sim.step(drive);
+            turned[way] = position() - before;
+          }
+          const bool ok = turned[0] > 90 && turned[1] < -90 && std::abs(turned[0]) < 1.1 * free_deg_s &&
+                          std::abs(turned[1]) < 1.1 * free_deg_s;
+          if (!ok) ++failed;
+          std::cout << (ok ? "PASS " : "FAIL ") << body.name << ": continuous; turned " << turned[0] << " and "
+                    << turned[1] << " deg in one second each way (free speed " << free_deg_s << " deg/s)\n";
+          for (int tick = 0; tick < static_cast<int>(.5 / config.timestep_s); ++tick) sim.step({});
+          continue;
+        }
         const double travel = body.max - body.min;
         // How long this joint should need, taken from its own gearing rather than
         // one budget for every mechanism: a 100 rpm turret through a 5:1 is thirty
@@ -165,7 +300,7 @@ int main(int argc, char** argv) {
         if (!low_ok || !high_ok || !hold_ok) ++failed;
         const char* units = body.joint == "slide" ? "m" : "deg";
         std::cout << (low_ok && high_ok && hold_ok ? "PASS " : "FAIL ") << body.name << ": reached "
-                  << reached[0] << " and " << reached[1] << ' ' << units << " against measured limits "
+                  << reached[0] << " and " << reached[1] << ' ' << units << " against profile limits "
                   << body.min << " .. " << body.max << " in " << budget << " s each way; held "
                   << held << ' ' << units << " one second after release\n";
       }
@@ -220,6 +355,33 @@ int main(int argc, char** argv) {
         for(int tick=0;tick<ticks;++tick)sim.step(*command);
       }
       throw std::runtime_error("autonomous plug-in exceeded its "+std::to_string(limit)+" s limit");
+    }
+    if(driver_plugin){
+      if(argc<5)throw std::runtime_error("driver-plugin needs a compiled library and a controller script");
+      const auto script=load_controller_script(argv[4]);
+      vexsim::ExternalAuton plugin(argv[3],sim.config());
+      plugin.reset(sim.state(),true);
+      const int ticks=config.control_ticks();
+      const double dt=ticks*config.timestep_s;
+      auto report=[&](const char* what){
+        const auto s=sim.state();
+        std::cout<<what<<" "<<s.time_s<<" s; robot at "<<s.x_m<<", "<<s.y_m<<" m, heading "
+                 <<s.heading_rad*180/vexsim::pi<<" deg; lift "<<s.mechanisms.lift_height_m<<" m, claw "
+                 <<s.mechanisms.claw_angle_deg<<" deg";
+        for(const auto& joint:s.joints)std::cout<<"; "<<joint.name<<" "<<joint.position;
+        std::cout<<"\n";
+      };
+      size_t segment=0;
+      while(segment<script.size()){
+        const auto command=plugin.advance(sim.state(),dt,&script[segment].input);
+        if(!command){report("DRIVER PLUG-IN opcontrol() returned at");return 0;}
+        for(int tick=0;tick<ticks;++tick)sim.step(*command);
+        if(sim.state().time_s+1e-9>=script[segment].until_s){
+          std::cout<<"  ["<<script[segment].text<<"]";report(" until");++segment;
+        }
+      }
+      report("DRIVER PLUG-IN script finished at");
+      return 0;
     }
     if (auton) {
       if (argc < 4) throw std::runtime_error("auton needs a routine file: vex-sim-headless PROFILE auton routines/NAME.json");

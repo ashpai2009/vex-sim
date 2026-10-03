@@ -140,8 +140,13 @@ constexpr double v5_rotor_inertia_kg_m2 = 5e-4;
 double body_armature(const BodySpec& body){
   if(body.reflected_inertia>0)return body.reflected_inertia;
   // A piston has no rotor behind it; the cylinder's own rod and piston are in the body.
-  if(body.joint=="fixed"||body.command.empty()||body.actuator=="pneumatic")return 0;
+  if(body.joint=="fixed"||body.actuator=="pneumatic")return 0;
   const double leverage=body.joint=="slide"?2*pi/body.output_per_motor_rev:1/body.output_per_motor_rev;
+  // A ratchet joint is geared to its source's motor train even while the clutch
+  // slips: the gear train it rides on still turns with it. One rotor's worth keeps
+  // the motor law stable on a light flex-wheel shaft.
+  if(!body.ratchet_from.empty())return v5_rotor_inertia_kg_m2*leverage*leverage;
+  if(body.command.empty())return 0;
   return body.motors*v5_rotor_inertia_kg_m2*leverage*leverage;
 }
 static std::string body_proxies(const std::vector<CollisionBox>& boxes,const std::string& name){
@@ -170,7 +175,8 @@ static std::string imported_bodies(const Config& c,const std::string& parent){
       // the limit stays compliant, an order of magnitude stiffer than the default.
       x<<"<joint name='"<<b.name<<"_joint' type='"<<(slide?"slide":"hinge")<<"' axis='"
        <<axis[0]<<' '<<axis[1]<<' '<<axis[2]<<"' range='"<<b.min*scale<<' '<<b.max*scale
-       <<"' limited='true' damping='"<<b.damping<<"' armature='"<<body_armature(b)
+       // A continuous shaft has no end stop; its range only bounds the display.
+       <<"' limited='"<<(b.continuous?"false":"true")<<"' damping='"<<b.damping<<"' armature='"<<body_armature(b)
        <<"' solreflimit='.002 1'/>";
     }
     const auto& size=b.inertia_size_m;
@@ -398,8 +404,11 @@ std::string make_model(const Config& c) {
   if(c.lift.enabled){
     x << "<exclude body1='chassis' body2='lift'/>";
     if(c.claw.enabled)x << "<exclude body1='chassis' body2='claw'/>";
+    // Cascade stages are the chassis' children too, so they are wheel siblings:
+    // a support sphere is wider than its wheel and would rub a stage beside it.
     for(size_t i=0;i<c.wheels.size();++i){
       x << "<exclude body1='wheel" << i << "' body2='lift'/>";
+      for(int s=1;s<c.lift.channels;++s)x << "<exclude body1='wheel" << i << "' body2='lift_stage" << s << "'/>";
       if(c.claw.enabled)x << "<exclude body1='wheel" << i << "' body2='claw'/>";
     }
   }

@@ -21,10 +21,16 @@
 #   ./sim controller   check direct V5 Controller USB input
 #   ./sim code-audit GITHUB_URL DIR   inspect robot code without executing it
 #   ./sim save-auton NAME SOURCE     add a GitHub repo, project folder or routine to Saved Autons
+#   ./sim check-robot ROBOT_DIR [--program PROJECT]  run the new-CAD acceptance checks
 #   ./sim pros-run [--headless] PROFILE PROS_PROJECT [SOURCES/FLAGS...]
 #                      compile original PROS autonomous() against virtual V5 devices
 #   ./sim vex-run [--headless] PROFILE VEXCODE_PROJECT [SOURCES/FLAGS...]
 #                      compile original VEXcode autonomous() against virtual V5 devices
+#   ./sim pros-drive [--headless SCRIPT] PROFILE PROS_PROJECT [SOURCES/FLAGS...]
+#   ./sim vex-drive  [--headless SCRIPT] PROFILE VEXCODE_PROJECT [SOURCES/FLAGS...]
+#                      drive with the team's original opcontrol()/usercontrol(); press Y
+#                      to start it. --headless replays a controller script instead
+#                      (format: tests/fixtures/pros_opcontrol.script)
 #   ./sim code-run [--headless] PROFILE ADAPTER.cpp [SOURCES/FLAGS...]
 #                      compile your adapter, then run it through simulator physics
 #   ./sim import DIR --url ONSHAPE_LINK --program main.cpp
@@ -121,6 +127,19 @@ case "$mode" in
     if (( headless )); then exec ./build/vex-sim-headless "$profile" auton-plugin build/pros/bridge.dylib 15; fi
     exec ./build/vex-sim "$profile" --auton-plugin=build/pros/bridge.dylib
     ;;
+  pros-drive|vex-drive)
+    script=""
+    if [[ "${1:-}" == "--headless" ]]; then script="${2:?usage: ./sim $mode --headless SCRIPT PROFILE PROJECT}"; shift 2; fi
+    profile="${1:?usage: ./sim $mode [--headless SCRIPT] PROFILE PROJECT_OR_SOURCE [SOURCES/FLAGS...]}"
+    shift
+    mkdir -p build/pros
+    sdk=pros
+    if [[ "$mode" == vex-drive ]]; then sdk=vexcode; fi
+    python3 tools/build-pros-program.py --sdk "$sdk" "$profile" "$@" --output build/pros/team-program
+    export VEXSIM_PROS_EXECUTABLE="$(pwd)/build/pros/team-program"
+    if [[ -n "$script" ]]; then exec ./build/vex-sim-headless "$profile" driver-plugin build/pros/bridge.dylib "$script"; fi
+    exec ./build/vex-sim "$profile" --driver-plugin=build/pros/bridge.dylib
+    ;;
   code-run)
     headless=0
     if [[ "${1:-}" == "--headless" ]]; then headless=1; shift; fi
@@ -141,6 +160,7 @@ case "$mode" in
   controller) exec ./build/vex-controller-check "$@" ;;
   studio) exec python3 tools/robot-studio.py "$@" ;;
   import)  exec python3 tools/import-onshape.py "$@" ;;
+  check-robot) exec python3 tools/acceptance-check.py "$@" ;;
   drive)
     target="${1:?usage: ./sim drive robots/NAME}"
     shift

@@ -10,12 +10,17 @@ page is how you actually do it.
 
 ## What is imported, and what is not
 
-**Your controls are imported. Your code is not executed.** `tools/parse-opcontrol.py` reads
-declarations and `if` / `else if` chains out of a source file and extracts configuration:
-which port, which cartridge, which button. That is all. The simulator does not compile, link
-or run a line of your program, and it has no PROS or HoloLib runtime. A PID loop, an odometry
-filter or an autonomous routine in your code does not exist in the simulator — the robot is
-driven by the simulator's own driver model through the bindings that were extracted.
+**Your controls are imported. The import does not execute your code.** `tools/parse-opcontrol.py`
+reads declarations and `if` / `else if` chains out of a source file and extracts configuration:
+which port, which cartridge, which button. That is all. During import nothing compiles, links
+or runs a line of your program; the robot is driven by the simulator's own driver model through
+the bindings that were extracted. A PID loop or odometry filter in your code takes no part in
+driving an imported robot.
+
+Running an original PROS or VEXcode `autonomous()` against the virtual devices is a separate,
+explicit step (`./sim pros-run`, `./sim vex-run`, Saved Autons) that supports a subset of each
+SDK; see [the team-code runtime](TEAM_CODE_RUNTIME.md). It needs a reviewed profile first,
+because it trusts the profile's ports, gearing and reversal.
 
 So: "R1 raises the lift" is imported. "My lift holds height with a PID" is not.
 
@@ -183,6 +188,94 @@ A profile can validate, load and render and still describe a joint that cannot m
 out by a decade, an axis through the wrong hole, a proxy wedged in the chassis. These are the
 checks that tell those apart, because they ask the physics rather than the JSON.
 
+Then drive it with the team's own buttons, without any team code:
+
+```sh
+./build/vex-sim-headless robots/myteam/robot.json controller my-check.script
+```
+
+Each script line holds a V5 Controller state until a time (`2.0 buttons=r1`,
+`3.5 left_y=127 right_x=40`; format in `tests/fixtures/ratchet_claw.script`). The run goes
+through the profile's stick axes and `controls.actions`, prints the pose, chassis tilt and
+every joint at the end of each line, and ends with the peak tilt and chassis height. A
+mechanism that tips or launches the chassis shows up there. `--audit-poses` also writes
+`-back`, `-side` and `-close` views of every pose; a part left on the wrong body can hide
+from any single viewpoint.
+
+## When the CAD cannot finish the mechanism
+
+CAD mates are often incomplete, and some mechanisms are not in any mate at all. Say so in the
+profile instead of approximating silently:
+
+- **A port nobody has decided.** Write `"port": null` on a mechanism motor. The mechanism still
+  works in the simulator, but no team program can address it, and it never looks like a guess.
+  A drive motor may not be null.
+- **A 5.5 W motor** (276-4842) is `"power_w": 5.5` on the motor and `"motor_power_w": 5.5` on its
+  body, with `cartridge_rpm` 200. It gets half the 11 W torque (nominal). Without that, it would
+  be simulated as an 11 W motor, which has twice the torque. A 5.5 W drive motor is refused,
+  because the drive model has one 11 W curve.
+- **A ratchet or one-way clutch** (one motor that closes a claw and spins its flex wheels inward,
+  but opens without spinning them): give the spinning shaft `"ratchet_from": "<jaw body>"`,
+  `"ratchet_direction"` (the sign of the jaw command that engages it), `"continuous": true` and
+  `"hold": false`. See [the profile reference](ROBOT_CONFIG.md).
+- **A spinning shaft** (roller, flex wheel, toggle wheel) is `"continuous": true`: it has no end
+  stop and does not jam after one turn.
+- **Unmated or half-mated parts.** A wheel fastened to nothing, or only one side of a lift stage
+  mated, ends up on the chassis and stays still while the rest of the mechanism moves. Before
+  mapping, compare each moving mate group with its mirror image across the robot's centre plane.
+  Then confirm in `--audit-poses` that nothing is left behind at full travel.
+- **A string, chain or linkage that is not in the CAD** (spool diameter, missing sprocket, a
+  cylinder rod attached to nothing): keep the joint, enter a placeholder ratio, and list it in
+  `provisional`. The simulator then names it on every run.
+
+## Known review gaps: what still looks verified but is not
+
+An import that ends with `imported. Drive it` and passing `mechanisms` checks proves that the
+profile is consistent and that the physics can move every joint. It does not prove that the
+profile matches your robot. Guesses are marked: names in the profile's `provisional` list
+are shown as **NOT MEASURED** in the simulator, weak decisions are under **Check these** in
+`IMPORT_REPORT.md`, and `package.json` lists both under `review.unreviewed`.
+`tests/import_review_gaps_tests.py` checks each of these on the synthetic fixtures. A value
+taken from CAD or code without any flag is a gap; it is listed in the table below with a
+check-by-hand until it is fixed, and the test fails if the table and the importer disagree.
+
+Open gaps:
+
+| gap | what you see | check by hand |
+| --- | --- | --- |
+| none known | | |
+
+What the Onshape path takes from CAD or code, and where it says so:
+
+| value | flagged as | check on the robot |
+| --- | --- | --- |
+| mechanism motor pairing when names do not tell motors apart (`m8`, `motorA`), or rest on cartridge or motor count alone | "Check these" (tie-break), `bodies.NAME.motor` provisional, "(unconfirmed)" in the report's body table | press each mechanism button in the simulator and watch which body moves; set `mechanisms.NAME.motor` in `setup.json` |
+| a CAD motor cartridge that disagrees with the program | "Check these"; the program's cartridge is used and `bodies.NAME.cartridge_rpm` is provisional | look at the cartridge actually installed |
+| joint travel from Onshape mate limits | "Check these", `bodies.NAME.travel` provisional; the `mechanisms` check says "profile limits" | measure each joint's real stops; edit `assignments.json` and `--rebuild` |
+| a motor on the joint's own axis taken as 1:1 | "Check these", `bodies.NAME.output_per_motor_rev` provisional | count teeth, or turn the motor one revolution and measure the output |
+| ports and cartridges read from the program | `motors.port` and `motors.cartridge_rpm` provisional while `controls.json` says `reviewed: false` | confirm every port against the robot or the V5 Brain's device screen, then set `reviewed: true` |
+| Onshape's total mass | "Check these", `mass_kg` provisional | weigh the robot with its battery and pass `--mass-kg` |
+| game-piece handling of an intake, roller or claw | "Check these": roles are names only; gripping, feeding and the 1516X Pin/Cup behaviour are not inferred from mates | compare intake and grip with the real robot |
+
+To record a check, remove the name from `setup.json` `provisional` (or fix the value it
+names) and run `./sim import robots/myteam --rebuild`. The import writes `package.json` in
+the [package](../tools/robot-package.py) format, so `tools/robot-package.py verify` works on
+it. `tools/robot-package.py seal robots/myteam --reviewed-by NAME` refuses while
+`review.unreviewed` is not empty; `--accept-review` records that a person looked at each
+remaining item and accepted it unmeasured (they stay provisional in `robot.json`). Every
+re-import rebuilds the profile and resets the review to `unreviewed`.
+
+When the profile lists more than 32 provisional values (the simulator's limit), per-body
+entries fold into `bodies.*.FIELD`; `setup.json` and the report still name each body.
+
+The STEP quick-drive path marks wheel positions, mass, ratio,
+ports, controls and joints provisional, because it states none of them.
+
+Passing `mechanisms` with travel at both ends and `forward` with a plausible speed is the
+importer's evidence that the model is buildable. Treat the robot as measured only after the
+values above are checked and [the calibration protocol](MEASUREMENT_PROTOCOL.md) has compared
+it with the real robot.
+
 ## Troubleshooting
 
 | what you see | what it usually is |
@@ -196,6 +289,8 @@ checks that tell those apart, because they ask the physics rather than the JSON.
 | the robot pulls to one side | a drive wheel is wired backwards. The program's reversal flags are deliberately **not** copied (see below); set `reversed` on that wheel by hand. |
 | a mechanism renders in the wrong place at full travel | wrong pivot. Run `--audit-poses` and look at `at-maximum.ppm`. |
 | a mechanism is invisible | no mesh rides on that body. Re-pack with `--bodies` and check `robot-package.py verify`. |
+| `148 files required ... fit 96` when packing by body | each body gets one file per source colour. Reduce the palette of the optimized meshes before packing (fewer, broader colours); the triangles do not change. |
+| a flex wheel or roller stops after one turn | it needs `"continuous": true`. |
 
 ### Why drive-motor reversal is not copied
 
@@ -228,6 +323,9 @@ python3 tests/body_mapping_tests.py           # assignment, doubt, refusals, mot
 python3 tests/import_pipeline_tests.py        # the legacy lift/claw path
 python3 tests/import_failure_tests.py         # every way it can go wrong
 python3 tests/import_end_to_end_tests.py      # two whole robots
+python3 tests/onshape_import_tests.py         # the mated Onshape path, offline
+python3 tests/import_review_gaps_tests.py     # what the Onshape import still does not flag
+python3 tests/acceptance_check_tests.py build/vex-sim-headless  # synthetic CAD + original code acceptance
 ```
 
 All run on synthetic fixtures built from real VEX catalogue names, with no private CAD. The

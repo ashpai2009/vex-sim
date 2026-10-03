@@ -39,7 +39,10 @@ std::string pin_visual_mesh(const std::string& name,bool upper){
   std::vector<Vertex> vertices;std::vector<Face> faces;
   auto vertex=[&](Vertex p){vertices.push_back(p);return static_cast<int>(vertices.size()-1);};
   auto face=[&](int a,int b,int c){faces.push_back({a,b,c});};
-  constexpr int sides=12;const double z[4]={0,.008,.066313,.0825},r[4]={.04015,.0298,.0178,.0178};
+  // The rendered contour is independent of the twelve-sided contact hull.
+  // More circumferential segments remove the conspicuous flat silhouette in
+  // close chase views without adding contacts or draw calls.
+  constexpr int sides=24;const double z[4]={0,.008,.066313,.0825},r[4]={.04015,.0298,.0178,.0178};
   for(int level=0;level<4;++level){const int source=upper?level:3-level;
     for(int i=0;i<sides;++i){const double a=2*pi*i/sides+pi/sides;vertex({r[source]*std::cos(a),r[source]*std::sin(a),(upper?1:-1)*z[source]});}}
   for(int level=0;level<3;++level)for(int i=0;i<sides;++i){const int a=level*sides+i,b=level*sides+(i+1)%sides;
@@ -68,7 +71,9 @@ std::string pin_visual_mesh(const std::string& name,bool upper){
 }
 // Explicit faces preserve the hole in a single render mesh; a convex hull would fill it.
 std::string cup_visual_mesh(const std::string& name,bool upper){
-  constexpr int n=16;auto s=stream();s<<"<mesh name='"<<name<<"' vertex='";
+  // The cup's open rim is especially visible at floor level. Its separate
+  // eight-sector collision approximation is intentionally left unchanged.
+  constexpr int n=32;auto s=stream();s<<"<mesh name='"<<name<<"' vertex='";
   const double radii[4]={upper?.0295:.0401,upper?.0401:.0295,upper?.028:.0386,upper?.0386:.028};
   for(int ring=0;ring<4;++ring)for(int i=0;i<n;++i){const double a=2*pi*i/n+pi/n;
     s<<radii[ring]*std::cos(a)<<' '<<radii[ring]*std::sin(a)<<' '<<((ring%2)?(upper?.08225:0):(upper?0:-.08225))<<' ';}

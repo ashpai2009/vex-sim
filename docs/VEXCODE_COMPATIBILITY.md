@@ -17,7 +17,9 @@ competition entry. A small
 original-source fixture proves a 0.5 s route and repeatable sensor feedback.
 Unsupported calls fail at compilation or with an explicit runtime error.
 Digital outputs, distance/optical/rotation sensors, threads, mechanism brake/hold,
-controller input and `pre_auton()` lifecycle are pending. The public JAR
+controller input are pending. The runner calls `pre_auton()` after initialization
+and before either competition period when a project defines it; the small
+VEXcode fixture checks that ordering. The public JAR
 Template currently declares empty drive motor groups; its source must be
 configured before it can drive any robot. RW Template's default autonomous
 uses threads and sensors beyond this subset. **Neither complete template has
@@ -43,14 +45,25 @@ team configures them and supplies a matching robot profile. RW's default
 digital outputs that this facade explicitly rejects. Neither template's
 default autonomous has passed a physics route.
 
-A locally configured RW copy (`exampleAuton`, drive 60 in, six turns, drive
-back) now runs through its own `driveTo`/`turnToAngle` PID and `stop(hold)`
-calls to completion in 16.1 s. That is **not** a passing route: a per-move
-trace shows every move ending at its time limit with heading unchanged. The ad
-hoc 6-wheel tank validation profile it used reaches only 0.22 m/s after 0.6 s
-at 7.8 V even with all wheels driven forward and no field, and its middle
-wheels' encoders read backward while the robot advances. That profile has to
-be fixed or replaced with a reviewed one before RW's motion code can be judged.
+A locally configured RW copy (`exampleAuton`: drive 60 in, six turns, drive
+back) first ran with every move timing out and heading unchanged. There were
+three causes, none of them in RW's code: (1) the ad hoc profile starts the
+robot at (0, 0), on top of the field's centre goal, which pins it; (2) it copied
+RW's drive `reversed` flags into the profile, so wheels on each side fought;
+(3) the support spheres of the middle wheels rubbed the cascade lift stage
+rails, which `src/model.cpp` now excludes (regression in `tests/tank_tests.cpp`).
+With the reversal cleared and no field (open floor, as for PID tuning), every
+move settles before its limit, deterministically (2026-10-01; times are
+simulated): driveTo(60) 59.7 in in 1.91 s; turns to 89.7, 134.7, 150.9, 160.1,
+164.7 and 0.0 deg in 1.69, 1.01, 0.47, 0.31, 0.26 and 1.89 s; driveTo(-60)
+-59.5 in in 2.16 s. Ground truth disagrees with the encoders: the
+out-and-back ends 0.23 m from its start, and turns scrub about 4 in of encoder
+travel. RW's own `x_pos`/`y_pos` stayed 0 in that run because the runner did
+not yet call `pre_auton`. That lifecycle step is now implemented, but the
+configured RW route has not been rerun with it. The profile is still mostly
+1516X data (8 kg guessed mass, lift/claw/rollers, collision boxes, a 0.28 m
+track vs RW's `distance_between_wheels` 12.3 in), so this is **not** a
+calibrated or passing route.
 `./sim vex-run` also stops after 15 s, shorter than this routine's 18 s worst
 case, so use `vex-sim-headless ... auton-plugin ... LIMIT_S` for longer runs. The next acceptance test is a
 configured JAR or RW project with a matching robot profile, using original

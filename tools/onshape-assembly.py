@@ -514,6 +514,7 @@ def convert(source, out, log=print):
     source, out = Path(source), Path(out)
     assembly = json.loads((source / 'assembly.json').read_text())
     fetch_record = json.loads((source / 'fetch.json').read_text()) if (source / 'fetch.json').exists() else {}
+    metadata_only = fetch_record.get('geometry') == 'none'
     root = assembly['rootAssembly']
     instances, assemblies = instance_tree(assembly)
     problems = []
@@ -578,7 +579,7 @@ def convert(source, out, log=print):
             if key not in part_triangles:
                 stl = source / 'parts' / (key + '.stl')
                 part_triangles[key] = read_stl(stl.read_bytes()) if stl.exists() else []
-                if not part_triangles[key]:
+                if not part_triangles[key] and not metadata_only:
                     problems.append(f'part "{instance.get("name")}" has no geometry file; it will not render')
             source_triangles, placement = part_triangles[key], t
             meta_path = source / 'parts' / (key + '.meta.json')
@@ -685,10 +686,11 @@ def convert(source, out, log=print):
     manifest = {
         'schema_version': 1, 'source_file': fetch_record.get('url', str(source)),
         'source_sha256': '0'*64, 'converter': VERSION, 'system_unit': 'meter', 'output_unit': 'meter',
-        'bounds_m': [low, high], 'components': components, 'native_loadable': True,
+        'bounds_m': [low, high], 'components': components, 'native_loadable': not metadata_only,
         'triangles': sum(c['triangles'] for c in components), 'visual_meshes': meshes,
         'optimization': {'components': spans},
-        'physics': 'visual assembly; joints come from mates.json, not from this file'}
+        'physics': ('mate metadata only; supply local STEP render geometry' if metadata_only else
+                    'visual assembly; joints come from mates.json, not from this file')}
     (out / 'assembly.json').write_text(json.dumps(manifest, indent=1, allow_nan=False) + '\n')
 
     # --- mates, limits, relations, groups ---------------------------------------

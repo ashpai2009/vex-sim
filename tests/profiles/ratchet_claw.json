@@ -1,0 +1,372 @@
+{
+  "schema_version": 1,
+  "camera": {
+    "distance_m": 1.15,
+    "elevation_deg": -20,
+    "target_height_m": 0.07,
+    "lookahead_m": 0.12,
+    "smoothing_s": 0.08
+  },
+  "wheel_radius_m": 0.0508,
+  "wheel_width_m": 0.025,
+  "wheel_mass_kg": 0.12,
+  "wheel_axial_inertia_kg_m2": 0.00016,
+  "wheel_radial_inertia_kg_m2": 8.5e-05,
+  "reflected_inertia_kg_m2": 0.002,
+  "timestep_s": 0.002,
+  "control_period_s": 0.01,
+  "contact_time_s": 0.01,
+  "gravity_m_s2": 9.81,
+  "field_side_m": 3.6576,
+  "wall_height_m": 0.2,
+  "wall_thickness_m": 0.04,
+  "collision_friction": 0.4,
+  "nominal_voltage_v": 12.0,
+  "supply_voltage_v": 12.0,
+  "efficiency": 0.85,
+  "bearing_drag_nm_per_rad_s": 0.001,
+  "drive_friction": 0.9,
+  "roller_friction": 0.035,
+  "slip_speed_m_s": 0.12,
+  "roller_slip_speed_m_s": 0.06,
+  "rolling_resistance": 0.012,
+  "resistance_speed_m_s": 0.05,
+  "start_x_m": 0.0,
+  "start_y_m": 0.0,
+  "start_heading_deg": 0.0,
+  "drive_keys": [
+    "W",
+    "S",
+    "D",
+    "A",
+    "Q",
+    "E"
+  ],
+  "input_scale": 0.65,
+  "brake": true,
+  "name": "Ratchet claw fixture (synthetic six-wheel tank, not a real robot)",
+  "drivetrain_type": "tank",
+  "mass_kg": 6.0,
+  "width_m": 0.3,
+  "length_m": 0.36,
+  "height_m": 0.08,
+  "wheel_offset_z_m": 0.0,
+  "start_z_m": 0.06,
+  "free_speed_rpm": 600.0,
+  "stall_torque_nm": 0.35,
+  "max_torque_nm": 0.35,
+  "external_ratio": 1.333333,
+  "_note": "Exercises one-way-clutch (ratchet) drive, continuous hinges, 5.5 W motors and mechanism motors whose ports are not yet assigned (port null), on a six-wheel tank whose sides are gear trains.",
+  "wheels": [
+    {
+      "x_m": -0.14,
+      "y_m": 0.14,
+      "drive_angle_deg": 90.0
+    },
+    {
+      "x_m": -0.14,
+      "y_m": 0.0,
+      "drive_angle_deg": 90.0,
+      "coupled_to": 0
+    },
+    {
+      "x_m": -0.14,
+      "y_m": -0.14,
+      "drive_angle_deg": 90.0,
+      "coupled_to": 0
+    },
+    {
+      "x_m": 0.14,
+      "y_m": 0.14,
+      "drive_angle_deg": 90.0
+    },
+    {
+      "x_m": 0.14,
+      "y_m": 0.0,
+      "drive_angle_deg": 90.0,
+      "coupled_to": 3
+    },
+    {
+      "x_m": 0.14,
+      "y_m": -0.14,
+      "drive_angle_deg": 90.0,
+      "coupled_to": 3
+    }
+  ],
+  "motors": [
+    {
+      "name": "left1",
+      "port": 1,
+      "cartridge_rpm": 600,
+      "assignment": "wheel0"
+    },
+    {
+      "name": "left2",
+      "port": 2,
+      "cartridge_rpm": 600,
+      "assignment": "wheel0"
+    },
+    {
+      "name": "left3",
+      "port": 3,
+      "cartridge_rpm": 600,
+      "assignment": "wheel0"
+    },
+    {
+      "name": "right8",
+      "port": 8,
+      "cartridge_rpm": 600,
+      "assignment": "wheel3"
+    },
+    {
+      "name": "right9",
+      "port": 9,
+      "cartridge_rpm": 600,
+      "assignment": "wheel3"
+    },
+    {
+      "name": "right10",
+      "port": 10,
+      "cartridge_rpm": 600,
+      "assignment": "wheel3"
+    },
+    {
+      "name": "claw",
+      "port": null,
+      "cartridge_rpm": 200,
+      "power_w": 5.5,
+      "assignment": "jaw"
+    },
+    {
+      "name": "toggle",
+      "port": null,
+      "cartridge_rpm": 600,
+      "assignment": "toggle"
+    }
+  ],
+  "bodies": [
+    {
+      "name": "claw",
+      "joint": "hinge",
+      "axis": [
+        1,
+        0,
+        0
+      ],
+      "pivot_m": [
+        0,
+        0.2,
+        0.12
+      ],
+      "min": -20,
+      "max": 70,
+      "start": -20,
+      "mass_kg": 0.3,
+      "com_offset_m": [
+        0,
+        0.04,
+        0
+      ],
+      "inertia_size_m": [
+        0.08,
+        0.1,
+        0.06
+      ],
+      "command": "pivot",
+      "actuator": "pneumatic"
+    },
+    {
+      "name": "jaw",
+      "parent": "claw",
+      "joint": "hinge",
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "pivot_m": [
+        -0.02,
+        0.03,
+        0
+      ],
+      "min": 0,
+      "max": 35,
+      "start": 0,
+      "mass_kg": 0.12,
+      "com_offset_m": [
+        -0.02,
+        0.04,
+        0
+      ],
+      "inertia_size_m": [
+        0.04,
+        0.08,
+        0.03
+      ],
+      "command": "claw",
+      "motors": 1,
+      "cartridge_rpm": 200,
+      "motor_power_w": 5.5,
+      "output_per_motor_rev": 1.0
+    },
+    {
+      "name": "jaw_mirror",
+      "parent": "claw",
+      "joint": "hinge",
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "pivot_m": [
+        0.02,
+        0.03,
+        0
+      ],
+      "min": -35,
+      "max": 0,
+      "start": 0,
+      "mass_kg": 0.12,
+      "com_offset_m": [
+        0.02,
+        0.04,
+        0
+      ],
+      "inertia_size_m": [
+        0.04,
+        0.08,
+        0.03
+      ],
+      "linked_to": "jaw",
+      "link_ratio": -1.0
+    },
+    {
+      "name": "flex",
+      "parent": "jaw",
+      "joint": "hinge",
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "pivot_m": [
+        -0.04,
+        0.07,
+        0
+      ],
+      "min": -120,
+      "max": 120,
+      "start": 0,
+      "mass_kg": 0.03,
+      "inertia_size_m": [
+        0.04,
+        0.04,
+        0.03
+      ],
+      "continuous": true,
+      "hold": false,
+      "ratchet_from": "jaw",
+      "ratchet_direction": 1,
+      "output_per_motor_rev": 1.0
+    },
+    {
+      "name": "flex_mirror",
+      "parent": "jaw_mirror",
+      "joint": "hinge",
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "pivot_m": [
+        0.04,
+        0.07,
+        0
+      ],
+      "min": -120,
+      "max": 120,
+      "start": 0,
+      "mass_kg": 0.03,
+      "inertia_size_m": [
+        0.04,
+        0.04,
+        0.03
+      ],
+      "continuous": true,
+      "hold": false,
+      "linked_to": "flex",
+      "link_ratio": -1.0
+    },
+    {
+      "name": "toggle",
+      "joint": "hinge",
+      "axis": [
+        1,
+        0,
+        0
+      ],
+      "pivot_m": [
+        0,
+        -0.15,
+        0.2
+      ],
+      "min": -120,
+      "max": 120,
+      "start": 0,
+      "mass_kg": 0.1,
+      "com_offset_m": [
+        0,
+        0,
+        0.04
+      ],
+      "inertia_size_m": [
+        0.2,
+        0.03,
+        0.08
+      ],
+      "continuous": true,
+      "hold": false,
+      "command": "toggle",
+      "motors": 1,
+      "cartridge_rpm": 600,
+      "output_per_motor_rev": 0.25
+    }
+  ],
+  "controls": {
+    "device": "auto",
+    "field_centric": false,
+    "heading_hold": {
+      "enabled": false
+    },
+    "actions": [
+      {
+        "action": "claw",
+        "buttons": [
+          "l2"
+        ],
+        "value": 1
+      },
+      {
+        "action": "claw",
+        "buttons": [
+          "l1"
+        ],
+        "value": -1
+      },
+      {
+        "action": "pivot",
+        "buttons": [
+          "b"
+        ],
+        "toggle": true
+      },
+      {
+        "action": "toggle",
+        "buttons": [
+          "y"
+        ],
+        "value": 1
+      }
+    ]
+  }
+}
