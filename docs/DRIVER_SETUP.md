@@ -1,6 +1,6 @@
 # Driving 1516X on Override
 
-Run `./sim` from the repository, or double-click `run-1516X.command`. This builds and opens `robots/1516X/robot.json` with the articulated-v4 CAD pack. `./sim preview` is a static inspection mode; `./sim example` explicitly selects the example. Close an older simulator window, focus the new window, and press P if paused.
+Run `./sim` from the repository, or double-click `run-1516X.command`. When the private `robots/local/1516X-tank/robot.json` package exists, this opens the new six-wheel tank bot; otherwise it uses `robots/1516X/robot.json` with the articulated-v4 CAD pack. The controls below describe the older robot. The tank controls and current calibration limits are in `robots/local/1516X-tank/TANK_REVIEW.md`. `./sim preview` is a static inspection mode; `./sim example` explicitly selects the example. Close an older simulator window, focus the new window, and press P if paused.
 
 ## Controls
 

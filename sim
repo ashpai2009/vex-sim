@@ -1,7 +1,7 @@
 #!/bin/bash
 # The short way to run everything. From the repository directory:
 #
-#   ./sim              drive 1516X when its private CAD is present; otherwise open Studio
+#   ./sim              drive the local 1516X tank when present; otherwise use 1516X or Studio
 #   ./sim studio       add STEP or mated Onshape CAD and drive without editing source
 #   ./sim skills       driver skills against the clock
 #   ./sim example      the generic example robot instead
@@ -12,8 +12,8 @@
 #                      add --show-smoke to watch it in a window
 #   ./sim bench        repeated timed runs with spread
 #                      compare: ./sim bench --variant= --variant=--serial-physics
-#   ./sim hq           1516X with Retina resolution, multisampling and effects
-#   ./sim fast         1516X with fast lighting for lower render latency
+#   ./sim hq           selected robot with Retina resolution, multisampling and effects
+#   ./sim fast         selected robot with fast lighting for lower render latency
 #   ./sim audit DIR    capture five motor-driven lift/wrist poses
 #   ./sim auton FILE   drive a saved autonomous routine, then report each step
 #   ./sim auton-plugin PROFILE LIBRARY [LIMIT_S]
@@ -69,17 +69,26 @@ set -- ${args[@]+"${args[@]}"}
 mode="${1:-run}"
 shift || true
 if [[ "$mode" == --* ]]; then set -- "$mode" "$@"; mode=run; fi
-if [[ "$mode" == run && $# -eq 0 && ! -d robots/1516X/local-assets ]]; then mode=studio; fi
+# Keep a locally imported robot out of the tracked example profile. The new tank
+# package is intentionally private, so a fresh clone continues to use the old
+# 1516X package (when installed) or opens Robot Studio.
+robot=robots/1516X/robot.json
+if [[ -f robots/local/1516X-tank/robot.json ]]; then
+  robot=robots/local/1516X-tank/robot.json
+elif [[ "$mode" == run && $# -eq 0 && ! -d robots/1516X/local-assets ]]; then
+  mode=studio
+fi
 if [[ "$mode" == bundle ]]; then exec python3 tools/robot-package.py bundle "$@"; fi
 if [[ "$mode" == install ]]; then exec python3 tools/robot-package.py install "$@"; fi
 if [[ "$mode" == code-audit ]]; then exec python3 tools/audit-code-repo.py "$@"; fi
 if [[ "$mode" == save-auton ]]; then exec python3 tools/save-auton.py "$@"; fi
 
-# The tracked 1516X profile references a private CAD render pack. Tell someone
-# using a fresh clone what is missing before downloading or building anything.
+# The tracked 1516X profile references a private CAD render pack. A local tank
+# package supplies its own render pack, so only check the old profile's assets
+# when it is the selected default.
 case "$mode" in
   run|skills|hq|fast|smoke|audit|bench)
-    if [[ ! -d robots/1516X/local-assets ]]; then
+    if [[ "$robot" == robots/1516X/robot.json && ! -d robots/1516X/local-assets ]]; then
       echo '1516X CAD render assets are missing from this checkout.' >&2
       echo 'Run ./sim example to try the simulator, or see docs/CAD_IMPORT.md to add your own CAD.' >&2
       exit 1
@@ -106,7 +115,6 @@ if [[ ! -f "$bridge" || src/pros_bridge.cpp -nt "$bridge" || include/vexsim/pros
   ./tools/build-auton-plugin.sh "$bridge" src/pros_bridge.cpp >/dev/null
 fi
 
-robot=robots/1516X/robot.json
 case "$mode" in
   auton)
     routine="${1:-routines/skills-opener.json}"
@@ -170,7 +178,7 @@ case "$mode" in
   skills)  exec ./build/vex-sim "$robot" --skills "$@" ;;
   hq)      exec ./build/vex-sim "$robot" --high-quality "$@" ;;
   fast)    exec ./build/vex-sim "$robot" --fast-lighting "$@" ;;
-  score-route) exec ./build/vex-sim-headless "$robot" score-route 36 "$@" ;;
+  score-route) exec ./build/vex-sim-headless robots/1516X/robot.json score-route 36 "$@" ;;
   smoke)   exec ./build/vex-sim "$robot" --smoke "$@" ;;
   example) exec ./build/vex-sim robots/example/robot.json "$@" ;;
   audit)   exec ./build/vex-sim "$robot" --audit-poses "$@" ;;

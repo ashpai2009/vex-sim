@@ -9,7 +9,7 @@ Native C++20/MuJoCo practice simulator with the 1516X STEP robot, a following th
 From this repository:
 
 ```sh
-./sim                 # drive 1516X here; a fresh clone opens Robot Studio
+./sim                 # drive the local 1516X tank when present; a fresh clone opens Robot Studio
 ./sim studio          # add a STEP file or mated Onshape robot and drive it
 ./sim skills          # 60 s practice with the Override v2.0 RSC4 field inventory
 ./sim hq              # full Retina rendering and lighting effects
@@ -24,7 +24,7 @@ From this repository:
 ./sim bench --runs 3 --variant= --variant=--overlap-render
 ```
 
-Double-click `run-1516X.command` for the same default launch. Close an older simulator window first. On the ready screen, choose **Free Practice**, **Skills**, or **Auton Simulator** with the on-screen buttons or keys 1–3. Then select a field quadrant, click a point along either highlighted wall, aim the robot from the top-view map, and start. The robot's projected footprint stays inside its quadrant while touching the selected wall. A selected start may touch a Pin, Cup or Toggle; that specific object stays undisturbed until the robot clears it, while Goals, Loaders and other fixed structures still block the start. Override Skills permits only the red-station quadrant and rebuilds the field with its actual inventory. Auton Simulator carries the selected pose into the built-in routine editor, or runs a compiled desktop code plug-in when `--auton-plugin=LIBRARY` is supplied. The physics clock stays at zero until a drive or routine starts. Esc backs up one setup step; P/Space pauses and Enter/A resumes. Private CAD assets must exist locally: the active profile is `robots/1516X/robot.json`, using `local-assets/articulated-v4`. A fresh clone does not contain private STEP files or generated meshes. It opens Robot Studio by default; `./sim example` drives the included robot and `./sim test` checks physics without private CAD.
+Double-click `run-1516X.command` for the same default launch. Close an older simulator window first. On the ready screen, choose **Free Practice**, **Skills**, or **Auton Simulator** with the on-screen buttons or keys 1–3. Then select a field quadrant, click a point along either highlighted wall, aim the robot from the top-view map, and start. The robot's projected footprint stays inside its quadrant while touching the selected wall. A selected start may touch a Pin, Cup or Toggle; that specific object stays undisturbed until the robot clears it, while Goals, Loaders and other fixed structures still block the start. Override Skills permits only the red-station quadrant and rebuilds the field with its actual inventory. Auton Simulator carries the selected pose into the built-in routine editor, or runs a compiled desktop code plug-in when `--auton-plugin=LIBRARY` is supplied. The physics clock stays at zero until a drive or routine starts. Esc backs up one setup step; P/Space pauses and Enter/A resumes. Private CAD assets must exist locally. If `robots/local/1516X-tank/robot.json` exists, `./sim`, `./sim skills`, `./sim hq`, and `./sim fast` use the new tank bot. Otherwise the launcher uses `robots/1516X/robot.json` with `local-assets/articulated-v4`. A fresh clone has neither private CAD pack and opens Robot Studio by default; `./sim example` drives the included robot and `./sim test` checks physics without private CAD.
 
 ## Add your own robot without editing the simulator
 
