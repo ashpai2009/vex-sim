@@ -516,12 +516,14 @@ int main(int argc, char** argv) {
       std::map<std::string,int> on_field, reserves;
       std::map<std::string,int> colours;
       int free_joints = 0, missing = 0;
-      for (int j = 0; j < m->njnt; ++j) if (m->jnt_type[j] == mjJNT_FREE) ++free_joints;
       for (size_t i = 0; i < config.field.pieces.size(); ++i) {
         const auto& piece = config.field.pieces[i];
         (piece.match_load ? reserves : on_field)[piece.type]++;
         if (piece.type == "pin") colours[piece.bottom_color+"/"+piece.top_color]++;
-        if (body_of("piece"+std::to_string(i)) < 0) ++missing;
+        const int body = body_of("piece"+std::to_string(i));
+        if (body < 0) { ++missing; continue; }
+        for (int j = m->body_jntadr[body]; j < m->body_jntadr[body] + m->body_jntnum[body]; ++j)
+          if (m->jnt_type[j] == mjJNT_FREE) ++free_joints;
       }
       for (const auto& [type, count] : on_field)
         std::cout << "  on field  " << type << "  " << count << "\n";
@@ -530,10 +532,10 @@ int main(int argc, char** argv) {
       for (const auto& [pattern, count] : colours)
         std::cout << "  Pin halves " << pattern << "  " << count << "\n";
       std::cout << "  total " << config.field.pieces.size() << " pieces, " << free_joints
-                << " free joints in the model, " << missing << " pieces with no body\n";
+                << " piece free joints in the model, " << missing << " pieces with no body\n";
       if (missing) problems.push_back(std::to_string(missing)+" piece(s) have no compiled body");
       if (free_joints != static_cast<int>(config.field.pieces.size()))
-        problems.push_back("the model has "+std::to_string(free_joints)+" free joints for "
+        problems.push_back("the model has "+std::to_string(free_joints)+" piece free joints for "
           +std::to_string(config.field.pieces.size())+" pieces, so the layout and the model disagree");
 
       // 180-degree rotational symmetry, which is how a VRC field is laid out.
