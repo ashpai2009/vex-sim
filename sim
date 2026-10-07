@@ -74,7 +74,16 @@ if [[ "$mode" == --* ]]; then set -- "$mode" "$@"; mode=run; fi
 # 1516X package (when installed) or opens Robot Studio.
 robot=robots/1516X/robot.json
 if [[ -f robots/local/1516X-tank/robot.json ]]; then
-  robot=robots/local/1516X-tank/robot.json
+  case "$mode" in
+    run|skills|hq|fast|smoke|audit|bench|auton)
+      # Keep robot.json untouched for build_tank.py to regenerate. Never open
+      # an empty field if attaching the bundled Override field fails.
+      if ! robot=$(python3 tools/attach-field.py robots/local/1516X-tank/robot.json); then
+        echo 'Could not attach the Override field to the local tank profile.' >&2
+        exit 1
+      fi
+      ;;
+  esac
 elif [[ "$mode" == run && $# -eq 0 && ! -d robots/1516X/local-assets ]]; then
   mode=studio
 fi
