@@ -635,13 +635,17 @@ def bindings_for(controls, motor_name):
             if binding['motor'] == motor_name]
 
 
-def fitted_boxes(boxes, limit):
+def fitted_boxes(boxes, limit, grid_m=.06):
     """At most `limit` axis-aligned boxes covering the given ones, merging whichever
-    pair adds the least empty volume. Parts are first pooled on a 6 cm grid, so a
-    frame of hundreds of screws and channels is tractable in plain Python."""
+    pair adds the least empty volume. Parts are first pooled on `grid_m` cells,
+    so a frame of hundreds of screws and channels is tractable in plain Python.
+    Use smaller cells for contact-critical moving parts to avoid colliders that
+    bridge empty space between nearby CAD components."""
+    if grid_m <= 0:
+        raise ValueError('collision fitting grid_m must be positive')
     pooled = {}
     for low, high in boxes:
-        key = tuple(int(((low[a] + high[a]) / 2) // .06) for a in range(3))
+        key = tuple(int(((low[a] + high[a]) / 2) // grid_m) for a in range(3))
         if key in pooled:
             a, b = pooled[key]
             pooled[key] = ([min(a[i], low[i]) for i in range(3)], [max(b[i], high[i]) for i in range(3)])

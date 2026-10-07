@@ -35,6 +35,18 @@ def check(condition, why):
     return condition
 
 
+# Contact-critical CAD parts need a fine fitting grid. The default coarse grid
+# pools these neighboring rails into one box across the empty claw gap.
+separate_parts = [([0, 0, 0], [.005, .005, .005]),
+                  ([.035, 0, 0], [.04, .005, .005])]
+coarse = SETUP.fitted_boxes(separate_parts, 2)
+fine = SETUP.fitted_boxes(separate_parts, 2, grid_m=.02)
+check(len(coarse) == 1 and len(fine) == 2,
+      'fine collision fitting keeps nearby CAD parts separate')
+check(all(not (low[0] < .02 < high[0]) for low, high in fine),
+      'fine collision fitting leaves the physical gap free')
+
+
 PROGRAM = '''
 pros::MotorGroup leftDrive({-1, 2}, pros::MotorGears::blue);
 pros::MotorGroup rightDrive({3, -4}, pros::MotorGears::blue);
