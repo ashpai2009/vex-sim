@@ -60,6 +60,7 @@ int main(int argc,char** argv){
       require(std::abs(reset.target()[0]-away.x_m)<1e-12,"the first aim after recentring snaps to the robot");
     }
     CameraConfig settings;
+    require(!settings.avoid_obstructions,"follow view must not zoom in at a wall by default");
     ChaseCamera chase(settings);State robot;robot.z_m=.11;chase.recenter(robot);
     auto frame=[&]{auto view=chase.view();mjv_updateScene(sim.model(),sim.render_data(),&options,nullptr,&view,mjCAT_ALL,&scene.value);};
     frame();const auto* eye=scene.value.camera[0].pos;const auto* forward=scene.value.camera[0].forward;
@@ -81,12 +82,15 @@ int main(int argc,char** argv){
     require(std::abs(std::remainder(chase.view().azimuth-robot.heading_rad*180/pi-90,360))<1e-8,"recenter clears orbit yaw offset");
     chase.zoom(-100);require(chase.view().distance>.0,"existing view remains valid before update");
     chase.update(robot,.1);require(chase.view().distance>=.4,"zoom has near bound");
+    chase.reset_framing(robot);
+    require(std::abs(chase.view().distance-settings.distance_m)<1e-12,
+            "new practice session restores the profile camera distance");
     // Obstruction response: driven into the corner with the camera looking out
     // through the perimeter, the eye has to come in rather than sit outside the
     // field. Opting out has to restore the resting distance exactly.
     {
       const double side=sim.config().field_side_m/2;
-      CameraConfig near_wall;State cornered;
+      CameraConfig near_wall;near_wall.avoid_obstructions=true;State cornered;
       cornered.x_m=side-.15;cornered.y_m=side-.15;cornered.heading_rad=radians(45);
       ChaseCamera avoiding(near_wall);avoiding.recenter(cornered);
       avoiding.avoid_obstructions(sim.model(),sim.render_data());

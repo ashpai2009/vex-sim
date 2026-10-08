@@ -336,7 +336,7 @@ struct App {
   }
   void begin_driving(){
     ready_screen=false;paused=false;accumulator=0;driver.reset(sim.state());
-    view=View::Follow;third_person=true;chase.recenter(sim.state());camera=chase.view();
+    view=View::Follow;third_person=true;chase.reset_framing(sim.state());camera=chase.view();
   }
   void choose_mode(SessionMode mode){
     if(mode==SessionMode::Skills&&!sim.config().has_field){
@@ -1396,7 +1396,14 @@ int main(int argc,char** argv){
                    <<sim.config().field.pieces.size()<<" scoring objects\n";
         }
       }
-      if(a.mode_start_pending){a.mode_start_pending=false;a.confirm_start();}
+      if(a.mode_start_pending){
+        a.mode_start_pending=false;a.confirm_start();
+        if(smoke_menu&&a.session_mode==App::SessionMode::Practice&&!a.ready_screen){
+          if(a.view!=App::View::Follow||!a.third_person||
+             std::abs(a.camera.distance-sim.config().camera.distance_m)>1e-9)
+            throw std::runtime_error("Free Practice did not restore its follow camera framing");
+        }
+      }
       a.poll_saved();
       if(a.reset_requested){sim.reset();a.reset_requested=false;a.accumulator=0;a.lag_s=0;a.chase.recenter(sim.state());a.driver.reset(sim.state());}
       // Driver shaping runs on render time, like a 20 ms V5 opcontrol loop does.

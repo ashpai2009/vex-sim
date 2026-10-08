@@ -52,9 +52,15 @@ class DriverStationCamera {
 // Camera motion only affects rendering, never the simulation clock or physics.
 class ChaseCamera {
  public:
-  explicit ChaseCamera(CameraConfig settings) : settings_(settings) {}
+  explicit ChaseCamera(CameraConfig settings) : defaults_(settings), settings_(settings) {}
   void recenter(const State& robot) {
     yaw_offset_deg_=0; initialized_=false; update(robot,0);
+  }
+  // A new practice session starts from the profile framing even if the driver
+  // zoomed or orbited in a previous session.
+  void reset_framing(const State& robot) {
+    settings_=defaults_;distance_=settings_.distance_m;obstructed_=false;
+    recenter(robot);
   }
   void orbit(double dx, double dy) {
     yaw_offset_deg_=std::remainder(yaw_offset_deg_-dx*.3,360.0);
@@ -106,6 +112,7 @@ class ChaseCamera {
   bool obstructed() const { return obstructed_; }
  private:
   bool obstructed_{};
+  const CameraConfig defaults_;
   CameraConfig settings_;
   double distance_{settings_.distance_m};
   mjvCamera camera_{};

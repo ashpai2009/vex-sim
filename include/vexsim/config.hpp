@@ -18,11 +18,9 @@ struct WheelConfig {
 struct CameraConfig {
   double distance_m{1.15}, elevation_deg{-20}, target_height_m{0.07};
   double lookahead_m{0.12}, smoothing_s{0.08};
-  // Pull the chase eye in when a wall or a mechanism would come between it and
-  // the robot, instead of letting the view pass through the obstruction. The
-  // eye never comes closer than min_distance_m, so it degrades to a tight
-  // third-person shot rather than snapping inside the chassis.
-  bool avoid_obstructions{true};
+  // Obstruction avoidance is opt-in. Pulling the eye toward a robot that starts
+  // against a field wall makes Free Practice open as an unusable close-up.
+  bool avoid_obstructions{false};
   double min_distance_m{0.45}, clearance_m{0.08};
 };
 struct MotorConfig {
