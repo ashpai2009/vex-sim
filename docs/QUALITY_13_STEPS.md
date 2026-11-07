@@ -1,0 +1,142 @@
+# Quality plan: 13 steps
+
+Prioritized checklist for moving the simulator from "runs and looks plausible"
+to "matches a real robot". Each step lists its status, the evidence behind that
+status, the acceptance test that would close it, and the real measurements
+still missing. Status words:
+
+- **not started** — no dedicated work or evidence yet.
+- **partial** — model behavior exists and has internal regressions, but no
+  real-robot comparison.
+- **instrumented, awaiting real runs** — recording and comparison tooling
+  exists and has a simulator baseline; it cannot pass until the team records
+  real data.
+- **validated** — held-out real runs pass agreed tolerances. Nothing is here yet.
+
+A simulator test passing is evidence about the model, never about the real
+robot. Tolerances below are proposals until the team agrees them.
+
+Work is in order; only Step 1 is being worked now.
+
+## 1. Measure and validate real-world driver feel
+
+- **Status:** not started.
+- **Evidence:** —
+- **Acceptance test:** held-out real runs of the six-wheel tank (straight starts
+  at 25/50/75/100%, steady speed, reverse, point turns, arcs, coast, brake, lift
+  down and raised) compared with the simulator by a repeatable tool, within
+  agreed tolerances on acceleration, speed, distance, heading, stopping distance
+  and error over time.
+- **Remaining measurements:** all real runs.
+
+## 2. Verify the tank's hardware profile
+
+- **Status:** partial. `robots/local/1516X-tank/robot.json` is CAD-derived;
+  mass is a 5.5 kg placeholder, drive motor identity conflicts between CAD
+  (4×11 W + 2×5.5 W) and the team's statement (6×11 W blue), forward end and
+  port order are unconfirmed (`TANK_REVIEW.md`).
+- **Acceptance test:** every `provisional` entry in the tank profile either
+  replaced by a recorded measurement (with date, instrument, uncertainty) or
+  explicitly accepted by the team.
+- **Remaining measurements:** total mass with battery, drive motor count and
+  cartridge per port, port order and reversal, gear train teeth, wheel rolling
+  radius under load, track width, COM (lift down/raised).
+
+## 3. Calibrate motor response, acceleration, braking and steering
+
+- **Status:** not started. Motors use the linear V5 law with `standard`
+  physics constants; nothing fitted.
+- **Acceptance test:** fitted on Step 1 fit runs only; held-out Step 1 runs
+  pass tolerances.
+- **Remaining measurements:** Step 1 data (voltage/current/RPM traces), battery
+  voltage per run.
+
+## 4. Calibrate wheel–tile grip, omni slip, turning scrub and wall pressure
+
+- **Status:** not started. Friction and omni roller constants are shared
+  estimates; standard physics showed the HoloLib pose moved under 0.5 in/3° for
+  large friction changes, which says the routine is insensitive, not that the
+  values are right.
+- **Acceptance test:** pull-force and turn-scrub measurements reproduced; held-out
+  point turns and arcs within tolerance; wall push force within tolerance.
+- **Remaining measurements:** spring-scale pull with wheels locked and free, point
+  turn current at steady yaw rate, wall-push current/force.
+
+## 5. Validate impacts, wheel lift and freedom from artificial launching
+
+- **Status:** partial. Toggle wall regression bounds chassis rise to 40 mm and
+  planar speed to 1.5 m/s; peak tilt/height are printed by `controller` mode.
+- **Acceptance test:** video of real wall hits, Goal bumps and piece pile
+  crossings at known speeds; simulator tilt, rise and rebound within tolerance;
+  no step-to-step energy gain in any contact scenario.
+- **Remaining measurements:** high-frame-rate video of impacts with known speed.
+
+## 6. Make the imported tank claw reliably handle Pins, Cups and nested pairs
+
+- **Status:** partial. Tank claw, jaws, ratchet and pivot move through profile
+  bindings (`tests/claw_ratchet_tests.cpp`); pick-up, carry, release and score
+  success rates on the tank are not measured.
+- **Acceptance test:** scripted trials of pick-up/carry/release/score for Pin,
+  Cup and nested pair, each from several approaches, with a success-rate gate;
+  then comparison with real trial success rates.
+- **Remaining measurements:** real success rates, flex wheel compression and
+  pull-out force, jaw travel.
+
+## 7. Validate lift cascade, 42-inch claw height, carriage clearance and pneumatics
+
+- **Status:** partial. Lift travel and hold exist; 42 in claw height, spool
+  diameter, third-slider drive and piston force are unconfirmed.
+- **Acceptance test:** measured lift endpoints, loaded speed and piston stroke
+  time reproduced; carriage clears chassis through full travel.
+- **Remaining measurements:** lift height at each stage endpoint, spool diameter,
+  loaded raise time, piston stroke time and pressure.
+
+## 8. Calibrate Pin/Cup tipping, rolling, bouncing, nesting, stacking and release
+
+- **Status:** partial. Modeled tip angle, nesting depths and stack heights have
+  regressions; masses and friction are estimates (`MEASUREMENT_PROTOCOL.md`).
+- **Acceptance test:** tilt-board, drop, roll and nesting measurements reproduced.
+- **Remaining measurements:** see "Pins, Cups, stacks and loaders" in
+  `MEASUREMENT_PROTOCOL.md`.
+
+## 9. Audit collision shapes so visible contact matches physical contact
+
+- **Status:** partial. Render meshes and collision proxies are separate; finer
+  fitting exists for contact-critical parts; no complete audit of the tank.
+- **Acceptance test:** per-body report of proxy-versus-mesh gap at every contact
+  surface used in Steps 5–8, all within an agreed margin.
+- **Remaining measurements:** none real; this is a model audit.
+
+## 10. Make text-based autonomous code practical inside the UI
+
+- **Status:** partial. Saved Autons build per file with cached rebuilds and show
+  first compiler errors; there is no in-UI editor or run trace view.
+- **Acceptance test:** edit, build, see errors at file:line, run and inspect an
+  execution trace without leaving the window.
+- **Remaining measurements:** none real.
+
+## 11. Prove compatibility with configured LemLib, EZ-Template, JAR and RW projects
+
+- **Status:** partial. HoloLib runs unchanged; JAR `drive_test()` ran 6 cm off;
+  RW configured `exampleAuton` not yet rerun after the `pre_auton` fix; LemLib
+  and EZ-Template untried.
+- **Acceptance test:** each configured project's original autonomous runs
+  end-to-end against a matching profile with no source edits.
+- **Remaining measurements:** for accuracy (not compatibility), real-robot runs
+  of the same routines.
+
+## 12. Improve UI clarity, camera framing, visual quality and measured latency/FPS
+
+- **Status:** partial. Offscreen frame-time samples exist; visible-window FPS and
+  controller-to-photon latency are unmeasured.
+- **Acceptance test:** measured visible-window FPS and input-to-display latency
+  on the target Mac within agreed budgets; physics clock unchanged at 500 Hz.
+- **Remaining measurements:** high-speed video latency test.
+
+## 13. Complete official rules and prove another team can import without engine edits
+
+- **Status:** partial. Override field and scoring exist; another team has not
+  imported CAD, mates, controls and code end-to-end.
+- **Acceptance test:** an outside team imports and drives its robot and runs its
+  code with no edits to `src/`, `apps/` or `include/`.
+- **Remaining measurements:** a second team's trial.
