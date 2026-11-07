@@ -1,0 +1,9 @@
+# drive-trace fixture: a direct-voltage start, then each stop mode, on the
+# tracked six-wheel tank test profile. Simulator behaviour, not measured data.
+start 0 -1.2 0
+0.2  left=0 right=0 label=settle
+1.2  left=50 right=50 label=drive
+2.2  left=0 right=0 stop=coast label=coast
+2.4  left=0 right=0 stop=brake label=settle
+3.4  left=-50 right=-50 label=reverse
+4.4  left=0 right=0 stop=brake label=brake

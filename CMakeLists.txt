@@ -192,6 +192,9 @@ if(BUILD_TESTING)
     # This starts a native team-code child plus a headless simulator; concurrent
     # compiler stress can starve the protocol and create a false route failure.
     set_tests_properties(vexcode-compat PROPERTIES RUN_SERIAL TRUE)
+    add_test(NAME driver-eval COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/driver_eval_tests.py"
+             "$<TARGET_FILE:vex-sim-headless>")
     add_test(NAME import-failures COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_failure_tests.py")
     # The Onshape path: mates, relations and a program in, a driven robot out, with

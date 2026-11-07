@@ -19,7 +19,13 @@ namespace {
 //   UNTIL_S [left_x=N] [left_y=N] [right_x=N] [right_y=N] [buttons=r1,l2,...] [connected=0|1]
 // Each segment holds its controller state until UNTIL_S (simulated seconds);
 // unspecified fields are neutral and connected defaults to 1. # starts a comment.
-struct ControllerSegment { double until_s{}; vexsim_controller_input input{}; std::string text; };
+// drive-trace scripts may also set left=PCT right=PCT (direct drive-side voltage,
+// -100..100, bypassing the stick curve as a test program's move_voltage does),
+// stop=coast|brake for those direct segments, and label=NAME for the trace.
+struct ControllerSegment {
+  double until_s{}; vexsim_controller_input input{}; std::string text, label;
+  bool direct{}; double left{}, right{}; vexsim::Command::Stop stop{vexsim::Command::Stop::Default};
+};
 std::vector<ControllerSegment> load_controller_script(const std::string& path) {
   std::ifstream file(path);
   if (!file) throw std::runtime_error("cannot read controller script " + path);
@@ -44,6 +50,17 @@ std::vector<ControllerSegment> load_controller_script(const std::string& path) {
       const std::string key = word.substr(0, equals), value = word.substr(equals + 1);
       segment.text += (segment.text.empty() ? "" : " ") + word;
       if (key == "connected") segment.input.connected = value == "1" || value == "true";
+      else if (key == "label") segment.label = value;
+      else if (key == "left" || key == "right") {
+        const double percent = std::stod(value);
+        if (!std::isfinite(percent) || std::abs(percent) > 100) throw std::runtime_error(where + key + " must be in -100..100");
+        segment.direct = true;
+        (key == "left" ? segment.left : segment.right) = percent / 100;
+      } else if (key == "stop") {
+        if (value == "coast") segment.stop = vexsim::Command::Stop::Coast;
+        else if (value == "brake") segment.stop = vexsim::Command::Stop::Brake;
+        else throw std::runtime_error(where + "stop must be coast or brake");
+      }
       else if (key == "buttons") {
         std::istringstream list(value);
         for (std::string button; std::getline(list, button, ',');) {
@@ -59,16 +76,29 @@ std::vector<ControllerSegment> load_controller_script(const std::string& path) {
         segment.input.analog[found - axes.begin()] = count;
       }
     }
+    if (segment.stop != vexsim::Command::Stop::Default && !segment.direct)
+      throw std::runtime_error(where + "stop= needs direct left=/right= drive (use left=0 right=0 for a stop)");
     if (segment.text.empty()) segment.text = "neutral";
     script.push_back(segment);
   }
   if (script.empty()) throw std::runtime_error(path + " has no controller segments");
   return script;
 }
+void require_sticks_only(const std::vector<ControllerSegment>& script) {
+  for (const auto& segment : script) if (segment.direct)
+    throw std::runtime_error("left=/right= direct drive is only for drive-trace; this mode reads sticks");
+}
+// Modeled current, the same law as the PROS facade's get_current_draw: the
+// linear motor's load fraction of its 2.5 A stall current, zero when coasting
+// with open windings. It is a model output, never a measurement.
+double modeled_current_a(const vexsim::Config& c, double voltage_v, double motor_rpm, bool coasting) {
+  if (coasting && std::abs(voltage_v) < 1e-12) return 0;
+  return 2.5 * std::min(1.0, std::abs(voltage_v / c.supply_voltage_v - motor_rpm / c.free_speed_rpm));
+}
 }
 int main(int argc, char** argv) {
   try {
-    if (argc < 2 || argc > 5) throw std::runtime_error("Usage: vex-sim-headless PROFILE [forward|strafe|turn|coast|brake|idle|lift|claw|intake|mechanisms|visual-poses|pickup|mechanics-cycle|route|score-route|field-audit|auton|auton-plugin|driver-plugin] [seconds|routine.json|plugin.dylib] [output.csv|limit_s|controller-script]");
+    if (argc < 2 || argc > 5) throw std::runtime_error("Usage: vex-sim-headless PROFILE [forward|strafe|turn|coast|brake|idle|lift|claw|intake|mechanisms|visual-poses|pickup|mechanics-cycle|route|score-route|field-audit|auton|auton-plugin|driver-plugin|controller|drive-trace] [seconds|routine.json|plugin.dylib] [output.csv|limit_s|controller-script]");
     const std::string mode = argc > 2 ? argv[2] : "forward";
     // Physical scenarios omit private render assets. The visual-poses audit
     // explicitly loads them and inspects MuJoCo's prepared scene without GLFW.
@@ -131,7 +161,7 @@ int main(int argc, char** argv) {
       return 0;
     }
     const double seconds = (argc > 3 && mode != "field-audit" && mode != "auton" && mode != "auton-plugin" &&
-                            mode != "driver-plugin" && mode != "controller") ? std::stod(argv[3]) : 2;
+                            mode != "driver-plugin" && mode != "controller" && mode != "drive-trace") ? std::stod(argv[3]) : 2;
     if (!std::isfinite(seconds) || seconds <= 0 || seconds > 3600) throw std::runtime_error("seconds must be in (0, 3600]");
     vexsim::Command command{};
     const bool cycle=mode=="mechanics-cycle";
@@ -157,6 +187,11 @@ int main(int argc, char** argv) {
     // pose and every imported joint at the end of each script segment:
     //   vex-sim-headless PROFILE controller SCRIPT
     const bool controller = mode == "controller";
+    // drive-trace: the same scripted Controller, plus direct drive-side voltage
+    // segments, recorded at the control rate in the driver-trace format that
+    // tools/driver-eval.py compares with a real robot (docs/DRIVER_EVALUATION.md):
+    //   vex-sim-headless PROFILE drive-trace SCRIPT OUT.csv
+    const bool drive_trace = mode == "drive-trace";
     // The Skills preset is a different layout, so it needs auditing separately:
     //   field-audit           the practice preset the profile ships with
     //   field-audit skills    the same audit after the Skills transform
@@ -167,7 +202,7 @@ int main(int argc, char** argv) {
     else if (mode == "lift") command.lift = 1;
     else if (mode == "claw") command.claw = 1;
     else if (mode == "intake") command.intake = 1;
-    else if (mode != "idle" && mode != "mechanisms" && !pickup && !route && !score_route && !audit && !auton && !auton_plugin && !driver_plugin && !controller) throw std::runtime_error("Unknown test mode: " + mode);
+    else if (mode != "idle" && mode != "mechanisms" && !pickup && !route && !score_route && !audit && !auton && !auton_plugin && !driver_plugin && !controller && !drive_trace) throw std::runtime_error("Unknown test mode: " + mode);
     if ((mode == "lift" || mode == "claw" || pickup || route || score_route) && !config.lift.enabled)
       throw std::runtime_error("this profile has no mechanisms; add a mechanisms block first");
     if(config.has_field){
@@ -186,9 +221,145 @@ int main(int argc, char** argv) {
     // a ratio out by a decade, an axis through the wrong hole, a proxy wedged in the
     // chassis -- and this is the only check that tells those apart from a working
     // import, because it asks the physics rather than the JSON.
+    if (drive_trace) {
+      if (argc < 5) throw std::runtime_error("drive-trace needs a script and an output CSV");
+      if (config.drivetrain_type != "tank") throw std::runtime_error("drive-trace records left/right drive sides, so it needs a tank profile");
+      const auto script = load_controller_script(argv[3]);
+      vexsim::Simulation sim(config);
+      const auto& c = sim.config();
+      // A `start X_M Y_M HEADING_DEG` line places the robot first, so a long run
+      // can begin at the perimeter instead of the profile's start pose. Other
+      // modes skip it, because it does not begin with a time.
+      {
+        std::ifstream file(argv[3]);
+        for (std::string line; std::getline(file, line);) {
+          std::istringstream words(line.substr(0, line.find('#')));
+          std::string word;
+          double x, y, heading;
+          if (!(words >> word) || word != "start") continue;
+          if (!(words >> x >> y >> heading)) throw std::runtime_error(std::string(argv[3]) + ": start needs X_M Y_M HEADING_DEG");
+          sim.place_robot(x, y, heading);
+        }
+      }
+      vexsim::DriverInput driver(c);
+      driver.reset(sim.state());
+      // One representative powered wheel per side; +1 where its positive spin drives
+      // forward, so every side column reads positive when the robot moves forward.
+      int side_wheel[2]{-1, -1};
+      double side_sign[2]{1, 1};
+      for (size_t i = 0; i < c.wheels.size(); ++i) {
+        const int side = c.wheels[i].x_m < 0 ? 0 : 1;
+        if (side_wheel[side] < 0 && c.wheel_motors[i] > 0) {
+          side_wheel[side] = static_cast<int>(i);
+          side_sign[side] = std::sin(c.wheels[i].drive_angle_deg * vexsim::pi / 180) < 0 ? -1 : 1;
+        }
+      }
+      if (side_wheel[0] < 0 || side_wheel[1] < 0) throw std::runtime_error("drive-trace needs a powered wheel on each side");
+      // Drive motors with ports get their own columns, as a real log has per port.
+      std::vector<size_t> drive_motor;
+      std::vector<int> drive_motor_side;
+      for (size_t m = 0; m < c.motors.size(); ++m) {
+        const auto& a = c.motors[m].assignment;
+        if (c.motors[m].port <= 0 || a.rfind("wheel", 0) != 0) continue;
+        const int wheel = std::stoi(a.substr(5));
+        drive_motor.push_back(m);
+        drive_motor_side.push_back(c.wheels.at(wheel).x_m < 0 ? 0 : 1);
+      }
+      std::ofstream out(argv[4]);
+      if (!out) throw std::runtime_error("Could not open trace output");
+      out << "# vexsim-driver-trace/1 source=sim profile=" << argv[1] << " script=" << argv[3]
+          << " physics=" << (c.physics.empty() ? "detailed" : c.physics) << " mass_kg=" << c.mass_kg
+          << " supply_v=" << c.supply_voltage_v << " control_hz=" << 1 / (c.control_ticks() * c.timestep_s) << "\n";
+      out << "time_s,segment,stick_left_y,stick_right_x,cmd_left,cmd_right,stop"
+          << ",left_voltage_v,right_voltage_v,left_current_a,right_current_a,left_rpm,right_rpm"
+          << ",left_encoder_deg,right_encoder_deg,imu_rotation_deg,imu_yaw_rate_deg_s"
+          << ",x_m,y_m,heading_deg,lift_m,battery_v";
+      for (size_t m : drive_motor) for (const char* f : {"voltage_v", "current_a", "rpm", "encoder_deg"})
+        out << ",m" << c.motors[m].port << '_' << f;
+      out << "\n" << std::setprecision(9);
+      const int ticks = c.control_ticks();
+      const double dt = ticks * c.timestep_s;
+      static const std::array<const char*, 12> names{"l1","l2","r1","r2","y","b","x","a","up","down","left","right"};
+      const auto lift_position = [](const vexsim::State& s) {
+        for (const auto& joint : s.joints) if (joint.name.find("lift") != std::string::npos) return joint.position;
+        return s.mechanisms.lift_height_m;
+      };
+      // The heading is unwrapped so a full point turn reads 360, not a jump to -180.
+      double heading_deg = sim.state().heading_rad * 180 / vexsim::pi, previous_rad = sim.state().heading_rad;
+      double peak_tilt = 0;
+      const auto write = [&](const ControllerSegment& segment, const vexsim::Command& command) {
+        const auto s = sim.state();
+        double delta = s.heading_rad - previous_rad;
+        while (delta > vexsim::pi) delta -= 2 * vexsim::pi;
+        while (delta < -vexsim::pi) delta += 2 * vexsim::pi;
+        heading_deg += delta * 180 / vexsim::pi;
+        previous_rad = s.heading_rad;
+        const bool coasting = command.wheel_stop.empty() ? !c.brake : command.wheel_stop[0] == vexsim::Command::Stop::Coast;
+        double v[2], rpm[2], cmd[2];
+        for (int side = 0; side < 2; ++side) {
+          const auto& w = s.wheels[side_wheel[side]];
+          v[side] = w.voltage_v * side_sign[side];
+          rpm[side] = w.encoder_rpm * side_sign[side];
+          cmd[side] = v[side] / c.supply_voltage_v;
+        }
+        out << s.time_s << ',' << (segment.label.empty() ? "-" : segment.label) << ','
+            << segment.input.analog[1] << ',' << segment.input.analog[2] << ',' << cmd[0] << ',' << cmd[1] << ','
+            << (command.wheel_stop.empty() ? (c.brake ? "brake" : "coast") : coasting ? "coast" : "brake")
+            << ',' << v[0] << ',' << v[1] << ',' << modeled_current_a(c, v[0], rpm[0], coasting) << ','
+            << modeled_current_a(c, v[1], rpm[1], coasting) << ',' << rpm[0] << ',' << rpm[1] << ','
+            << s.wheels[side_wheel[0]].encoder_deg * side_sign[0] << ',' << s.wheels[side_wheel[1]].encoder_deg * side_sign[1]
+            << ',' << s.imu.rotation_deg << ',' << s.imu.yaw_rate_deg_s << ',' << s.x_m << ',' << s.y_m << ','
+            << heading_deg << ',' << lift_position(s) << ',' << c.supply_voltage_v;
+        // Every motor on a side shares its gear train, so each reads that side's
+        // voltage and speed; the encoder is the motor's own, from the simulator.
+        for (size_t k = 0; k < drive_motor.size(); ++k) {
+          const int side = drive_motor_side[k];
+          out << ',' << v[side] << ',' << modeled_current_a(c, v[side], rpm[side], coasting) << ',' << rpm[side] << ','
+              << s.motors[drive_motor[k]].encoder_deg;
+        }
+        out << '\n';
+      };
+      for (const auto& segment : script) {
+        while (sim.state().time_s + 1e-9 < segment.until_s) {
+          vexsim::V5Frame frame;
+          frame.connected = segment.input.connected;
+          for (int a = 0; a < 4; ++a) frame.sticks[a] = segment.input.analog[a];
+          frame.buttons = segment.input.buttons;
+          const auto& controls = c.controls;
+          auto command = driver.shape(vexsim::v5_axis(frame, controls.forward), vexsim::v5_axis(frame, controls.strafe),
+                                      vexsim::v5_axis(frame, controls.turn), sim.state(), dt);
+          std::vector<std::string> held;
+          for (size_t b = 0; b < names.size(); ++b) if (vexsim::v5_button(frame, names[b])) held.push_back(names[b]);
+          std::vector<std::pair<std::string, double>> axes;
+          for (const char* name : {"left_x", "left_y", "right_x", "right_y"}) axes.emplace_back(name, vexsim::v5_axis(frame, {name, false}));
+          command.actions = vexsim::resolve_actions(controls, held, {}, axes);
+          if (segment.direct) {
+            // Profile reversal still applies in step(), so undo the forward sign here
+            // and the side reads exactly the requested fraction of supply.
+            command.wheel_effort.assign(c.wheels.size(), 0);
+            for (size_t i = 0; i < c.wheels.size(); ++i) {
+              const int side = c.wheels[i].x_m < 0 ? 0 : 1;
+              command.wheel_effort[i] = (side ? segment.right : segment.left) * side_sign[side] * c.wheel_sign[i];
+            }
+            if (segment.stop != vexsim::Command::Stop::Default) command.wheel_stop.assign(c.wheels.size(), segment.stop);
+          }
+          for (int tick = 0; tick < ticks; ++tick) {
+            sim.step(command);
+            const auto s = sim.state();
+            if (!std::isfinite(s.x_m) || !std::isfinite(s.z_m)) throw std::runtime_error("the simulation went non-finite");
+            peak_tilt = std::max(peak_tilt, s.tilt_deg);
+          }
+          write(segment, command);
+        }
+      }
+      if (!out.good()) throw std::runtime_error("trace write failed");
+      std::cout << "drive trace " << argv[4] << ": " << sim.state().time_s << " s, peak tilt " << peak_tilt << " deg\n";
+      return 0;
+    }
     if (controller) {
       if (argc < 4) throw std::runtime_error("controller needs a controller script");
       const auto script = load_controller_script(argv[3]);
+      require_sticks_only(script);
       vexsim::Simulation sim(config);
       vexsim::DriverInput driver(sim.config());
       driver.reset(sim.state());
@@ -359,6 +530,7 @@ int main(int argc, char** argv) {
     if(driver_plugin){
       if(argc<5)throw std::runtime_error("driver-plugin needs a compiled library and a controller script");
       const auto script=load_controller_script(argv[4]);
+      require_sticks_only(script);
       vexsim::ExternalAuton plugin(argv[3],sim.config());
       plugin.reset(sim.state(),true);
       const int ticks=config.control_ticks();
