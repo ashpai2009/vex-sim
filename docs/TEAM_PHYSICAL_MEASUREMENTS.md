@@ -54,6 +54,10 @@ Sources: [VEX motor performance](https://kb.vex.com/hc/en-us/articles/3600443258
 | Centre of mass and wheel loads | With lift bottom, halfway, and full, record static load at each wheel or each side/front–rear support using matched scales or a carefully balanced support. Repeat with no payload, Pin, Cup, and nested pair. Record all support locations. Use a controlled tilt/balance measurement for COM height only if the robot can be secured safely. | Tests load transfer, turn response, wheel lift, and launch behaviour. Do not substitute a uniform CAD bounding box for a measurement. |
 | Sensors and electrical map | Record IMU port, orientation (including face-up/down), any tracking-wheel/rotation-sensor ports, pneumatic solenoid 3-wire port, and all lift, jaw, and Toggle motor ports/types/cartridges. Record the real team's port signs and code commit. | Lets team code address the same virtual device and prevents an unknown mechanism port from being presented as verified. |
 
+The [hardware audit](TANK_HARDWARE_AUDIT.md) traces every drive motor and
+mechanism from the CAD and turns these rows into 18 numbered questions with an
+answer column; fill those in alongside this checklist.
+
 **Current tank-specific conflicts to resolve:** the 5.5 W drive-motor CAD parts,
 the mixed signed PROS drive ports `{1,-2,-3}` and `{8,9,-10}`, and the unknown
 lift/claw/Toggle/pneumatic ports are listed in the private

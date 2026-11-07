@@ -52,16 +52,33 @@ Work is in order; Step 1 is instrumented and waits on real data.
 
 ## 2. Verify the tank's hardware profile
 
-- **Status:** partial. `robots/local/1516X-tank/robot.json` is CAD-derived;
-  mass is a 5.5 kg placeholder, drive motor identity conflicts between CAD
-  (4×11 W + 2×5.5 W) and the team's statement (6×11 W blue), forward end and
-  port order are unconfirmed (`TANK_REVIEW.md`).
+- **Status:** partial — CAD audited, awaiting the team's hardware answers.
+- **Evidence:** [TANK_HARDWARE_AUDIT.md](TANK_HARDWARE_AUDIT.md) (2026-11-06)
+  separates CAD, team statements and profile choices for every drive motor and
+  mechanism. `tools/audit-drive-train.py` (test `drive-train-audit`) traces the
+  drive from the CAD alone. It shows 2 × 11 W blue + 1 × 5.5 W per side, all
+  geared to 450 wheel rpm and all needing one software sign. That contradicts
+  the stated six blue 11 W motors (an 11 W in the 5.5 W position would fight the
+  others) and the stated mixed port signs (no port order fits). No built-robot
+  measurement exists yet. Also contradicted or unexplained: carriage travel
+  (team: bottom to top; CAD collars stop it at 79 mm), the 42 in claw height
+  (the profile reaches 37.6 in; the CAD allows it only at the claw top with
+  ≥190 mm of carriage travel), and flex wheels spinning after the jaws stop (the
+  CAD has no ratchet). Unknown: mass, COM, loaded rolling radius, front, IMU,
+  lift spool and string route, all mechanism ports. The private profile only
+  gained notes and five more `provisional` entries; no value was changed and no
+  label was removed.
 - **Acceptance test:** every `provisional` entry in the tank profile either
-  replaced by a recorded measurement (with date, instrument, uncertainty) or
-  explicitly accepted by the team.
-- **Remaining measurements:** total mass with battery, drive motor count and
-  cartridge per port, port order and reversal, gear train teeth, wheel rolling
-  radius under load, track width, COM (lift down/raised).
+  replaced by a recorded built-robot measurement (with date, instrument,
+  uncertainty) or explicitly accepted by the team, and
+  `tools/audit-drive-train.py --strict` passing against the profile, or its
+  remaining CAD contradiction explained by photos of the built robot.
+- **Remaining measurements:** Q1–Q18 in the audit. First: one Brain device-list
+  screenshot, photos of both drive gear trains and motor labels (Q1–Q4), three
+  mass readings, and the named 42 in claw point.
+- **Next action:** the team answers Q1–Q4 so the drive motor identity can be
+  settled. If the built robot matches the CAD, the drive model needs mixed
+  11 W/5.5 W support, which the validator currently refuses.
 
 ## 3. Calibrate motor response, acceleration, braking and steering
 
