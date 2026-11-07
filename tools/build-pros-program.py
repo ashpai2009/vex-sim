@@ -39,7 +39,11 @@ def port_map(profile):
     for motor in profile.get('motors', []):
         port = motor['port']
         assignment = motor['assignment']
-        if not 1 <= port <= 21 or ports[port]:
+        # An unassigned port ("port": null) still drives the simulation, but no
+        # team program can address it, so it has no place in the port map.
+        if port is None:
+            continue
+        if not isinstance(port, int) or not 1 <= port <= 21 or ports[port]:
             raise ValueError(f'port {port} must be unique and in 1..21')
         if len(assignment.encode()) >= 48:
             raise ValueError(f'assignment name is too long: {assignment}')

@@ -88,6 +88,33 @@ poses keep a full-speed run inside a 12 ft field. `sim` warns and marks the run
 `near_perimeter` when the robot centre comes within 0.33 m of a wall; such a run
 measured the wall, not the drivetrain.
 
+## Recording on the real robot
+
+`tools/driver-eval/drive_logger.cpp` is a standalone PROS 4 program. Copy it
+into a project's `src/` and `tools/driver-eval/drive_schedule.hpp` into its
+`include/`, then edit the configuration block: drive ports and reversal (team
+statement: left `{1, -2, -3}`, right `{8, 9, -10}`, blue), IMU port (unknown;
+`0` disables it), lift ports and lift metres per motor degree. Upload it to its
+own slot. In driver control, LEFT/RIGHT choose a maneuver, R1/R2 move the lift
+between runs, A starts and B aborts. With an SD card each run is written to
+`/usd/dt_<key>_r<N>.csv` with the next free repetition number; without one the
+run is printed on the PROS terminal and `driver-eval.py extract LOG DIR` splits
+it into files. Aborted runs are dropped.
+
+It commands `move_voltage` from the same schedule as the simulator and stops
+with `brake()` after setting coast or brake mode. It records what the motors and
+IMU report, battery voltage and the per-port values; pose columns are left
+blank for external tracking. It has been built and run through the simulator's
+PROS facade (`-DVEXSIM_DRIVE_LOGGER_SIM="KEY"` runs one maneuver in
+`autonomous()`), where its trace matches `drive-trace` to under 1 cm RMS; it
+has **not** yet run on a V5 Brain, so check the first file before recording a
+full set. `pros::battery`, `get_gyro_rate` and `pros::usd` are used only in the
+real build.
+
+To regenerate the schedule after changing `maneuvers()`:
+`python3 tools/driver-eval.py pros-schedule tools/driver-eval/drive_schedule.hpp`
+(the test suite fails if they differ).
+
 ## Run sets: `vexsim-driver-runs/1`
 
 A JSON manifest beside its traces. Every real run carries its conditions.
@@ -112,6 +139,9 @@ A JSON manifest beside its traces. Every real run carries its conditions.
 
 - `maneuver`, `input_pct`, `lift` match a standard key; the comparator pairs each
   real run with the simulated run of the same key.
+- `encoder_m_per_deg` (wheel travel per cartridge-output degree: π × rolling
+  diameter / 360 / gear ratio) and `track_width_m` are needed only for
+  dead-reckoned pose, and should be measured, not taken from the profile.
 - `pose_trace` (optional) is `time_s,x_m,y_m,heading_deg` from external
   tracking on its own clock; `pose_time_offset_s` is added to its times to put
   them on the trace clock (sync with a visible event such as an LED flash at the

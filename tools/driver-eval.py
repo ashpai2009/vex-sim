@@ -4,6 +4,7 @@
     python3 tools/driver-eval.py matrix                      list the standard maneuvers
     python3 tools/driver-eval.py pros-schedule OUT.hpp       the same maneuvers for the PROS logger
     python3 tools/driver-eval.py sim PROFILE OUT_DIR         run every maneuver headlessly
+    python3 tools/driver-eval.py extract LOG.txt OUT_DIR     split a PROS terminal log into trace files
     python3 tools/driver-eval.py split RUNS.json             assign held-out runs by the fixed rule
     python3 tools/driver-eval.py report RUNS.json            metrics of one run set (e.g. a sim baseline)
     python3 tools/driver-eval.py compare REAL.json SIM.json [--tolerances FILE] [--json OUT]
@@ -88,7 +89,7 @@ TOLERANCES = {
 
 # ----------------------------------------------------------------- traces ---
 
-def load_trace(path, pose_path=None, pose_offset_s=0.0, encoder_m_per_deg=None):
+def load_trace(path, pose_path=None, pose_offset_s=0.0, encoder_m_per_deg=None, track_width_m=None):
     path = Path(path)
     with open(path, newline='') as handle:
         first = handle.readline()
@@ -114,7 +115,7 @@ def load_trace(path, pose_path=None, pose_offset_s=0.0, encoder_m_per_deg=None):
         merge_pose(trace, pose_path, pose_offset_s)
     trace['pose_source'] = 'tracked' if all(math.isfinite(v) for v in trace['x_m'] + trace['y_m'] + trace['heading_deg']) else None
     if trace['pose_source'] is None:
-        dead_reckon(trace, encoder_m_per_deg, path)
+        dead_reckon(trace, encoder_m_per_deg, track_width_m, path)
     return trace
 
 
@@ -145,18 +146,27 @@ def merge_pose(trace, pose_path, offset_s):
         trace[name] = [interpolate(times, values, t) if times[0] <= t <= times[-1] else math.nan for t in trace['time_s']]
 
 
-def dead_reckon(trace, encoder_m_per_deg, path):
-    """Pose from encoders and IMU when nothing tracked the robot. It cannot see
+def dead_reckon(trace, encoder_m_per_deg, track_width_m, path):
+    """Pose from encoders and IMU (or, without an IMU, the encoder difference
+    over a measured track width) when nothing tracked the robot. It cannot see
     wheel slip, so a comparison built on it says so in every report."""
     if not encoder_m_per_deg:
         raise SystemExit(f'{path}: no tracked pose and no encoder_m_per_deg in the manifest to derive one')
+    has_imu = all(math.isfinite(v) for v in trace['imu_rotation_deg'])
+    if not has_imu and not track_width_m:
+        raise SystemExit(f'{path}: no tracked pose, no IMU readings and no track_width_m to derive heading')
     x = y = 0.0
     xs, ys, hs = [], [], []
     # PROS get_rotation is clockwise-positive; the pose heading is counter-clockwise.
-    heading0 = trace['imu_rotation_deg'][0]
+    heading0 = trace['imu_rotation_deg'][0] if has_imu else 0.0
+    left0, right0 = trace['left_encoder_deg'][0], trace['right_encoder_deg'][0]
     previous = None
     for left, right, imu in zip(trace['left_encoder_deg'], trace['right_encoder_deg'], trace['imu_rotation_deg']):
-        heading = 90 - (imu - heading0)
+        if has_imu:
+            heading = 90 - (imu - heading0)
+        else:
+            turned = ((right - right0) - (left - left0)) * encoder_m_per_deg / track_width_m
+            heading = 90 + math.degrees(turned)
         if previous is not None:
             step = ((left - previous[0]) + (right - previous[1])) / 2 * encoder_m_per_deg
             x += step * math.cos(math.radians(heading))
@@ -164,7 +174,7 @@ def dead_reckon(trace, encoder_m_per_deg, path):
         previous = (left, right)
         xs.append(x), ys.append(y), hs.append(heading)
     trace['x_m'], trace['y_m'], trace['heading_deg'] = xs, ys, hs
-    trace['pose_source'] = 'encoders+imu (cannot see slip)'
+    trace['pose_source'] = ('encoders+imu' if has_imu else 'encoders only') + ' (cannot see slip)'
 
 
 # ---------------------------------------------------------------- metrics ---
@@ -322,7 +332,7 @@ def load_runs(path):
 def run_trace(data, run):
     pose = run.get('pose_trace')
     return load_trace(data['_dir'] / run['trace'], data['_dir'] / pose if pose else None,
-                      run.get('pose_time_offset_s', 0.0), data.get('encoder_m_per_deg'))
+                      run.get('pose_time_offset_s', 0.0), data.get('encoder_m_per_deg'), data.get('track_width_m'))
 
 
 # --------------------------------------------------------------- commands ---
@@ -432,6 +442,28 @@ def command_split(args):
     path.write_text(json.dumps(data, indent=1) + '\n')
     print(f'{changed} run(s) assigned; {sum(r["split"] == "holdout" for r in data["runs"])} held out of {len(data["runs"])}')
     return 0
+
+
+def command_extract(args):
+    """Split a PROS terminal log into one trace file per #TRACE-BEGIN block."""
+    out = Path(args.output)
+    out.mkdir(parents=True, exist_ok=True)
+    written, current, lines = [], None, []
+    for line in Path(args.log).read_text(errors='replace').splitlines():
+        if line.startswith('#TRACE-BEGIN'):
+            words = line.split()
+            current, lines = f'dt_{words[1]}_r{words[2] if len(words) > 2 else 1}', []
+        elif line.startswith('#TRACE-END') and current:
+            if 'aborted' in line:
+                print(f'skip {current}: aborted on the robot')
+            else:
+                (out / f'{current}.csv').write_text('\n'.join(lines) + '\n')
+                written.append(current)
+            current = None
+        elif current:
+            lines.append(line)
+    print(f'extracted {len(written)} trace(s) to {out}' + (f': {", ".join(written)}' if written else ''))
+    return 0 if written else 1
 
 
 def fmt(value, digits=3):
@@ -547,6 +579,9 @@ def main(argv):
     p.add_argument('output')
     p.add_argument('--headless')
     p.add_argument('--only', help='comma-separated substrings of run keys')
+    p = sub.add_parser('extract')
+    p.add_argument('log')
+    p.add_argument('output')
     p = sub.add_parser('split')
     p.add_argument('runs')
     p.add_argument('--force', action='store_true')
@@ -560,7 +595,7 @@ def main(argv):
     p.add_argument('--json')
     args = parser.parse_args(argv)
     return {'matrix': command_matrix, 'pros-schedule': command_pros_schedule, 'sim': command_sim,
-            'split': command_split, 'report': command_report, 'compare': command_compare}[args.command](args)
+            'split': command_split, 'extract': command_extract, 'report': command_report, 'compare': command_compare}[args.command](args)
 
 
 if __name__ == '__main__':

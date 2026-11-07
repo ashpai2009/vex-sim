@@ -228,6 +228,48 @@ with tempfile.TemporaryDirectory(prefix='vexsim-driver-compare-') as directory:
     text = (work / 'schedule.hpp').read_text()
     check(result.returncode == 0 and text.count('{"') == len(de.maneuvers()) and '"lift"' not in text,
           'the PROS schedule has every maneuver and no simulator-only lift step')
+    check(text == (root / 'tools/driver-eval/drive_schedule.hpp').read_text(),
+          'tools/driver-eval/drive_schedule.hpp matches maneuvers() (regenerate with pros-schedule)')
+
+# ---- The on-robot PROS logger, run through the simulator's PROS facade. ----
+# Its default ports are the tank's; the tracked test profile uses the same ones.
+# This proves the logger builds, follows the shared schedule and writes a trace
+# the tool reads; it does not prove anything about a V5 Brain.
+with tempfile.TemporaryDirectory(prefix='vexsim-drive-logger-') as directory:
+    work = Path(directory)
+    bridge, program = work / 'bridge.dylib', work / 'logger'
+    subprocess.run([str(root / 'tools/build-auton-plugin.sh'), str(bridge), str(root / 'src/pros_bridge.cpp')],
+                   check=True, capture_output=True)
+    build = subprocess.run([sys.executable, str(root / 'tools/build-pros-program.py'), str(profile),
+                            str(root / 'tools/driver-eval/drive_logger.cpp'), f'-I{root / "tools/driver-eval"}',
+                            '-DVEXSIM_DRIVE_LOGGER_SIM="straight_25_down"', '--output', str(program)],
+                           capture_output=True, text=True)
+    check(build.returncode == 0, 'the PROS drive logger builds against the facade: ' + build.stderr[-300:])
+    logged = subprocess.run([str(headless), str(profile), 'auton-plugin', str(bridge), '15'], capture_output=True,
+                            text=True, timeout=120, env={'VEXSIM_PROS_EXECUTABLE': str(program), 'PATH': '/usr/bin:/bin'})
+    (work / 'log.txt').write_text(logged.stdout + logged.stderr)
+    check(logged.returncode == 0 and '#TRACE-END' in logged.stderr, 'the logger runs its maneuver to the end')
+    result = run_tool('extract', work / 'log.txt', work / 'real')
+    check(result.returncode == 0 and (work / 'real/dt_straight_25_down_r1.csv').exists(), 'extract splits the log')
+    fixture_m_per_deg = 2 * math.pi * 0.0508 / 360 / 1.333333   # the test profile's 4 in wheels and 36:48 gearing
+    rows = de.load_trace(work / 'real/dt_straight_25_down_r1.csv', encoder_m_per_deg=fixture_m_per_deg,
+                         track_width_m=0.28)
+    drive = [i for i, label in enumerate(rows['segment']) if label == 'drive']
+    check(abs(rows['left_voltage_v'][drive[-1]] - 3.0) < 1e-6 and abs(rows['m10_voltage_v'][drive[-1]] - 3.0) < 1e-6,
+          'the logger commands 25% as 3 V and reads it back on every port, reversed ones included')
+    check(rows['pose_source'] == 'encoders only (cannot see slip)', 'with no IMU the logger trace dead-reckons on encoders')
+    manifest(work / 'real/runs.json', [dict(straight, id='logger_r3', input_pct=25, repetition=3, split='holdout',
+                                            trace='dt_straight_25_down_r1.csv')])
+    data = json.loads((work / 'real/runs.json').read_text())
+    data.update(encoder_m_per_deg=fixture_m_per_deg, track_width_m=0.28)
+    (work / 'real/runs.json').write_text(json.dumps(data))
+    run_tool('sim', profile, work / 'sim', '--headless', headless, '--only', 'straight_25_down')
+    run_tool('compare', work / 'real/runs.json', work / 'sim/runs.json', '--json', work / 'report.json')
+    report = json.loads((work / 'report.json').read_text())
+    entry = report['runs'][0]
+    check(entry['error_over_time']['position_rms_m'] < 0.02,
+          f'logger and drive-trace agree within 2 cm rms ({entry["error_over_time"]["position_rms_m"]:.4f} m)')
+    check(report['verdict'].startswith('INDICATIVE ONLY'), 'an encoder-pose comparison is only indicative')
 
 if failures:
     print(f'{len(failures)} driver-evaluation check(s) failed')
