@@ -16,18 +16,34 @@ still missing. Status words:
 A simulator test passing is evidence about the model, never about the real
 robot. Tolerances below are proposals until the team agrees them.
 
-Work is in order; only Step 1 is being worked now.
+Work is in order; Step 1 is instrumented and waits on real data.
 
 ## 1. Measure and validate real-world driver feel
 
-- **Status:** not started.
-- **Evidence:** —
-- **Acceptance test:** held-out real runs of the six-wheel tank (straight starts
-  at 25/50/75/100%, steady speed, reverse, point turns, arcs, coast, brake, lift
-  down and raised) compared with the simulator by a repeatable tool, within
-  agreed tolerances on acceleration, speed, distance, heading, stopping distance
-  and error over time.
-- **Remaining measurements:** all real runs.
+- **Status:** instrumented, awaiting real runs.
+- **Evidence:** [DRIVER_EVALUATION.md](DRIVER_EVALUATION.md). `vex-sim-headless
+  PROFILE drive-trace` records the documented `vexsim-driver-trace/1` format;
+  `tools/driver-eval.py` defines 15 standard maneuvers (straight 25–100%,
+  reverse, coast, brake, point turns, arcs, lift down/raised), records them in
+  the simulator, splits real runs into fit/held-out by a fixed rule, and reports
+  start response, steady speed, distance, heading, stopping and error over time.
+  Only tracked, held-out runs can produce a PASS. `tools/driver-eval/drive_logger.cpp`
+  runs the same schedule on a V5 robot; it has been built and run only through
+  the simulator's PROS facade, where it matches `drive-trace` to under 1 cm RMS.
+  `tests/driver_eval_tests.py` (CTest `driver-eval`) checks the recorder, the
+  metrics against synthetic first-order traces with known answers, the held-out
+  gate and the logger. A simulator baseline for the tank (commit `ab8585b`) is
+  recorded; it describes the model only.
+- **Acceptance test:** held-out, tracked real runs of all 15 maneuvers
+  `PASS` `driver-eval.py compare` with tolerances the team has agreed (the
+  defaults in `TOLERANCES` are proposals).
+- **Remaining measurements:** the hardware list and runs in "What the team
+  must record" in DRIVER_EVALUATION.md: mass, COM, motor identity and ports,
+  gearing, rolling radius, track width, front/IMU, lift scale; then ≥3
+  repetitions of each maneuver with tracked pose and conditions.
+- **Next action:** the team checks the logger's configuration block, records
+  one `straight_50_down` run to confirm the file, then the full set. No model
+  parameter is to be changed before those runs exist.
 
 ## 2. Verify the tank's hardware profile
 

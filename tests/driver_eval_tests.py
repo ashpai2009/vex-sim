@@ -150,6 +150,7 @@ with tempfile.TemporaryDirectory(prefix='vexsim-driver-compare-') as directory:
     expected = 0.8 * (1.6 - 0.2 * (1 - math.exp(-8)))
     check(abs(m['drive_distance_m'] - expected) < 0.01, f'drive distance {m["drive_distance_m"]:.4f} m matches {expected:.4f}')
     check(abs(m['stop_distance_m'] - 0.08) < 0.01, f'brake distance {m["stop_distance_m"]:.4f} m matches v tau = 0.080')
+    check(abs(m['stop_displacement_m'] - m['stop_distance_m']) < 1e-3, 'a straight stop has no sideways slide')
     check(m['stop_time_s'] is not None and abs(m['stop_time_s'] - 0.1 * math.log(20)) < 0.05,
           f'stop time {m["stop_time_s"]} s matches tau ln 20 = 0.300 s')
     check(abs(m['accel_10_90_m_s2'] - 0.8 * 0.8 / (0.2 * math.log(9))) < 0.1, 'mean 10-90% acceleration matches the model')

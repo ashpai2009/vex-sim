@@ -81,6 +81,7 @@ TOLERANCES = {
     'drive_heading_deg': {'abs': 3.0},
     'steady_yaw_rate_deg_s': {'abs': 10.0, 'rel': 0.08},
     'stop_distance_m': {'abs': 0.05, 'rel': 0.20},
+    'stop_displacement_m': {'abs': 0.05, 'rel': 0.20},
     'stop_heading_deg': {'abs': 5.0},
     'position_rms_m': {'abs': 0.05},
     'heading_rms_deg': {'abs': 3.0},
@@ -264,6 +265,9 @@ def metrics(trace, run):
     if stop:
         out['stop_initial_speed_m_s'] = speed[stop[0]]
         out['stop_distance_m'] = path[stop[-1]] - path[end]
+        # Planar distance too: an omni chassis can slide sideways while its
+        # wheels are braked, which forward path length does not see.
+        out['stop_displacement_m'] = math.hypot(along[stop[-1]] - along[end], lateral[stop[-1]] - lateral[end])
         out['stop_heading_deg'] = heading[stop[-1]] - heading[end]
         threshold = max(0.02, 0.05 * abs(speed[stop[0]]))
         stopped = next((times[i] - times[stop[0]] for i in stop if abs(speed[i]) < threshold
@@ -471,7 +475,7 @@ def fmt(value, digits=3):
 
 
 SUMMARY = ('steady_speed_m_s', 'steady_yaw_rate_deg_s', 't90_s', 'accel_10_90_m_s2', 'drive_distance_m',
-           'drive_heading_deg', 'stop_distance_m', 'stop_time_s', 'stop_heading_deg', 'steady_left_current_a')
+           'drive_heading_deg', 'stop_distance_m', 'stop_displacement_m', 'stop_time_s', 'stop_heading_deg', 'steady_left_current_a')
 
 
 def command_report(args):
