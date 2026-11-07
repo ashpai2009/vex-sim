@@ -284,8 +284,11 @@ int main(int argc, char** argv) {
         for (const auto& joint : s.joints) if (joint.name.find("lift") != std::string::npos) return joint.position;
         return s.mechanisms.lift_height_m;
       };
-      // The heading is unwrapped so a full point turn reads 360, not a jump to -180.
-      double heading_deg = sim.state().heading_rad * 180 / vexsim::pi, previous_rad = sim.state().heading_rad;
+      // heading_deg is the direction the front points, counter-clockwise from +X,
+      // as a tracking camera would report it: the chassis drives along its +Y, so
+      // that is the simulator heading plus 90. Unwrapped, so a full point turn
+      // reads 360 rather than jumping back to -180.
+      double heading_deg = sim.state().heading_rad * 180 / vexsim::pi + 90, previous_rad = sim.state().heading_rad;
       double peak_tilt = 0;
       const auto write = [&](const ControllerSegment& segment, const vexsim::Command& command) {
         const auto s = sim.state();
