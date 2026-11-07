@@ -16,6 +16,11 @@ still missing. Status words:
 A simulator test passing is evidence about the model, never about the real
 robot. Tolerances below are proposals until the team agrees them.
 
+For the as-built six-wheel tank, the team's field-ready hardware, driving,
+mechanism, game-piece and field measurements are in
+[Physical measurements](TEAM_PHYSICAL_MEASUREMENTS.md). Use that checklist for
+Steps 1–9; the older X-drive measurement values are not tank measurements.
+
 Work is in order; Step 1 is instrumented and waits on real data.
 
 ## 1. Measure and validate real-world driver feel
