@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(prefix='vexsim-driver-eval-') as directory:
     header, rows = read_trace(trace)
     check(header.startswith('# vexsim-driver-trace/1 source=sim'), 'trace starts with its format line')
     check(all(name in rows[0] for name in REQUIRED), 'trace has every required column')
-    check(all(f'm{port}_rpm' in rows[0] for port in (1, 2, 3, 8, 9, 10)), 'each drive port has its own columns')
+    check(all(f'm{port}_rpm' in rows[0] for port in (3, 4, 5, 6, 7, 8)), 'each drive port has its own columns')
     times = [float(r['time_s']) for r in rows]
     check(abs(times[1] - times[0] - 0.01) < 1e-9 and abs(times[-1] - 4.4) < 1e-6, 'trace is sampled at 100 Hz to the end')
     check(abs(float(rows[0]['y_m']) + 1.2) < 0.01, 'start line places the robot before the first sample')
@@ -233,7 +233,8 @@ with tempfile.TemporaryDirectory(prefix='vexsim-driver-compare-') as directory:
           'tools/driver-eval/drive_schedule.hpp matches maneuvers() (regenerate with pros-schedule)')
 
 # ---- The on-robot PROS logger, run through the simulator's PROS facade. ----
-# Its default ports are the tank's; the tracked test profile uses the same ones.
+# Its default ports are the tank's, from the team's code (left -3,-4,-5, right 6,7,8);
+# the tracked test profile uses the same ones, and the facade refuses a port it lacks.
 # This proves the logger builds, follows the shared schedule and writes a trace
 # the tool reads; it does not prove anything about a V5 Brain.
 with tempfile.TemporaryDirectory(prefix='vexsim-drive-logger-') as directory:
@@ -256,7 +257,7 @@ with tempfile.TemporaryDirectory(prefix='vexsim-drive-logger-') as directory:
     rows = de.load_trace(work / 'real/dt_straight_25_down_r1.csv', encoder_m_per_deg=fixture_m_per_deg,
                          track_width_m=0.28)
     drive = [i for i, label in enumerate(rows['segment']) if label == 'drive']
-    check(abs(rows['left_voltage_v'][drive[-1]] - 3.0) < 1e-6 and abs(rows['m10_voltage_v'][drive[-1]] - 3.0) < 1e-6,
+    check(abs(rows['left_voltage_v'][drive[-1]] - 3.0) < 1e-6 and abs(rows['m5_voltage_v'][drive[-1]] - 3.0) < 1e-6,
           'the logger commands 25% as 3 V and reads it back on every port, reversed ones included')
     check(rows['pose_source'] == 'encoders only (cannot see slip)', 'with no IMU the logger trace dead-reckons on encoders')
     manifest(work / 'real/runs.json', [dict(straight, id='logger_r3', input_pct=25, repetition=3, split='holdout',

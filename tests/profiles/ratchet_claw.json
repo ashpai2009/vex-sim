@@ -95,22 +95,28 @@
   ],
   "motors": [
     {
-      "name": "left1",
-      "port": 1,
-      "cartridge_rpm": 600,
-      "assignment": "wheel0"
-    },
-    {
-      "name": "left2",
-      "port": 2,
-      "cartridge_rpm": 600,
-      "assignment": "wheel0"
-    },
-    {
       "name": "left3",
       "port": 3,
       "cartridge_rpm": 600,
       "assignment": "wheel0"
+    },
+    {
+      "name": "left4",
+      "port": 4,
+      "cartridge_rpm": 600,
+      "assignment": "wheel0"
+    },
+    {
+      "name": "left5",
+      "port": 5,
+      "cartridge_rpm": 600,
+      "assignment": "wheel0"
+    },
+    {
+      "name": "right7",
+      "port": 7,
+      "cartridge_rpm": 600,
+      "assignment": "wheel3"
     },
     {
       "name": "right8",
@@ -119,14 +125,8 @@
       "assignment": "wheel3"
     },
     {
-      "name": "right9",
-      "port": 9,
-      "cartridge_rpm": 600,
-      "assignment": "wheel3"
-    },
-    {
-      "name": "right10",
-      "port": 10,
+      "name": "right6",
+      "port": 6,
       "cartridge_rpm": 600,
       "assignment": "wheel3"
     },

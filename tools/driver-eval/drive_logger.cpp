@@ -19,15 +19,23 @@
 #include "drive_schedule.hpp"
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
 // ---- Robot configuration: check every line against the real robot ---------
-// Team-stated tank ports. Negative reverses in software so that positive
-// voltage drives each side forward; the logger's sign convention needs that.
-static const std::vector<std::int8_t> LEFT_PORTS{1, -2, -3};
-static const std::vector<std::int8_t> RIGHT_PORTS{8, 9, -10};
+// Tank drive ports from the team's code (override-1516x, rw_1516X), not yet checked
+// on the robot: confirm them with the Brain device list. Negative reverses in
+// software so that positive voltage drives each side forward; the logger's sign
+// convention needs that. Ports 1 and 10 are the lift in that code: never list them here.
+static const std::vector<std::int8_t> LEFT_PORTS{-3, -4, -5};
+static const std::vector<std::int8_t> RIGHT_PORTS{6, 7, 8};
 static const pros::MotorGears DRIVE_GEARS = pros::MotorGears::blue;
+// Ports 5 and 6 are 200 rpm motors in that code (5.5 W or green, unconfirmed) geared up
+// 3:1, so their rpm and encoder readings are not on the blue motors' wheel scale. The
+// left/right rpm and encoder columns average only the other ports; every port's raw
+// readings are still written in its own m<port>_ columns.
+static const std::vector<int> SIDE_SPEED_EXCLUDE{5, 6};
 static const int IMU_PORT = 0;                  // 0 = none fitted; the tank's IMU port is not yet known
 static const std::vector<std::int8_t> LIFT_PORTS{};  // lift motors, for R1/R2 between runs
 static const double LIFT_M_PER_DEG = 0;         // lift travel per lift-motor degree; 0 leaves lift_m blank
@@ -60,6 +68,17 @@ double mean(const std::vector<pros::Motor>& side, double (*read)(const pros::Mot
   double sum = 0;
   for (const auto& m : side) sum += read(m);
   return sum / side.size();
+}
+// The mean over a side's motors that share the wheel scale (all of them if none do).
+double mean_wheel(const std::vector<pros::Motor>& side, double (*read)(const pros::Motor&)) {
+  double sum = 0;
+  int count = 0;
+  for (const auto& m : side) {
+    bool excluded = false;
+    for (int port : SIDE_SPEED_EXCLUDE) excluded = excluded || std::abs(m.get_port()) == port;
+    if (!excluded) sum += read(m), ++count;
+  }
+  return count ? sum / count : mean(side, read);
 }
 double volts(const pros::Motor& m) { return m.get_voltage() / 1000.0; }
 double amps(const pros::Motor& m) { return m.get_current_draw() / 1000.0; }
@@ -110,8 +129,8 @@ void sample(FILE* out, double t, const DriveStep& step) {
                step.brake ? "brake" : "coast");
   put(out, mean(left, volts)), put(out, mean(right, volts));
   put(out, mean(left, amps)), put(out, mean(right, amps));
-  put(out, mean(left, rpm)), put(out, mean(right, rpm));
-  put(out, mean(left, degrees)), put(out, mean(right, degrees));
+  put(out, mean_wheel(left, rpm)), put(out, mean_wheel(right, rpm));
+  put(out, mean_wheel(left, degrees)), put(out, mean_wheel(right, degrees));
   put(out, rotation), put(out, rate);
   put(out, NAN), put(out, NAN), put(out, NAN);  // pose comes from external tracking
   put(out, lift.empty() || !LIFT_M_PER_DEG ? NAN : mean(lift, degrees) * LIFT_M_PER_DEG);

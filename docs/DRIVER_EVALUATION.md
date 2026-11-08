@@ -92,9 +92,13 @@ measured the wall, not the drivetrain.
 
 `tools/driver-eval/drive_logger.cpp` is a standalone PROS 4 program. Copy it
 into a project's `src/` and `tools/driver-eval/drive_schedule.hpp` into its
-`include/`, then edit the configuration block: drive ports and reversal (team
-statement: left `{1, -2, -3}`, right `{8, 9, -10}`, blue), IMU port (unknown;
-`0` disables it), lift ports and lift metres per motor degree. Upload it to its
+`include/`, then edit the configuration block: drive ports and reversal
+(defaults from the team's code, unchecked on the robot: left `{-3, -4, -5}`,
+right `{6, 7, 8}`; ports 1 and 10 are the lift there, so never list them as
+drive), IMU port (code says 2; `0` disables it), lift ports and lift metres per
+motor degree. Ports 5 and 6 are 200 rpm step-up motors in that code, so the
+left/right rpm and encoder columns average only the other drive ports
+(`SIDE_SPEED_EXCLUDE`); every port still has its own raw columns. Upload it to its
 own slot. In driver control, LEFT/RIGHT choose a maneuver, R1/R2 move the lift
 between runs, A starts and B aborts. With an SD card each run is written to
 `/usd/dt_<key>_r<N>.csv` with the next free repetition number; without one the
