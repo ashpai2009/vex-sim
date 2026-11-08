@@ -52,15 +52,27 @@ Work is in order; Step 1 is instrumented and waits on real data.
 
 ## 2. Verify the tank's hardware profile
 
-- **Status:** partial — CAD audited, awaiting the team's hardware answers.
-- **Evidence:** [TANK_HARDWARE_AUDIT.md](TANK_HARDWARE_AUDIT.md) (2026-11-06)
-  separates CAD, team statements and profile choices for every drive motor and
-  mechanism. `tools/audit-drive-train.py` (test `drive-train-audit`) traces the
-  drive from the CAD alone. It shows 2 × 11 W blue + 1 × 5.5 W per side, all
-  geared to 450 wheel rpm and all needing one software sign. That contradicts
-  the stated six blue 11 W motors (an 11 W in the 5.5 W position would fight the
-  others) and the stated mixed port signs (no port order fits). No built-robot
-  measurement exists yet. Also contradicted or unexplained: carriage travel
+- **Status:** partial — CAD and team code audited; no built-robot photo or
+  measurement yet.
+- **Evidence:** [TANK_HARDWARE_AUDIT.md](TANK_HARDWARE_AUDIT.md) (2026-11-06,
+  updated 2026-11-07) separates CAD, team statements, team code and profile
+  choices for every drive motor and mechanism. `tools/audit-drive-train.py`
+  (test `drive-train-audit`) traces the drive from the CAD: 2 × 11 W blue +
+  1 × 5.5 W per side, all geared to 450 wheel rpm and all needing one software
+  sign. On 2026-11-07 the team's own programs were found (override-1516x
+  `db47981`, LemLib; rw_1516X `0fed3f4`). They agree with the CAD on every point
+  they state: left `-3,-4,-5`, right `6,7,8` (one sign per side), ports 5 and 6
+  at 200 rpm (green; "5.5W" in the RW comments), a 450 rpm drivetrain, which
+  the audit tool now checks (`--code-ports PORT:RPM`, `--code-wheel-rpm`). The
+  verbal statement (six blue 11 W, `{1,-2,-3}`/`{8,9,-10}`) is superseded: 1 and
+  10 are lift ports in that code. Still open: 5.5 W versus 11 W green on ports
+  5/6 (same speed, about 17% less drive torque if 5.5 W), fore/aft order of
+  3/4 and 7/8, absolute wheel direction and the front. The private profile now
+  uses the code's ports (identical simulated motion) and stays six 11 W; the
+  on-robot logger no longer defaults to the lift ports. The code also shows the
+  claw changed on 2026-10-30 from a motor plus pivot piston (the CAD) to a
+  pneumatic claw, and a 5.5 W lift motor on port 13 (2026-11-07); the profile's
+  mechanisms are unchanged until the team confirms. Also contradicted or unexplained: carriage travel
   (team: bottom to top; CAD collars stop it at 79 mm), the 42 in claw height
   (the profile reaches 37.6 in; the CAD allows it only at the claw top with
   ≥190 mm of carriage travel), and flex wheels spinning after the jaws stop (the
@@ -73,12 +85,15 @@ Work is in order; Step 1 is instrumented and waits on real data.
   uncertainty) or explicitly accepted by the team, and
   `tools/audit-drive-train.py --strict` passing against the profile, or its
   remaining CAD contradiction explained by photos of the built robot.
-- **Remaining measurements:** Q1–Q18 in the audit. First: one Brain device-list
-  screenshot, photos of both drive gear trains and motor labels (Q1–Q4), three
-  mass readings, and the named 42 in claw point.
-- **Next action:** the team answers Q1–Q4 so the drive motor identity can be
-  settled. If the built robot matches the CAD, the drive model needs mixed
-  11 W/5.5 W support, which the validator currently refuses.
+- **Remaining measurements:** Q1–Q18 in the audit. First, the six-item
+  checklist at the end of the audit: front marked, Brain device list, a photo
+  of each drive motor, both gear trains, a wheels-off-floor sign check per port,
+  and which program is on the Brain. Then three mass readings and the named
+  42 in claw point.
+- **Next action:** the team collects that checklist. If ports 5/6 are 5.5 W,
+  the drive model needs mixed 11 W/5.5 W support (per-motor torque and gearing),
+  which the validator currently refuses; that also lets the LemLib program,
+  which declares 5/6 green, run against the profile.
 
 ## 3. Calibrate motor response, acceleration, braking and steering
 

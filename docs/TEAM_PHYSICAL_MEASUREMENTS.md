@@ -47,7 +47,7 @@ Sources: [VEX motor performance](https://kb.vex.com/hc/en-us/articles/3600443258
 | Measurement | Practical method and record | Why the simulator needs it |
 | --- | --- | --- |
 | Whole robot mass | Weigh the complete competition robot with battery three times; state whether a Pin/Cup is carried. Also weigh the battery and any removable attachment separately. | Replaces the tank's provisional **5.5 kg** total mass. |
-| Drive motor map | For **each** of six drive ports, record port, physical wheel position, 11 W/5.5 W motor, cartridge color/RPM, software reversal, and whether positive commanded voltage moves that wheel forward. Run one motor at low voltage with wheels clear of the floor; photograph the label and position. | CAD suggests four 11 W plus two 5.5 W motors; the team previously stated six blue 11 W. The code signs and CAD mounts also disagree. Do not resolve this by guessing. |
+| Drive motor map | For **each** of six drive ports, record port, physical wheel position, 11 W/5.5 W motor, cartridge color/RPM, software reversal, and whether positive commanded voltage moves that wheel forward. Run one motor at low voltage with wheels clear of the floor; photograph the label and position. | CAD shows four 11 W plus two 5.5 W motors; the team's code (left `-3,-4,-5`, right `6,7,8`, ports 5/6 at 200 rpm) agrees, superseding an earlier verbal "six blue 11 W". Whether 5/6 are 5.5 W or 11 W green, and which way each wheel turns, needs the built robot. Do not resolve this by guessing. |
 | Gear and chain path | Count teeth and record direction from each motor shaft to the wheel; note any linked wheels, idlers, chain slack, and whether all three wheels on one side truly turn together. Mark shafts and measure output turns per motor turn. | Validates the provisional 36T→48T, 1.333:1 reduction and coupling. |
 | Wheel geometry under load | Record wheel model, actual tread/roller material and wear, wheel centres, track width, and fore–aft spacing. Roll **10 measured motor-output turns** on the real tiles under robot weight, at slow speed, left and right separately; measure displacement and repeat three times. Note any visible slip. | Gives loaded rolling radius and travel per encoder degree; a catalogue diameter is not enough. Physical wheel spacing and effective turning track may differ. |
 | Fixed and moving masses | If practical, weigh the chassis, wheel assemblies, lift stages, claw, and Toggle assembly separately during service. Otherwise record an as-built parts inventory and mark CAD-derived mass allocation as uncertain. | Prevents counting mass twice and improves lift-load and turning inertia. |
@@ -58,10 +58,12 @@ The [hardware audit](TANK_HARDWARE_AUDIT.md) traces every drive motor and
 mechanism from the CAD and turns these rows into 18 numbered questions with an
 answer column; fill those in alongside this checklist.
 
-**Current tank-specific conflicts to resolve:** the 5.5 W drive-motor CAD parts,
-the mixed signed PROS drive ports `{1,-2,-3}` and `{8,9,-10}`, and the unknown
-lift/claw/Toggle/pneumatic ports are listed in the private
-`robots/local/1516X-tank/TANK_REVIEW.md`. The new tank has **no floor intake**;
+**Current tank-specific conflicts to resolve:** whether drive ports 5/6 are
+5.5 W (CAD, RW comments) or 11 W green; the claw, which the team code turned
+pneumatic on 2026-10-30 while the CAD has a jaw motor; a 5.5 W lift motor on
+port 13 that the CAD lacks; and the lift/claw/Toggle/pneumatic ports, which the
+code states but nobody has checked on the robot. See the
+[hardware audit](TANK_HARDWARE_AUDIT.md). The new tank has **no floor intake**;
 do not measure or calibrate the older X-drive intake as though it were this robot.
 
 ## B. Driving, steering, and input — highest-priority dynamic data
