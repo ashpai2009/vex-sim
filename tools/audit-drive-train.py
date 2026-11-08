@@ -3,6 +3,7 @@
 
     python3 tools/audit-drive-train.py CAD/converted/assembly.json [--profile robot.json]
         [--code-ports LEFT=1,-2,-3 --code-ports RIGHT=8,9,-10] [--json OUT] [--strict]
+        [--code-ports LEFT=-3:600,-4:600,-5:200 ...] [--code-wheel-rpm 450]
 
 Reads only the converted assembly (part names, bounds and transforms); no mates and
 no Onshape call, so an unmated side is traced the same way as a mated one. VEX parts
@@ -17,6 +18,14 @@ the robot forward, relative to the other motors on its train. That sign assumes
 every V5 motor model in the CAD shares one shaft-axis convention, which the
 report states. CAD shows how a robot was designed, not how it was built: a match
 is evidence about the CAD only, and a mismatch is a question for the team.
+
+A team program's ports can carry the cartridge speed it declares for each motor
+(`PORT:RPM`). Those speeds are compared with the CAD motors on each train, and the
+wheel speed each would give through the CAD gearing is reported; `--code-wheel-rpm`
+checks a drivetrain speed the program states (LemLib's `rpm`). A declared 200 rpm
+cannot tell an 11 W motor with a green cartridge from a 5.5 W motor (fixed 200 rpm):
+both turn the wheels at the same speed. Code is the team's configuration, not a
+measurement of the built robot.
 No third-party dependencies.
 """
 import argparse
@@ -161,7 +170,8 @@ def facing(motor, axis):
     return 1 if rows[axis][column] > 0 else -1
 
 
-def audit(components, profile=None, code_ports=None, line_mm=1.0, gap_mm=30.0, tolerance_mm=1.2):
+def audit(components, profile=None, code_ports=None, line_mm=1.0, gap_mm=30.0, tolerance_mm=1.2,
+          code_rpm=None, code_wheel_rpm=None):
     gears, wheels, motors = classify(components)
     groups = shafts(gears + wheels, motors, line_mm, gap_mm)
     pairs = meshes(gears, groups, tolerance_mm)
@@ -218,6 +228,7 @@ def audit(components, profile=None, code_ports=None, line_mm=1.0, gap_mm=30.0, t
         a, b = report['trains']
         report['track_width_mm'] = round(abs(a['side_mm'] - b['side_mm']), 1)
     check(report, profile, code_ports)
+    check_code_speeds(report, code_rpm or {}, code_wheel_rpm)
     return report
 
 
@@ -299,12 +310,61 @@ def check(report, profile, code_ports):
             find.append(f'track width {report["track_width_mm"]} mm matches the profile (CAD wheel centres, not measured)')
 
 
+def check_code_speeds(report, code_rpm, code_wheel_rpm):
+    """Compare a program's declared cartridge speeds with each CAD train's motors."""
+    find = report['findings']
+    for label, rpms in code_rpm.items():
+        if None in rpms:
+            continue
+        for train in report['trains']:
+            cad = sorted(m['cartridge_rpm'] for m in train['motors'])
+            if None in cad or len(cad) != len(rpms):
+                continue
+            if sorted(rpms) != cad:
+                find.append(f'code {label} cartridge speeds {sorted(rpms)} rpm cannot match train {train["index"]} '
+                            f'(CAD motors {cad} rpm)')
+                continue
+            # Pair each declared speed with the CAD motor of that speed; equal speeds share a ratio.
+            wheel = sorted({round(m['cartridge_rpm'] * abs(m['wheel_turns_per_motor_turn']), 3) for m in train['motors']
+                            if math.isfinite(m['wheel_turns_per_motor_turn'])})
+            kinds = ', '.join(f'{m["power_w"]:g} W {m["cartridge_rpm"]}' for m in sorted(train['motors'],
+                              key=lambda m: -m['cartridge_rpm']))
+            line = (f'code {label} cartridge speeds {sorted(rpms)} rpm match train {train["index"]} (CAD {kinds} rpm), '
+                    f'giving {" / ".join(f"{w:g}" for w in wheel)} wheel rpm through the CAD gearing')
+            if any(r == 200 for r in rpms):
+                line += '; a declared 200 rpm fits an 11 W green or a 5.5 W motor alike'
+            find.append(line)
+    if code_wheel_rpm is not None:
+        for train in report['trains']:
+            speeds = {round(m['cartridge_rpm'] * abs(m['wheel_turns_per_motor_turn']), 3) for m in train['motors']
+                      if m['cartridge_rpm'] and math.isfinite(m['wheel_turns_per_motor_turn'])}
+            if speeds and all(abs(w - code_wheel_rpm) <= 1 for w in speeds):
+                find.append(f'code wheel rpm {code_wheel_rpm:g} matches train {train["index"]} through the CAD gearing')
+            elif speeds:
+                find.append(f'code wheel rpm {code_wheel_rpm:g} differs from train {train["index"]}: CAD gives '
+                            f'{sorted(speeds)} wheel rpm')
+
+
+def parse_code_ports(items):
+    """LABEL=P,P,P or LABEL=P:RPM,P:RPM -> ({label: ports}, {label: rpms or Nones})."""
+    ports, rpms = {}, {}
+    for item in items:
+        label, _, text = item.partition('=')
+        ports[label], rpms[label] = [], []
+        for field in text.split(','):
+            port, _, rpm = field.partition(':')
+            ports[label].append(int(port))
+            rpms[label].append(int(rpm) if rpm else None)
+    return ports, {k: v for k, v in rpms.items() if None not in v}
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('assembly')
     parser.add_argument('--profile')
     parser.add_argument('--code-ports', action='append', default=[], metavar='LABEL=P,P,P',
-                        help="a team program's signed drive ports for one side")
+                        help="a team program's signed drive ports for one side, optionally PORT:RPM")
+    parser.add_argument('--code-wheel-rpm', type=float, help="the drivetrain wheel rpm a team program states")
     parser.add_argument('--json')
     parser.add_argument('--strict', action='store_true', help='exit 1 on any CONTRADICTION finding')
     parser.add_argument('--shaft-gap-mm', type=float, default=30.0)
@@ -312,11 +372,9 @@ def main(argv):
     args = parser.parse_args(argv)
     components = json.loads(Path(args.assembly).read_text())['components']
     profile = json.loads(Path(args.profile).read_text()) if args.profile else None
-    code = {}
-    for item in args.code_ports:
-        label, _, ports = item.partition('=')
-        code[label] = [int(p) for p in ports.split(',')]
-    report = audit(components, profile, code, gap_mm=args.shaft_gap_mm, tolerance_mm=args.mesh_tolerance_mm)
+    code, rpm = parse_code_ports(args.code_ports)
+    report = audit(components, profile, code, gap_mm=args.shaft_gap_mm, tolerance_mm=args.mesh_tolerance_mm,
+                   code_rpm=rpm, code_wheel_rpm=args.code_wheel_rpm)
     print(f'{report["drive_wheels"]} drive wheels, {report["meshes"]} gear meshes '
           f'(centre-distance error {min(report["mesh_errors_mm"], default=0):+.2f}..{max(report["mesh_errors_mm"], default=0):+.2f} mm), '
           f'{report["skipped_tilted_parts"]} tilted gear/wheel parts not traced')

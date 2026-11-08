@@ -76,13 +76,33 @@ check('wheel rpm' not in findings, 'wheel speed agrees: 200 rpm x 2.25 = 600 rpm
 wrong = tool.audit(components, dict(profile, external_ratio=1.0))
 check(any('CAD gives 450 wheel rpm' in f for f in wrong['findings']), 'a wrong external_ratio is reported')
 
+# A team program's declared cartridge speeds against the CAD motors (fixture: 11 W blue + 5.5 W per side).
+ports, rpms = tool.parse_code_ports(['GOOD=-3:600,-5:200', 'BLUE=1:600,2:600', 'PLAIN=1,-2'])
+check(ports == {'GOOD': [-3, -5], 'BLUE': [1, 2], 'PLAIN': [1, -2]} and rpms == {'GOOD': [600, 200], 'BLUE': [600, 600]},
+      'PORT:RPM parses; plain ports carry no speed')
+speeds = tool.audit(components, None, ports, code_rpm=rpms, code_wheel_rpm=450)['findings']
+good = [f for f in speeds if f.startswith('code GOOD cartridge')]
+check(len(good) == 2 and all('match train' in f and 'giving 450 wheel rpm' in f for f in good),
+      'a declared 600 + 200 rpm pair matches each side and gives 450 wheel rpm')
+check(all('11 W green or a 5.5 W motor alike' in f for f in good),
+      'a declared 200 rpm is reported as unable to tell 11 W green from 5.5 W')
+check(sum(f.startswith('code BLUE cartridge speeds [600, 600] rpm cannot match') for f in speeds) == 2,
+      'all-blue code is rejected against a side with a 200 rpm motor')
+check(not any(f.startswith('code PLAIN cartridge') for f in speeds), 'ports without speeds get no speed finding')
+check(sum('code wheel rpm 450 matches' in f for f in speeds) == 2, 'a stated 450 wheel rpm matches the CAD gearing')
+fast = tool.audit(components, None, code_wheel_rpm=600)['findings']
+check(sum('code wheel rpm 600 differs' in f and '[450.0]' in f for f in fast) == 2, 'a wrong stated wheel rpm is reported')
+
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory) / 'assembly.json'
     path.write_text(json.dumps({'components': components}))
     (Path(directory) / 'robot.json').write_text(json.dumps(profile))
     run = subprocess.run([sys.executable, str(root / 'tools/audit-drive-train.py'), str(path), '--profile',
-                          str(Path(directory) / 'robot.json'), '--strict'], capture_output=True, text=True)
+                          str(Path(directory) / 'robot.json'), '--strict', '--code-ports', 'L=-3:600,-5:200',
+                          '--code-wheel-rpm', '450'], capture_output=True, text=True)
     check(run.returncode == 1 and 'CONTRADICTION' in run.stdout, '--strict exits 1 on a contradiction')
+    check('code L cartridge speeds [200, 600] rpm match' in run.stdout and 'code wheel rpm 450 matches' in run.stdout,
+          'the command line accepts PORT:RPM and --code-wheel-rpm')
 
 if failures:
     print(f'{len(failures)} drive-train audit check(s) failed')
