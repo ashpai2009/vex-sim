@@ -1,0 +1,130 @@
+{
+ "schema_version": 1,
+ "game": "Override",
+ "confirmed": false,
+ "notes": "Step 5 impact fixture: the official Override piece types, one Goal of each height and the +Y wall Toggle, copied from robots/1516X/field.json. tools/impact-eval.py and the impact harness move the chosen Goal and remove everything else.",
+ "field_side_m": 3.5664,
+ "piece_types": {
+  "pin": {
+   "shape": "override_pin",
+   "radius_m": 0.04015,
+   "height_m": 0.165,
+   "mass_kg": 0.06,
+   "com_fraction": 0.5,
+   "friction": 0.65,
+   "confirmed": false,
+   "geometry_source": "PinSpecs.png: overall 165 mm, tip diameter 35.6 mm, flange diameter 80.3 mm",
+   "rolling_friction": 0.03,
+   "torsional_friction": 0.01,
+   "_friction_note": "Provisional foam-contact estimate, not hardware calibration. Broad-side rolling friction is 0.03 m: a 2 m/s transverse hit rolls a horizontal Pin about 0.36 m, while the full field still settles. Pin tip rolling friction stays 0.001 m, so unsupported Pins topple beyond their geometric balance angle. Fit these surfaces against real roll/slide/tilt measurements.",
+   "tip_rolling_friction": 0.001
+  },
+  "cup": {
+   "shape": "override_cup",
+   "radius_m": 0.0401,
+   "height_m": 0.1645,
+   "mass_kg": 0.045,
+   "com_fraction": 0.5,
+   "friction": 0.65,
+   "confirmed": false,
+   "geometry_source": "CupSpecs.png: hollow ends, overall 164.5 mm, rim diameter 80.2 mm, waist diameter 59 mm",
+   "rolling_friction": 0.005,
+   "torsional_friction": 0.01,
+   "_friction_note": "Provisional rolling friction 0.005 m, the largest the simulator accepts for a Cup (Step 8, docs/PIECE_TRIALS.md): a standing Cup pivots on the same rims it rolls on, and MuJoCo's rolling friction is a static torque there, so 0.03 m (the earlier value) let a Cup rest leaning anywhere from 5 to 43 deg. Rolling decay of a lying Cup is set mostly by its eight-sided collision rim, not by this value. Fit against real tilt, roll and drop measurements."
+  }
+ },
+ "pieces": [],
+ "structures": [
+  {
+   "name": "goal_0",
+   "shape": "override_goal",
+   "position_m": [
+    -1.1961,
+    -0.5981,
+    0
+   ],
+   "size_m": [
+    0.1425,
+    0.1425,
+    0.0825
+   ],
+   "rgba": [
+    0.82,
+    0.055,
+    0.09,
+    1
+   ],
+   "confirmed": true
+  },
+  {
+   "name": "goal_4",
+   "shape": "override_goal",
+   "position_m": [
+    -1.1961,
+    0.5981,
+    0
+   ],
+   "size_m": [
+    0.1425,
+    0.1425,
+    0.1465
+   ],
+   "rgba": [
+    0.12,
+    0.13,
+    0.14,
+    1
+   ],
+   "confirmed": true
+  },
+  {
+   "name": "goal_8",
+   "shape": "override_goal",
+   "position_m": [
+    0.0,
+    0.0,
+    0
+   ],
+   "size_m": [
+    0.1425,
+    0.1425,
+    0.2227
+   ],
+   "rgba": [
+    0.12,
+    0.13,
+    0.14,
+    1
+   ],
+   "confirmed": true
+  }
+ ],
+ "toggles": [
+  {
+   "name": "toggle_2",
+   "rotary": true,
+   "position_m": [
+    0.0,
+    1.7382,
+    0.3353
+   ],
+   "size_m": [
+    0.6602,
+    0.0604,
+    0.0604
+   ],
+   "axis": [
+    1,
+    0,
+    0
+   ],
+   "min_angle_deg": -180,
+   "max_angle_deg": 180,
+   "start_angle_deg": 0,
+   "mass_kg": 0.4,
+   "damping_nm_s": 0.004,
+   "confirmed": false,
+   "_position_note": "Axis stands 45 mm in from the perimeter collision face so the 39.8 mm blade reach clears the wall; the earlier 0 mm standoff buried half the bar and the solver spun every Toggle to 30 degrees before the match started. Real mount depth unmeasured."
+  }
+ ]
+}

@@ -6,16 +6,30 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <cstring>
+#include <cstdio>
 
 namespace {
 pid_t child=-1;
 int input=-1, output=-1;
 std::int32_t run_mode=VEXSIM_RUN_AUTONOMOUS;
 vexsim_controller_input controller{};
-void close_child(){
+// Why the team program last stopped answering, for the window's run trace.
+char last_error[200]="";
+void close_child(bool failed=false){
   if(input>=0){close(input);input=-1;}
   if(output>=0){close(output);output=-1;}
-  if(child>0){kill(child,SIGKILL);waitpid(child,nullptr,0);child=-1;}
+  if(child>0){
+    int status=0;pid_t done=0;
+    // A program that crashed has usually exited already; give it 50 ms to say how.
+    for(int i=0;failed&&i<10&&(done=waitpid(child,&status,WNOHANG))==0;++i)usleep(5000);
+    if(done!=child){kill(child,SIGKILL);waitpid(child,&status,0);
+      if(failed)std::snprintf(last_error,sizeof last_error,"team program stopped answering (no reply within 2 s) and was stopped");}
+    else if(WIFSIGNALED(status))
+      std::snprintf(last_error,sizeof last_error,"team program crashed: signal %d (%s)",WTERMSIG(status),strsignal(WTERMSIG(status)));
+    else if(WIFEXITED(status))
+      std::snprintf(last_error,sizeof last_error,"team program exited with status %d before autonomous() returned",WEXITSTATUS(status));
+    child=-1;
+  }
 }
 struct Cleanup{~Cleanup(){close_child();}} cleanup;
 bool transfer(int fd,void* buffer,size_t size,bool reading){
@@ -39,8 +53,10 @@ extern "C" int vexsim_program_mode(std::int32_t mode){
   run_mode=mode;controller={};return 0;
 }
 extern "C" void vexsim_controller_update(const vexsim_controller_input* input){controller=input?*input:vexsim_controller_input{};}
+// Optional plug-in extension: a sentence on the last failure, empty when none.
+extern "C" const char* vexsim_auton_error(){return last_error;}
 extern "C" int vexsim_auton_reset(const vexsim_auton_state*){
-  close_child();
+  close_child();last_error[0]=0;
   // A team program can exit between polling and writing; never let SIGPIPE end the GUI.
   signal(SIGPIPE,SIG_IGN);
   const char* executable=std::getenv("VEXSIM_PROS_EXECUTABLE");
@@ -63,9 +79,9 @@ extern "C" int vexsim_auton_step(const vexsim_auton_state* state,double dt_s,vex
   if(child<=0||!state||!command)return -1;
   vexsim::pros_wire::Frame frame{};frame.sensors=*state;frame.dt_s=dt_s;
   frame.mode=run_mode;frame.controller=run_mode==VEXSIM_RUN_DRIVER?controller:vexsim_controller_input{};
-  if(!transfer(input,&frame,sizeof(frame),false)){close_child();return -1;}
+  if(!transfer(input,&frame,sizeof(frame),false)){close_child(true);return -1;}
   vexsim::pros_wire::Reply reply{};
-  if(!transfer(output,&reply,sizeof(reply),true)||reply.tag!=vexsim::pros_wire::magic){close_child();return -1;}
+  if(!transfer(output,&reply,sizeof(reply),true)||reply.tag!=vexsim::pros_wire::magic){close_child(true);return -1;}
   if(reply.status==1)*command=reply.command;
   else close_child();
   return reply.status;

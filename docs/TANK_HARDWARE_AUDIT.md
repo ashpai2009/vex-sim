@@ -171,6 +171,14 @@ Heights above the floor (2.75 in wheels at catalogue size), at the CAD claw pose
 | Flex wheel centres | 6.1 in | 32.7 in | 39.6 in | 315 mm (beyond the 254 mm mate) |
 | Pivot axis | 5.0 in | 31.6 in | 38.5 in | 343 mm (beyond the mate) |
 
+Step 7 (2026-11-08, [Lift and pivot trials](LIFT_TRIALS.md)) re-measured these in
+the running profile, pivot at its start end: claw top 37.8 in, flex centres 33.5 in,
+pivot axis 31.3 in at full travel. `tools/cad-sweep.py` confirms the collars (79.2 /
+81.1 mm) as the first hard hit and finds the next one, with the collars removed, at a
+screw at 221 mm. A carriage reaching about 186 mm would put the claw top at 41.9 in;
+the flex centres and pivot cannot reach 42 in even at the 254 mm mate limit (40.2 and
+38.1 in). The rod end is 66 mm from any claw part, so the piston linkage is undefined.
+
 So 42 in is out of reach of the current profile at every claw point. Within the
 CAD it is possible only near the top of the claw, and only if the carriage rises
 at least 190 mm, which the collars at 79 mm forbid. If the team measured the
@@ -196,8 +204,8 @@ type) answers parts of Q1, Q3, Q11, Q12, Q15 and Q16 at once.
 | Q10 | Where are the battery and radio mounted? | Photo from above and side | | |
 | Q11 | IMU: port, location, and is it face up or face down? | Photo of the IMU in place; Brain device list | Code: port 2; location and orientation unknown | override-1516x, rw_1516X |
 | Q12 | Lift: motor ports and reversal, spool diameter, string route and anchor points | Photo of the spool with a caliper; photos of the route along each stage; ports from the device list | Code: `1`, `-10` blue (opposite signs, as CAD); RW adds `13` (5.5 W) on 2026-11-07, not in CAD. Spool and route unknown | as Q11 |
-| Q13 | Which point on the claw is 42 in above the floor at full lift? | Photo at full lift with a tape measure from the floor to the named point | | |
-| Q14 | Does the carriage reach the top of the outer stage? Are there collars about 9 in above the outer stage bottom (CAD z ≈ 230 mm)? | Measure carriage travel relative to the outer stage at full lift; photo of the outer stage's upper section | | |
+| Q13 | Which point on the claw is 42 in above the floor at full lift? | Photo at full lift with a tape measure from the floor to the named point | Open. CAD at full: top 37.8, flex centres 33.5, pivot 31.3 in (Step 7) | |
+| Q14 | Does the carriage reach the top of the outer stage? Are there collars about 9 in above the outer stage bottom (CAD z ≈ 230 mm)? | Measure carriage travel relative to the outer stage at full lift; photo of the outer stage's upper section | Open. CAD sweep: collars 236/11 at 79 mm, then a screw at 221 mm, spacers 244 mm, mate 254 mm (Step 7) | |
 | Q15 | Pivot: solenoid port, does extend raise or lower the claw, and what are the angles at both stops? | Phone inclinometer on the claw frame at each stop; device list for the port | Code: `'H'` was the pivot until 2026-10-30, now opens/closes the claw. Is there still a pivot? | as Q11 |
 | Q16 | Jaws: motor port, open and closed angles, and what lets the flex wheels keep spinning after the jaws stop? | Photo of the jaw shaft and any ratchet/pawl; angle at open and closed | Code: claw motor on 18 removed 2026-10-30; claw now pneumatic. Is the CAD jaw motor still on the robot? | as Q11 |
 | Q17 | Toggle: motor port, driven sprocket teeth, chain, and which way is "up"? | Photo of the Toggle drive; tooth count | Code: port 20, green cartridge; ratio unknown | as Q11 |

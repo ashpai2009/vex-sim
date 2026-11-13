@@ -2,6 +2,7 @@
 #include "vexsim/field.hpp"
 #include <array>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -84,7 +85,11 @@ struct Controls {
   bool field_centric{true};
   DriveCurve movement, rotation{5. / 127, 1.028, 5. / 127};
   HeadingHold heading_hold;
-  AxisBinding forward{"left_y", true}, strafe{"left_x"}, turn{"right_x"};
+  // Simulator yaw is counter-clockwise positive, so a V5 right stick pushed right
+  // (+127) must be inverted to turn clockwise, as every imported profile states.
+  // The default had invert false, which turned a robot without a `controls.turn`
+  // (the example robot) left on a right stick; tools/controller-check.py found it.
+  AxisBinding forward{"left_y", true}, strafe{"left_x"}, turn{"right_x", true};
   // Gamepad buttons by name; empty leaves that action on the keyboard only.
   std::string brake, reset, pause, recenter;
   std::string lift_up{"r1"}, lift_down{"r2"}, claw_up{"l1"}, claw_down{"l2"};
@@ -101,6 +106,17 @@ struct Controls {
 struct CollisionBox {
   std::array<double,3> size_m{}, position_m{};
   double heading_deg{}; // Horizontal orientation; size is in the rotated frame.
+  // Full orientation for a mechanism body's proxy, MuJoCo xyz Euler degrees in the
+  // body frame. A tilted claw's plates and angled jaw arms are boxes along their own
+  // edges; axis-aligned boxes staircase across them and stand centimetres proud.
+  std::array<double,3> rotation_deg{};
+};
+// A round collision proxy between two points of a body's own frame: a flex wheel,
+// roller or gear. A spinning wheel must be round to its contacts; a box spinning on
+// the same axle sweeps its corners well outside the tread and flicks whatever it meets.
+struct CollisionCylinder {
+  std::array<double,3> from_m{}, to_m{};
+  double radius_m{};
 };
 struct LiftConfig {
   bool enabled{};
@@ -156,6 +172,15 @@ struct RollerConfig {
 // into that shape. A four-bar, a turret, a two-stage arm and a tilting hopper
 // are all the same thing here: a parent, an axis, a pivot, measured limits and
 // a gear ratio to the motor that drives it.
+// A string lift's drum: the motor turns the spool through `gear_ratio` (motor turns
+// per spool turn), and each turn winds 2 pi r of string, where r starts at
+// `radius_m` at the bottom of travel and grows by `growth_m_per_turn` as the string
+// layers on itself. `backlash_deg` is motor-side slack before the string pulls; it
+// needs `series_stiffness` (it is a dead band in that spring). Growth and backlash
+// are rarely measured: leave them 0 until they are.
+struct SpoolSpec {
+  double radius_m{}, growth_m_per_turn{}, gear_ratio{1}, backlash_deg{};
+};
 struct BodySpec {
   std::string name;                 // Unique, and the name a visual mesh attaches to.
   std::string parent{"chassis"};    // chassis, or another entry in `bodies`.
@@ -170,6 +195,7 @@ struct BodySpec {
   double mass_kg{};
   std::array<double,3> com_offset_m{}, inertia_size_m{};
   std::vector<CollisionBox> collision_boxes;
+  std::vector<CollisionCylinder> collision_cylinders;
   // Actuation. An empty command leaves the joint passive: it still moves, but
   // nothing drives it, which is the honest representation of a linkage whose
   // motor has not been identified yet.
@@ -178,6 +204,9 @@ struct BodySpec {
   // of its travel or the other with a fixed push and needs no motor at all.
   std::string actuator{"motor"};
   double pneumatic_force{};   // N for a slide, N m for a hinge; zero takes a typical VEX value.
+  // The 3-wire port ("A".."H") whose solenoid fires this piston, so team code's
+  // pros::adi::DigitalOut / VEXcode digital_out reaches it. Empty: team code cannot.
+  std::string adi_port;
   int motors{1};
   double cartridge_rpm{600};
   // Joint output per motor revolution: revolutions for a hinge, metres for a
@@ -193,6 +222,11 @@ struct BodySpec {
   // how a cascade stage, a chained roller or a linked four-bar side behaves.
   std::string linked_to;
   double link_ratio{1};
+  // A nonlinear link: this joint = c0 + c1 x + ... + c4 x^4 of the leader's joint x,
+  // both in SI joint units (rad or m) measured from 0. Replaces link_ratio. A
+  // cylinder pinned between a carriage and a swinging claw turns and extends this
+  // way; a fixed ratio lets its rod drift off the pin it should stay on.
+  std::vector<double> link_polynomial;
   // Rated power of the motors on this joint: 11 or 5.5 W. A 5.5 W motor runs at a
   // fixed 200 rpm with about half the torque of an 11 W green cartridge.
   double motor_power_w{11};
@@ -206,6 +240,24 @@ struct BodySpec {
   // them, is this. `output_per_motor_rev` is the gearing from that motor.
   std::string ratchet_from;
   int ratchet_direction{};
+  // What the clutch does when the shaft is back-driven (turned against its
+  // engaging direction faster than the source motor turns it). "locked" is a
+  // ratchet or one-way clutch: its pawl catches, and the held source motor resists
+  // up to its own stall torque, so a piece cannot roll the flex wheels outward.
+  // "free" disengages completely whenever the source is not commanded to engage
+  // (a clutch that only couples under power). Overrunning in the engaging
+  // direction is free either way.
+  std::string ratchet_backdrive{"locked"};
+  // Series elasticity between the motor and the joint, N m/rad for a hinge or N/m
+  // for a slide; zero (the default) couples them rigidly. A claw that squeezes
+  // through flex wheels stores its grip in their compression: the motor holds its
+  // own shaft, not the jaw, so a V5 HOLD keeps the squeeze after the button is let
+  // go. Rigid wheel contact is far stiffer than a 30A flex wheel, so without this
+  // a held jaw lost almost all of its grip the moment the close command stopped.
+  double series_stiffness{};
+  // Optional string spool for a motor-driven slide; replaces output_per_motor_rev.
+  bool has_spool{};
+  SpoolSpec spool;
   // Reflected inertia of the motor's own rotor at this joint, in kg m^2 for a
   // hinge and kg for a slide. Zero derives it from the gearing, which is almost
   // always what you want: a reduction multiplies rotor inertia by the square of
@@ -237,6 +289,16 @@ struct OdometryConfig {
   double update_hz{100};       // The team's odometry task runs at 100 Hz.
   bool use_imu_heading{true};  // Their EKF lets the IMU dominate heading.
 };
+// A V5 Rotation sensor on a passive tracking wheel (sensors.rotation). The team
+// program reads it through pros::Rotation; the simulator treats the wheel as ideal:
+// it rolls exactly with the chassis at its point, with no slip or backlash. That is
+// a model of a well-sprung tracking wheel, not a measurement of one.
+struct RotationSensorConfig {
+  int port{};
+  double x_m{}, y_m{};      // contact point in the chassis frame (as wheels' x_m, y_m)
+  double angle_deg{90};     // rolling direction, as wheels' drive_angle_deg (90 = forward)
+  double diameter_m{};      // e.g. 0.06985 for a 2.75 in omni
+};
 struct VisualMesh {
   std::string body;
   std::filesystem::path file;
@@ -244,8 +306,44 @@ struct VisualMesh {
   std::array<double,4> rgba{.65,.67,.70,1};
   std::string material{"aluminum"}; // Render-only surface response; preserves source RGBA.
 };
+// Drivetrain response calibration (quality Step 3), fitted from real voltage runs by
+// `tools/driver-eval.py fit`. Optional under either physics mode; every default leaves
+// the drive law exactly as it was. All values act at runtime, not in the generated
+// model, so changing them never recompiles CAD meshes. Wheel-tile grip and omni slip
+// are not here: they belong to Step 4.
+struct DriveResponse {
+  bool present{};
+  std::string source;               // Required when present: where the values came from.
+  double torque_scale{1};           // [-] multiplies drive stall and maximum torque.
+  double free_speed_scale{1};       // [-] multiplies drive free speed (back-EMF constant).
+  double friction_torque_nm{0};     // [N m per motor, cartridge output] Coulomb loss.
+  double viscous_drag_nm_per_rad_s{0}; // [N m s/rad per motor, cartridge output].
+  double brake_scale{1};            // [-] multiplies short-circuit braking at zero volts.
+  double command_delay_s{0};        // [s] command-to-motor latency, a whole number of physics steps.
+  double side_balance{0};           // [-] left torque x(1+b), right x(1-b); tank only.
+  double yaw_inertia_scale{1};      // [-] multiplies the chassis yaw inertia.
+};
+// Wheel-tile and wall contact calibration (quality Step 4), fitted by
+// `tools/contact-eval.py fit` from pull, glide, wall and drift tests. Optional under
+// either physics mode; each value present replaces the profile (or standard) value,
+// and an absent value leaves it alone. All act at runtime. Motor response (Step 3),
+// mass and yaw inertia are never adjusted here.
+struct ContactResponse {
+  bool present{};
+  std::string source;                         // Required when present.
+  std::optional<double> drive_friction;       // [-] peak wheel-tile friction along the wheel.
+  std::optional<double> roller_friction;      // [-] omni roller resistance across the wheel.
+  std::optional<double> slip_speed_m_s;       // [m/s] slip at which drive grip reaches tanh(1).
+  std::optional<double> roller_slip_speed_m_s;// [m/s] roller speed at which roller resistance reaches tanh(1).
+  std::optional<double> rolling_resistance;   // [-] rolling resistance coefficient at the hub.
+  std::optional<double> wall_friction;        // [-] robot-to-perimeter-wall friction (default: collision_friction).
+};
+// Speed below which the Coulomb loss is smoothed, at the motor's cartridge output.
+inline constexpr double drive_friction_smoothing_rad_s = 2.0;
 struct Config {
   bool cad_preview{}; // Static visual inspection; stepping is disabled.
+  DriveResponse drive_response;
+  ContactResponse contact_response;
   // Unmeasured parameters, named by the profile and reported in telemetry so a
   // provisional robot is never mistaken for a calibrated one.
   std::vector<std::string> provisional;
@@ -266,6 +364,7 @@ struct Config {
   std::vector<CollisionBox> collision_boxes;
   ImuConfig imu;
   OdometryConfig odometry;
+  std::vector<RotationSensorConfig> rotation_sensors;
   LiftConfig lift;
   ClawConfig claw;
   std::vector<RollerConfig> rollers;

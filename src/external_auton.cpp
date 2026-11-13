@@ -60,6 +60,7 @@ ExternalAuton::ExternalAuton(const std::filesystem::path& library,const Config& 
     // Optional: libraries without them run autonomous only.
     mode_=reinterpret_cast<int(*)(int32_t)>(dlsym(handle_,"vexsim_program_mode"));
     controller_=reinterpret_cast<void(*)(const vexsim_controller_input*)>(dlsym(handle_,"vexsim_controller_update"));
+    error_=reinterpret_cast<const char*(*)()>(dlsym(handle_,"vexsim_auton_error"));
   }catch(...){dlclose(handle_);handle_=nullptr;throw;}
 }
 ExternalAuton::~ExternalAuton(){if(handle_)dlclose(handle_);}
@@ -87,7 +88,11 @@ std::optional<Command> ExternalAuton::advance(const State& state,double dt_s,con
   vexsim_auton_command out{};
   const int status=step_(&frame,dt_s,&out);
   if(status==0){running_=false;load_request_={};return std::nullopt;}
-  if(status!=1)throw std::runtime_error("autonomous plug-in step failed with code "+std::to_string(status));
+  if(status!=1){
+    // A plug-in may say why (the PROS/VEXcode bridge reports how the team program died).
+    const char* why=error_?error_():nullptr;
+    throw std::runtime_error(why&&*why?std::string(why):"autonomous plug-in step failed with code "+std::to_string(status));
+  }
   effort(out.forward,"forward");effort(out.strafe,"strafe");effort(out.turn,"turn");
   effort(out.lift,"lift");effort(out.claw,"claw");effort(out.intake,"intake");
   effort(out.gripper,"gripper");effort(out.toggle_roller,"toggle roller");

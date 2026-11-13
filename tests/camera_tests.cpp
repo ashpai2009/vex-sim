@@ -11,6 +11,45 @@ int main(int argc,char** argv){
     struct Scene {mjvScene value{};Scene(const mjModel* m){mjv_defaultScene(&value);mjv_makeScene(m,&value,5000);}~Scene(){mjv_freeScene(&value);}} scene(sim.model());
     mjvOption options;mjv_defaultOption(&options);
     auto station=driver_station_camera(sim.config().field_side_m);
+    // The first field orbit stands on the robot's side of the field, so the robot is
+    // in the near half of the frame and not under the top-left panels.
+    {
+      const double side=sim.config().field_side_m;
+      for(const auto& [x,y]:{std::pair{-1.2,1.5},{1.4,-.3},{.3,-1.5},{-1.5,.2},{0.,0.}}){
+        auto orbit=field_orbit_camera(side,x,y);
+        mjv_updateScene(sim.model(),sim.render_data(),&options,nullptr,&orbit,mjCAT_ALL,&scene.value);
+        const auto* eye=scene.value.camera[0].pos;
+        require(std::max(std::abs(eye[0]),std::abs(eye[1]))>side/2,"orbit eye is outside the perimeter");
+        if(std::hypot(x,y)>.25)require(eye[0]*x+eye[1]*y>0,"orbit eye stands on the robot's side of the field");
+        else require(eye[1]<-side/2,"a robot near the middle keeps the south view");
+        require(std::abs(std::remainder(orbit.azimuth,90.))<1e-9,"orbit stays square to the field");
+        // With the imported-mechanism panel (410 points wide down the left) and the
+        // footer (82 points), at 3:2, 16:9, 4:3 and the 760x560 minimum: every
+        // perimeter corner lands in the window, right of the panel and above the
+        // footer. Projected through MuJoCo's own camera, not the framing's model.
+        for(const auto& [w,h]:{std::pair{1200,800},{1600,900},{1024,768},{760,560}}){
+          OrbitLayout layout;layout.aspect=double(w)/h;layout.left=410./w;layout.bottom=82./h;
+          layout.fovy_deg=sim.model()->vis.global.fovy;layout.wall_height_m=sim.config().wall_height_m;
+          auto framed=field_orbit_camera(side,x,y,layout);
+          mjv_updateScene(sim.model(),sim.render_data(),&options,nullptr,&framed,mjCAT_ALL,&scene.value);
+          const auto& cam=scene.value.camera[0];
+          const double f[3]{cam.forward[0],cam.forward[1],cam.forward[2]},up[3]{cam.up[0],cam.up[1],cam.up[2]};
+          const double right[3]{f[1]*up[2]-f[2]*up[1],f[2]*up[0]-f[0]*up[2],f[0]*up[1]-f[1]*up[0]};
+          const double fovy=layout.fovy_deg*pi/180;
+          for(double cx:{-side/2,side/2})for(double cy:{-side/2,side/2})for(double cz:{0.,sim.config().wall_height_m}){
+            const double d[3]{cx-cam.pos[0],cy-cam.pos[1],cz-cam.pos[2]};
+            const double depth=d[0]*f[0]+d[1]*f[1]+d[2]*f[2];
+            const double u_=(d[0]*right[0]+d[1]*right[1]+d[2]*right[2])/depth/std::tan(fovy/2)/layout.aspect;
+            const double v_=(d[0]*up[0]+d[1]*up[1]+d[2]*up[2])/depth/std::tan(fovy/2);
+            const double px=(u_+1)/2,py=(1-v_)/2;   // 0..1 from the top-left
+            require(depth>0&&px>0&&px<1&&py>0&&py<1,"every field corner is inside the window");
+            require(px>=layout.left,"no field corner is under the mechanism panel");
+            require(py<=1-layout.bottom,"no field corner is under the footer");
+          }
+        }
+      }
+    }
+
     mjv_updateScene(sim.model(),sim.render_data(),&options,nullptr,&station,mjCAT_ALL,&scene.value);
     const auto* station_eye=scene.value.camera[0].pos;
     require(std::abs(station_eye[0])<.05&&station_eye[1]<-sim.config().field_side_m/2-.4&&

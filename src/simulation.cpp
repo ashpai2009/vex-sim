@@ -3,6 +3,7 @@
 #include "vexsim/model.hpp"
 #include "vexsim/visuals.hpp"
 #include "vexsim/start_placement.hpp"
+#include "vexsim/override_scoring.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -13,6 +14,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <cstdint>
+#include <cstdio>
 #include <unistd.h>
 #include <cstdlib>
 #include <filesystem>
@@ -38,7 +40,10 @@ std::filesystem::path model_cache_directory() {
     std::filesystem::create_directories(caches, ignored);
     if (std::filesystem::is_directory(caches, ignored)) return caches;
   }
-  return std::filesystem::temp_directory_path(ignored);
+  // An empty path (no usable directory) disables the cache rather than writing
+  // into the current directory.
+  auto temp = std::filesystem::temp_directory_path(ignored);
+  return ignored ? std::filesystem::path{} : temp;
 }
 // An entry is as large as the compiled meshes (393 MB for this robot), so only
 // the current model and one predecessor are kept.
@@ -61,6 +66,12 @@ bool body_descends_from(const mjModel* m,int body,int ancestor) {
   return false;
 }
 int grasp_contact_filter(const mjModel* m,mjData* d,int g1,int g2) {
+  // Installing mjcb_contactfilter replaces MuJoCo's own geom contype/conaffinity
+  // test; only its body-level broadphase prune remains. Until Step 5 nothing put
+  // the test back, so any two geoms on bodies that passed the prune could collide
+  // whatever their bits said: the 1516X Toggle flexwheels (32/17) struck the
+  // perimeter (4/6) rigidly. Applied first, exactly as MuJoCo's default would.
+  if(!(m->geom_contype[g1]&m->geom_conaffinity[g2])&&!(m->geom_contype[g2]&m->geom_conaffinity[g1]))return 1;
   if(m->nuserdata>=userdata_start_bodies && d->userdata[0]==grasp_userdata_tag) {
     const int b1=m->geom_bodyid[g1],b2=m->geom_bodyid[g2];
     for(int slot=1;slot<=2;++slot) {
@@ -82,6 +93,19 @@ int grasp_contact_filter(const mjModel* m,mjData* d,int g1,int g2) {
 void install_grasp_filter() {
   static std::once_flag once;
   std::call_once(once,[]{previous_contact_filter=mjcb_contactfilter;mjcb_contactfilter=grasp_contact_filter;});
+}
+// MuJoCo's default warning handler prints to stdout, which corrupts the JSON that
+// the headless tools print there (for example a failed best-effort cache write).
+// Warnings go to stderr and MuJoCo's log file instead, unless an app set its own.
+void install_warning_handler() {
+  static std::once_flag once;
+  std::call_once(once,[]{
+    if(mju_user_warning)return;
+    mju_user_warning=[](const char* message){
+      std::fprintf(stderr,"MuJoCo warning: %s\n",message);
+      mju_writeLog("WARNING",message);
+    };
+  });
 }
 }
 std::vector<double> mix_drive(const Config& c, Command command) {
@@ -119,15 +143,25 @@ std::vector<double> mix_drive(const Config& c, Command command) {
   for (auto& v : result) v /= largest;
   return result;
 }
-double motor_torque(const Config& c, double voltage, double wheel_speed, bool brake, int motors) {
+double motor_torque(const Config& c, double voltage, double wheel_speed, bool brake, int motors, double side_gain) {
   if (motors < 1) throw std::runtime_error("a driven wheel needs at least one motor");
-  if (!brake && std::abs(voltage) < 1e-12)
-    return -c.bearing_drag_nm_per_rad_s * wheel_speed;
+  const auto& k = c.drive_response;  // Defaults (scales 1, losses 0) reproduce the plain law exactly.
   const double motor_speed = wheel_speed * c.external_ratio;
-  const double free_speed = c.free_speed_rpm * 2 * pi / 60;
-  const double torque = std::clamp(c.stall_torque_nm * (voltage / c.nominal_voltage_v - motor_speed / free_speed),
-    -c.max_torque_nm, c.max_torque_nm);
-  return torque * motors * c.external_ratio * c.efficiency - c.bearing_drag_nm_per_rad_s * wheel_speed;
+  // Drivetrain losses fitted in Step 3, per motor at its cartridge output. They act
+  // whether the motor drives, brakes or coasts, as gearbox friction does.
+  const double loss = k.friction_torque_nm * std::tanh(motor_speed / drive_friction_smoothing_rad_s)
+                    + k.viscous_drag_nm_per_rad_s * motor_speed;
+  if (!brake && std::abs(voltage) < 1e-12)
+    return -loss * motors * c.external_ratio - c.bearing_drag_nm_per_rad_s * wheel_speed;
+  const double free_speed = c.free_speed_rpm * k.free_speed_scale * 2 * pi / 60;
+  const double stall = c.stall_torque_nm * k.torque_scale * side_gain;
+  const double limit = c.max_torque_nm * k.torque_scale * side_gain;
+  // Short-circuit braking is the back-EMF term with no applied voltage.
+  const double emf = std::abs(voltage) < 1e-12 ? k.brake_scale * motor_speed / free_speed : motor_speed / free_speed;
+  const double torque = std::clamp(stall * (voltage / c.nominal_voltage_v - emf), -limit, limit);
+  // Same operation order as before the calibration existed, so unset values are bit-identical.
+  return torque * motors * c.external_ratio * c.efficiency - loss * motors * c.external_ratio
+    - c.bearing_drag_nm_per_rad_s * wheel_speed;
 }
 double lift_leverage(const LiftConfig& lift) {
   // Cable speed is spool speed times radius; the cascade multiplies carriage travel.
@@ -144,6 +178,7 @@ double cartridge_stall(double rpm) { return rpm == 100 ? 2.1 : rpm == 200 ? 1.05
 }
 Simulation::Simulation(Config config) : config_(std::move(config)), brake_(config_.brake) {
   install_grasp_filter();
+  install_warning_handler();
   config_.validate();
   (void)mix_drive(config_, {});
   const auto xml = make_model(config_);
@@ -166,8 +201,9 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
     }
     std::ostringstream name; name.imbue(std::locale::classic());
     name << "model-" << std::hex << key << '-' << std::dec << xml.size() << ".mjb";
-    cached = model_cache_directory()/name.str();
-    if (std::filesystem::exists(cached, ignored)) {
+    const auto directory = model_cache_directory();
+    if (!directory.empty()) cached = directory/name.str();
+    if (!cached.empty() && std::filesystem::exists(cached, ignored)) {
       model_.reset(mj_loadModel(cached.string().c_str(), nullptr));
       // A truncated or foreign file must never become the robot: fall through
       // to a full compile instead, and replace the entry.
@@ -217,12 +253,29 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
   if (chassis_ < 0 || chassis_joint < 0) throw std::runtime_error("chassis body missing from the generated model");
   chassis_qpos_ = model_->jnt_qposadr[chassis_joint];
   chassis_dof_ = model_->jnt_dofadr[chassis_joint];
+  // Step 3 yaw inertia, applied to this run's model after the cache is written, so
+  // the cached compiled model never depends on a calibration value.
+  if (config_.drive_response.yaw_inertia_scale != 1)
+    model_->body_inertia[3*chassis_+2] *= config_.drive_response.yaw_inertia_scale;
   floor_ = mj_name2id(model_.get(), mjOBJ_GEOM, "floor");
+  for (int w = 0; w < 4; ++w) walls_[w] = mj_name2id(model_.get(), mjOBJ_GEOM, ("wall"+std::to_string(w)).c_str());
+  // Step 4 wall friction, at runtime so the compiled model and its cache never change.
+  // A higher priority makes MuJoCo use the wall's friction for every contact with it.
+  if (config_.contact_response.wall_friction)
+    for (int g : walls_) if (g >= 0) {
+      model_->geom_friction[3*g] = *config_.contact_response.wall_friction;
+      model_->geom_priority[g] = 10;
+    }
   const size_t wheel_count = config_.wheels.size();
   if (config_.wheel_motors.size() != wheel_count || config_.wheel_sign.size() != wheel_count)
     throw std::runtime_error("wheel_motors and wheel_sign must list one entry per wheel");
   body_.assign(wheel_count, -1); geom_.assign(wheel_count, -1); dof_.assign(wheel_count, -1); qpos_.assign(wheel_count, -1);
   wheels_.assign(wheel_count, {}); loads_.assign(wheel_count, 0); voltages_.assign(wheel_count, 0);
+  side_gain_.assign(wheel_count, 1.0);
+  for (size_t i = 0; i < wheel_count; ++i) if (config_.drive_response.side_balance != 0)
+    side_gain_[i] = config_.wheels[i].x_m < 0 ? 1 + config_.drive_response.side_balance : 1 - config_.drive_response.side_balance;
+  delay_ticks_ = static_cast<int>(std::llround(config_.drive_response.command_delay_s / config_.timestep_s));
+  delayed_.assign(static_cast<size_t>(delay_ticks_), {std::vector<double>(wheel_count, 0.), {}});
   encoder_previous_rad_.assign(wheel_count, 0); encoder_tare_rad_.assign(wheel_count, 0);
   for (size_t i = 0; i < wheel_count; ++i) {
     body_[i] = mj_name2id(model_.get(), mjOBJ_BODY, ("wheel"+std::to_string(i)).c_str());
@@ -262,6 +315,9 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
   imported_target_.assign(config_.bodies.size(), 0.0);
   imported_voltage_.assign(config_.bodies.size(), 0.0);
   imported_driven_.assign(config_.bodies.size(), false);
+  ratchet_pawl_.assign(config_.bodies.size(), std::nan(""));
+  rotor_position_.assign(config_.bodies.size(), std::nan(""));
+  rotor_speed_.assign(config_.bodies.size(), 0.); rotor_load_.assign(config_.bodies.size(), 0.);
   piston_extended_.assign(config_.bodies.size(), 0); piston_pressed_.assign(config_.bodies.size(), 0);
   if (config_.has_field) {
     for (size_t i = 0; i < config_.field.pieces.size(); ++i) {
@@ -303,7 +359,11 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
   }
   if(config_.has_field)for(const auto& structure:config_.field.structures)if(structure.shape=="override_goal"){
     const int body=mj_name2id(model_.get(),mjOBJ_BODY,structure.name.c_str());
-    if(body>=0){goal_body_.push_back(body);goal_top_m_.push_back(structure.position_m[2]+structure.size_m[2]);}
+    if(body>=0){goal_body_.push_back(body);goal_top_m_.push_back(structure.position_m[2]+structure.size_m[2]);
+      // Alliance Goal colour (decides each Quadrant's colour for RSC3), read from the
+      // Goal's drawn colour: saturated red or blue; the neutral Goals are gray.
+      const auto& c=structure.rgba;
+      goal_colour_.push_back(c[0]>.5&&c[0]>3*c[2]?'r':c[2]>.5&&c[2]>3*c[0]?'b':'n');}
   }
   if(config_.has_field)for(const auto& s:config_.field.structures)if(s.shape=="override_loader"){
     const int joint=mj_name2id(model_.get(),mjOBJ_JOINT,(s.name+"_slide").c_str());
@@ -319,7 +379,7 @@ Simulation::Simulation(Config config) : config_(std::move(config)), brake_(confi
     else if(name=="claw"&&claw_dof_>=0)source={claw_qpos_,claw_dof_,1/config_.claw.gear_ratio};
     else {
       for(const auto& entry:imported_)if(entry.dof>=0&&config_.bodies[entry.body].name==name){
-        source={entry.qpos,entry.dof,entry.leverage};break;}
+        source={entry.qpos,entry.dof,entry.leverage,static_cast<int>(entry.body)};break;}
       // A roller turns at its motor's speed; a mirrored roller turns the other way.
       const std::string command=name=="toggle_roller"?"toggle":name;
       if(source.qpos<0)for(size_t r=0;r<config_.rollers.size();++r){
@@ -427,6 +487,19 @@ void Simulation::place_robot(double x_m, double y_m, double heading_deg) {
   odometry_state_.vx_m_s=odometry_state_.vy_m_s=odometry_state_.error_m=0;
   true_rotation_deg_=imu_reading_deg_=imu_sampled_deg_=0;
   mj_forward(model_.get(),data_.get());
+  // The footprint above is a bound built from the profile; the solver acts on the
+  // actual collision geometry. Any robot proxy left more than 1 mm inside the
+  // perimeter would be pushed out on the first step, so the pose is refused.
+  for(int i=0;i<data_->ncon;++i){
+    const auto& contact=data_->contact[i];if(contact.dist>=-.001)continue;
+    const bool wall1=std::find(walls_.begin(),walls_.end(),contact.geom1)!=walls_.end();
+    const bool wall2=std::find(walls_.begin(),walls_.end(),contact.geom2)!=walls_.end();
+    if(wall1==wall2)continue;
+    if(robot_body(model_->geom_bodyid[wall1?contact.geom2:contact.geom1])){
+      const char* name=mj_id2name(model_.get(),mjOBJ_GEOM,wall1?contact.geom2:contact.geom1);
+      throw std::runtime_error(std::string("start pose puts ")+(name?name:"a robot part")+" through the perimeter wall");
+    }
+  }
   if(!preload_alliance_.empty()&&ticks_==0)seat_preload();
   // The picker may set the robot against a loose Scoring Object or a Toggle.
   // Remember only the objects touched by this pose. They keep colliding with
@@ -503,7 +576,8 @@ std::string Simulation::start_contact_violation() const {
 }
 void Simulation::reset() {
   mj_resetData(model_.get(), data_.get());start_grace_body_.clear();
-  ticks_ = 0; wheels_.assign(wheels_.size(), {}); std::fill(loads_.begin(), loads_.end(), 0.); std::fill(voltages_.begin(), voltages_.end(), 0.); wheel_stop_.clear(); brake_ = config_.brake; mechanisms_ = {}; lift_target_m_ = 0; profile_ = {};
+  ticks_ = 0; wheels_.assign(wheels_.size(), {}); std::fill(loads_.begin(), loads_.end(), 0.); std::fill(voltages_.begin(), voltages_.end(), 0.); wheel_stop_.clear(); brake_ = config_.brake; mechanisms_ = {};
+  delayed_.assign(static_cast<size_t>(delay_ticks_), {std::vector<double>(voltages_.size(), 0.), {}}); lift_target_m_ = 0; profile_ = {};
   if (claw_qpos_ >= 0) data_->qpos[claw_qpos_] = radians(config_.claw.start_angle_deg);
   claw_target_rad_=radians(config_.claw.start_angle_deg);
   for (size_t i = 0; i < imported_.size(); ++i) {
@@ -514,6 +588,8 @@ void Simulation::reset() {
     imported_target_[i] = start;
     imported_voltage_[i] = 0;
     imported_driven_[i] = false;
+    ratchet_pawl_[i] = std::nan("");
+    rotor_position_[i] = std::nan(""); rotor_speed_[i] = 0; rotor_load_[i] = 0;
     piston_pressed_[i] = 0;
     const auto& spec = config_.bodies[entry.body];
     piston_extended_[i] = spec.start > (spec.min + spec.max) / 2;
@@ -525,6 +601,7 @@ void Simulation::reset() {
   imu_random_=config_.imu.seed;imu_state_={};previous_heading_rad_=radians(config_.start_heading_deg);
   for(size_t i=0;i<piece_active_.size();++i)piece_active_[i]=!config_.field.pieces[i].match_load;
   for(size_t index:match_pairs_)data_->eq_active[nested_pairs_[index].equality]=0;
+  for(auto& pair:nested_pairs_)pair.tension_steps=0;
   std::fill(loader_target_.begin(),loader_target_.end(),0);
   if(thread_pool_ && !data_->threadpool)mju_bindThreadPool(data_.get(),thread_pool_.get());
   mj_forward(model_.get(), data_.get());
@@ -578,17 +655,22 @@ void Simulation::apply_contacts() {
       driven=std::clamp(driven,-driven_limit,driven_limit);
       roller=std::clamp(roller,-roller_limit,roller_limit);
       mjtNum force[3]{driven*wx - roller*wy, driven*wy + roller*wx, 0};
-      // Rolling resistance depends on hub velocity, not slipping surface velocity.
+      mj_applyFT(m, d, force, nullptr, contact.pos, body_[i], d->qfrc_applied);
+      // Rolling resistance depends on hub velocity, not slipping surface velocity, and
+      // acts at the hub. Applied at the contact patch (as it was until Step 4) it also
+      // spun the wheel forward, and the slip friction handed the force straight back:
+      // a free wheel kept about a fifth of it and a driven wheel at steady speed none.
       mj_jac(m, d, jacobian_.data(), nullptr, d->xpos+3*body_[i], body_[i]);
       double hubx = 0, huby = 0;
       for (int j = 0; j < m->nv; ++j) { hubx += jacobian_[j]*d->qvel[j]; huby += jacobian_[m->nv+j]*d->qvel[j]; }
       const double hub_speed = std::hypot(hubx, huby);
+      mjtNum resist[3]{0, 0, 0};
       if (hub_speed > 1e-9) {
         const double resistance = config_.rolling_resistance*load*std::tanh(hub_speed/config_.resistance_speed_m_s);
-        force[0] -= resistance*hubx/hub_speed; force[1] -= resistance*huby/hub_speed;
+        resist[0] = -resistance*hubx/hub_speed; resist[1] = -resistance*huby/hub_speed;
+        mj_applyFT(m, d, resist, nullptr, d->xpos+3*body_[i], body_[i], d->qfrc_applied);
       }
-      mj_applyFT(m, d, force, nullptr, contact.pos, body_[i], d->qfrc_applied);
-      wheels_[i].force_n = std::hypot(force[0], force[1]); wheels_[i].slip_m_s = slip;
+      wheels_[i].force_n = std::hypot(force[0]+resist[0], force[1]+resist[1]); wheels_[i].slip_m_s = slip;
     }
   }
 }
@@ -630,21 +712,53 @@ void Simulation::step(Command command) {
   mj_step1(model_.get(), data_.get());
   profile_.collision_s+=std::chrono::duration<double>(std::chrono::steady_clock::now()-step1_start).count();
   mju_zero(data_->qfrc_applied, model_->nv);
+  if (ledger_enabled_) {
+    // The ledger describes the state MuJoCo has just evaluated in step1: the
+    // energies of this step's starting state and the work booked before it.
+    ledger_ = ledger_pending_;
+    ledger_.kinetic_j = data_->energy[1]; ledger_.potential_j = data_->energy[0];
+    ledger_.toggle_law_force_n = ledger_.toggle_law_stored_j = 0; ledger_.steps = ticks_;
+    for (int b = 1; b < model_->nbody; ++b) if (robot_body(b)) {
+      mjtNum v[6]{}; mj_objectVelocity(model_.get(), data_.get(), mjOBJ_BODY, b, v, 1);
+      const auto* inertia = model_->body_inertia + 3 * b;
+      ledger_.robot_kinetic_j += .5 * model_->body_mass[b] * (v[3]*v[3] + v[4]*v[4] + v[5]*v[5])
+                               + .5 * (inertia[0]*v[0]*v[0] + inertia[1]*v[1]*v[1] + inertia[2]*v[2]*v[2]);
+    }
+    // Rotor inertia reflected through the gearing (MuJoCo armature) spins with the
+    // wheels and mechanisms, and MuJoCo's own kinetic energy includes it.
+    for (int j = 0; j < model_->nv; ++j) if (robot_body(model_->dof_bodyid[j]))
+      ledger_.robot_kinetic_j += .5 * model_->dof_armature[j] * data_->qvel[j] * data_->qvel[j];
+    std::fill(ledger_force_.begin(), ledger_force_.end(), 0.);
+    std::fill(ledger_snapshot_.begin(), ledger_snapshot_.end(), 0.);
+    std::copy(data_->qvel, data_->qvel + model_->nv, ledger_velocity_.begin());
+  }
+  // Step 3 command latency: the motors act on what was commanded delay_ticks_ physics
+  // steps ago. Zero delay uses the current command directly, as before.
+  const std::vector<double>* applied = &voltages_;
+  const std::vector<Command::Stop>* applied_stop = &wheel_stop_;
+  if (delay_ticks_ > 0) {
+    delayed_.emplace_back(voltages_, wheel_stop_);
+    while (delayed_.size() > static_cast<size_t>(delay_ticks_) + 1) delayed_.pop_front();
+    applied = &delayed_.front().first;
+    applied_stop = &delayed_.front().second;
+  }
   for (size_t i = 0; i < wheels_.size(); ++i) {
     wheels_[i] = {};
-    wheels_[i].voltage_v = voltages_[i];
-    const auto stop = wheel_stop_.empty() ? Command::Stop::Default : wheel_stop_[i];
+    wheels_[i].voltage_v = (*applied)[i];
+    const auto stop = applied_stop->empty() ? Command::Stop::Default : (*applied_stop)[i];
     const bool brake = stop == Command::Stop::Default ? brake_ : stop == Command::Stop::Brake;
     // A wheel with no motor of its own rides its chain and only drags.
     wheels_[i].torque_nm = config_.wheel_motors[i] > 0 ?
-      motor_torque(config_, voltages_[i], data_->qvel[dof_[i]], brake, config_.wheel_motors[i]) :
+      motor_torque(config_, (*applied)[i], data_->qvel[dof_[i]], brake, config_.wheel_motors[i], side_gain_[i]) :
       -config_.bearing_drag_nm_per_rad_s * data_->qvel[dof_[i]];
     data_->qfrc_applied[dof_[i]] = wheels_[i].torque_nm;
   }
+  ledger_mark(ledger_drive);
   for(size_t i=0;i<piece_active_.size();++i)if(!piece_active_[i] && !(model_->opt.enableflags & mjENBL_SLEEP))
     data_->qfrc_applied[piece_dof_[i]+2]+=model_->body_mass[piece_body_[i]]*config_.gravity_m_s2;
   for(size_t i=0;i<loader_dof_.size();++i){const int d=loader_dof_[i],q=loader_qpos_[i];
     data_->qfrc_applied[d]+=std::clamp(.3*config_.gravity_m_s2+180*(loader_target_[i]-data_->qpos[q])-14*data_->qvel[d],-30.,30.);}
+  ledger_mark(ledger_assist);
   for(size_t i=0;i<roller_dof_.size();++i){const auto& roller=config_.rollers[i];
     if(!roller.linked_to.empty())continue; // Chain constraints transfer this load to the source motor.
     // A reversed roller turns the other way for the same command, which is how a
@@ -658,9 +772,19 @@ void Simulation::step(Command command) {
       cartridge_stall(roller.cartridge_rpm),roller.cartridge_rpm,1,.85,config_.supply_voltage_v)*
       (config_.controls.coupled_intakes?1.:.5);
   }
+  ledger_mark(ledger_mechanism);
   // Deforming flexwheel against the triangular Toggle: compliant pressure and
   // slipping transmission, replacing the rigid cylinder/triangle contact only.
   // This bounds normal energy while keeping reaction forces and motor loading.
+  // The bar is treated as the cylinder its blade tips sweep (30.2 mm), so the
+  // pressure is a function of distance from the axis alone and a turning bar
+  // cannot pump the wheel; the wheel is pushed only once its undeformed surface
+  // overlaps that cylinder. Until Step 5 pressure began 4 mm outside it, which
+  // pushed the robot through air even with a blade tip facing the wheel. Facing
+  // a flat side (15.1 mm from the axis) the swept cylinder still engages up to
+  // 15 mm early: a deliberate approximation of a flexwheel conforming to a
+  // turning bar, kept because a rigid single-point triangle contact detents the
+  // bar on a face (docs/IMPACT_VALIDATION.md). Constants are unmeasured.
   for(size_t r=0;r<config_.rollers.size();++r)if(config_.rollers[r].command=="toggle"&&roller_geom_[r]>=0){
     const int wheel=model_->geom_bodyid[roller_geom_[r]];const auto* at=data_->xpos+3*wheel;
     for(size_t t=0;t<toggle_body_.size();++t){const int bar=toggle_body_[t];
@@ -671,11 +795,16 @@ void Simulation::step(Command command) {
       if(std::abs(along)>.3301+config_.rollers[r].width_m/2)continue;
       for(int k=0;k<3;++k){point[k]=center[k]+along*rotation[3*k];normal[k]=at[k]-point[k];}
       const double distance=mju_normalize3(normal),gap=distance-config_.rollers[r].radius_m-.0302;
-      if(gap>.006||distance<1e-6)continue;
+      if(gap>=0||distance<1e-6)continue;
+      if(ledger_enabled_){  // Elastic part of the pressure: 450 N/m up to its 12 N limit, then constant.
+        const double knee=12./450,squeeze=-gap;
+        ledger_.toggle_law_stored_j+=squeeze<=knee?.5*450*squeeze*squeeze:.5*12*knee+12*(squeeze-knee);
+      }
       mjtNum velocity[6]{};mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,wheel,velocity,0);
       const double normal_speed=normal[0]*velocity[3]+normal[1]*velocity[4]+normal[2]*velocity[5];
-      const double pressure=std::clamp(450*(.004-gap)-8*normal_speed,0.,12.);
+      const double pressure=std::clamp(-450*gap-8*normal_speed,0.,12.);
       mjtNum force[3];mju_scl3(force,normal,pressure);
+      if(ledger_enabled_)ledger_.toggle_law_force_n+=pressure;
       mj_applyFT(model_.get(),data_.get(),force,nullptr,at,wheel,data_->qfrc_applied);
       mju_scl3(force,force,-1);mj_applyFT(model_.get(),data_.get(),force,nullptr,point,bar,data_->qfrc_applied);
       constexpr double radius=.0302;
@@ -691,27 +820,87 @@ void Simulation::step(Command command) {
   // nanoseconds against a step measured in milliseconds.
   const auto mark=[]{return std::chrono::steady_clock::now();};
   const auto since=[](auto start){return std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();};
+  ledger_mark(ledger_toggle);
   auto phase=mark();
   apply_mechanisms(command);
   apply_imported(command);
+  ledger_mark(ledger_mechanism);
   profile_.mechanism_s+=since(phase);phase=mark();
   apply_grip(command);
-  apply_stack_posture();
+  ledger_mark(ledger_assist);
   profile_.grip_s+=since(phase);phase=mark();
   apply_contacts();
+  ledger_mark(ledger_tile);
+  if (external_active_) {
+    // Test harness pull: world-axis force at a chassis-fixed point.
+    const auto* r = data_->xmat + 9*chassis_;
+    const auto* o = data_->xpos + 3*chassis_;
+    mjtNum point[3], force[3]{external_force_[0], external_force_[1], external_force_[2]}, torque[3]{0, 0, 0};
+    for (int a = 0; a < 3; ++a)
+      point[a] = o[a] + r[3*a]*external_point_[0] + r[3*a+1]*external_point_[1] + r[3*a+2]*external_point_[2];
+    mj_applyFT(model_.get(), data_.get(), force, torque, point, chassis_, data_->qfrc_applied);
+  }
+  ledger_mark(ledger_external);
   profile_.traction_s+=since(phase);phase=mark();
   mj_step2(model_.get(), data_.get());
   profile_.mujoco_s+=since(phase);
+  if (ledger_enabled_) {
+    // Work over the step: each force times the mean of the velocities it acted
+    // between. With MuJoCo's velocity update this sums exactly to the change in
+    // kinetic energy, up to the implicit damping and configuration terms.
+    const int nv = model_->nv; const double dt = model_->opt.timestep;
+    auto work = [&](const mjtNum* force) {
+      double sum = 0;
+      for (int j = 0; j < nv; ++j) sum += force[j] * (ledger_velocity_[j] + data_->qvel[j]) / 2;
+      return sum * dt;
+    };
+    double* phases[ledger_phases]{&ledger_pending_.drive_j, &ledger_pending_.mechanism_j, &ledger_pending_.tile_friction_j,
+                                  &ledger_pending_.toggle_law_j, &ledger_pending_.field_assist_j, &ledger_pending_.external_j};
+    double* positive[ledger_phases]{nullptr, nullptr, &ledger_pending_.tile_friction_positive_j,
+                                    &ledger_pending_.toggle_law_positive_j, &ledger_pending_.field_assist_positive_j, nullptr};
+    for (int p = 0; p < ledger_phases; ++p) {
+      const double w = work(ledger_force_.data() + static_cast<size_t>(p) * nv);
+      *phases[p] += w;
+      if (positive[p] && w > 0) *positive[p] += w;
+    }
+    ledger_pending_.passive_j += work(data_->qfrc_passive);
+    const double constraint = work(data_->qfrc_constraint);
+    ledger_pending_.constraint_j += constraint;
+    if (constraint > 0) ledger_pending_.constraint_positive_j += constraint;
+  }
   capture_loads();
   // A nested upright pair remains one stack while standing or carried. Once
   // either part falls over, break the constraint and keep two free bodies.
-  for (const auto& pair:nested_pairs_) if(data_->eq_active[pair.equality] &&
-      !is_held(pair.cup) && !is_held(pair.pin)) {
+  // A pair an imported claw is squeezing is held as surely as one in the built-in
+  // claw's slots, even though no slot records it: a gripped pair leaning in the
+  // jaws has not fallen over (docs/CLAW_TRIALS.md).
+  auto gripped=[&](int index){
+    if(config_.bodies.empty())return false;
+    const int body=piece_body_[index];
+    for(int k=0;k<data_->ncon;++k){const int b1=model_->geom_bodyid[data_->contact[k].geom[0]],b2=model_->geom_bodyid[data_->contact[k].geom[1]];
+      if((b1==body&&robot_body(b2))||(b2==body&&robot_body(b1)))return true;}
+    return false;
+  };
+  // Two ways an ungripped pair separates: either member leaning past 15 deg (a
+  // safeguard: a tipped pair is no longer seated), or the weld pulling the Pin
+  // into the Cup by more than half the lighter member's weight for 10 ms, which
+  // only happens when something draws them apart (a Pin pulled out, a Cup left
+  // hanging): contact could not hold them, so neither does the weld. Held or
+  // gripped pairs stay together; whether a real Pin-in-Cup carries load in
+  // tension (a friction fit) is unmeasured (docs/TEAM_PHYSICAL_MEASUREMENTS.md).
+  for (auto& pair:nested_pairs_) {
+    if(!data_->eq_active[pair.equality]){pair.tension_steps=0;continue;}
+    if(is_held(pair.cup)||is_held(pair.pin)||gripped(pair.cup)||gripped(pair.pin)){pair.tension_steps=0;continue;}
     const auto* cup=data_->xmat+9*piece_body_[pair.cup];
     const auto* pin=data_->xmat+9*piece_body_[pair.pin];
-    if(std::abs(cup[8])<std::cos(radians(15)) || std::abs(pin[8])<std::cos(radians(15)))
-      data_->eq_active[pair.equality]=0;
+    const double lighter=std::min(model_->body_mass[piece_body_[pair.cup]],model_->body_mass[piece_body_[pair.pin]]);
+    pair.tension_steps=nested_weld_tension(pair)>.5*lighter*config_.gravity_m_s2?pair.tension_steps+1:0;
+    if(std::abs(cup[8])<std::cos(radians(15)) || std::abs(pin[8])<std::cos(radians(15)) ||
+       pair.tension_steps*config_.timestep_s>=.01-1e-9){
+      data_->eq_active[pair.equality]=0;pair.tension_steps=0;
+    }
   }
+  keep_leaning_pieces_awake();
   ++ticks_;++profile_.steps;
   // Rendering needs current poses, not a second collision detection and force solve.
   // Contacts/loads retain the completed physics step; step1 refreshes them next tick.
@@ -809,6 +998,42 @@ void Simulation::apply_imported(const Command& command) {
       // shaft to rest. Modelled as a 0.1 s spin-down of its own geared inertia, a
       // fixed model constant rather than a measurement.
       else data_->qfrc_applied[entry.dof] -= body_armature(body) / .1 * speed;
+      // The pawl. Slip is the shaft's angle against the source motor's, in motor
+      // radians, signed so that the engaging direction is positive. Overrunning
+      // forward carries the pawl with it; turning back by more than the tooth
+      // backlash catches, and the motor, which is holding, resists with a stiff
+      // spring capped at its own stall torque. Without this a released claw let a
+      // held Pin roll its flex wheels outward and fall (docs/CLAW_TRIALS.md). The
+      // 2 degree backlash and the spring are model constants, not measurements;
+      // the backlash also keeps the source's own end-stop rebound from kicking the
+      // shaft round.
+      {
+        const auto& src = imported_[static_cast<size_t>(source - config_.bodies.begin())];
+        const double direction = body.ratchet_direction;
+        // Behind a series spring the pawl sits on the motor side, with the rotor.
+        const size_t s_index = static_cast<size_t>(source - config_.bodies.begin());
+        const bool elastic = source->series_stiffness > 0 && !std::isnan(rotor_position_[s_index]);
+        const double source_angle = elastic ? rotor_position_[s_index] : data_->qpos[src.qpos];
+        const double source_speed = elastic ? rotor_speed_[s_index] : data_->qvel[src.dof];
+        const double slip = direction * (data_->qpos[entry.qpos] * entry.leverage - source_angle * src.leverage);
+        const double slip_rate = direction * (speed * entry.leverage - source_speed * src.leverage);
+        constexpr double backlash = 2 * pi / 180;
+        double& pawl = ratchet_pawl_[i];
+        if (engaged || std::isnan(pawl) || slip > pawl) pawl = slip;
+        else if (body.ratchet_backdrive == "locked" && slip < pawl - backlash) {
+          // Stiffness and damping on the geared rotor inertia, well inside what an
+          // explicit 2 ms step keeps stable; the cap is the motor holding at stall.
+          const double inertia = body_armature(body) + 1e-6;
+          const double stiffness = inertia * 4e4, damping = 2 * std::sqrt(stiffness * inertia);
+          const double hold = motor_stall_nm(source->cartridge_rpm, source->motor_power_w) * source->motors * source->efficiency;
+          const double motor_torque = std::clamp(stiffness * (pawl - backlash - slip) - damping * slip_rate, 0., hold);
+          // Motor torque reaches the shaft through its gearing, and its reaction
+          // loads the source joint the motor is holding.
+          data_->qfrc_applied[entry.dof] += direction * motor_torque * entry.leverage;
+          if (elastic) rotor_load_[s_index] -= direction * motor_torque * src.leverage;
+          else data_->qfrc_applied[src.dof] -= direction * motor_torque * src.leverage;
+        }
+      }
       continue;
     }
     if (body.command.empty()) continue;   // Passive linkage: it moves, nothing drives it.
@@ -837,10 +1062,19 @@ void Simulation::apply_imported(const Command& command) {
     const double stall = motor_stall_nm(body.cartridge_rpm, body.motor_power_w);
     const double capacity = stall * body.motors * body.efficiency;
     const double free_speed = body.cartridge_rpm * 2 * pi / 60;
+    // A spool's leverage changes as string winds on: motor radians per metre now.
+    const double leverage = body.has_spool ? spool_leverage(body.spool, position - low) : entry.leverage;
+    // A series-elastic joint: the motor drives and holds its own rotor, and the
+    // joint feels only the spring between them. Everything below then reads the
+    // rotor's position and speed where a rigid joint reads its own.
+    const bool elastic = body.series_stiffness > 0;
+    if (elastic && std::isnan(rotor_position_[i])) { rotor_position_[i] = data_->qpos[entry.qpos]; rotor_speed_[i] = speed; }
+    const double drive_position = elastic ? rotor_position_[i] : position;
+    const double drive_speed = elastic ? rotor_speed_[i] : speed;
     double voltage = 0;
     if (request && !request->latch && std::abs(request->value) > 1e-9) {
       voltage = std::clamp(request->value, -1.0, 1.0) * config_.supply_voltage_v;
-      imported_target_[i] = std::clamp(position, low, high);
+      imported_target_[i] = std::clamp(drive_position, low, high);
     } else if (body.hold) {
       if (request && request->latch) imported_target_[i] = std::clamp(request->target * entry.scale, low, high);
       // Cancel whatever gravity and Coriolis are doing to this joint, then close the
@@ -848,16 +1082,38 @@ void Simulation::apply_imported(const Command& command) {
       // holding torque from the mechanism's geometry is what lets an arbitrary
       // linkage hold station: nothing in this function has to know its shape.
       const double travel = std::max(high - low, 1e-6);
-      const double gain = body.hold_kp > 0 ? body.hold_kp : capacity * std::abs(entry.leverage) / (.1 * travel);
-      const double damping = body.hold_kd > 0 ? body.hold_kd : gain * .1;
-      const double desired = data_->qfrc_bias[entry.dof] + gain * (imported_target_[i] - position) - damping * speed;
-      voltage = std::clamp(config_.supply_voltage_v * (desired / (capacity * entry.leverage)
-                                                       + speed * entry.leverage / free_speed),
+      const double gain = body.hold_kp > 0 ? body.hold_kp : capacity * std::abs(leverage) / (.1 * travel);
+      double damping = body.hold_kd > 0 ? body.hold_kd : gain * .1;
+      // A series-elastic rotor is light: an explicit damper stronger than its
+      // inertia over half a step diverges, so the hold's damping is capped there.
+      if (elastic) damping = std::min(damping, .5 * rotor_inertia(body) / config_.timestep_s);
+      const double desired = data_->qfrc_bias[entry.dof] + gain * (imported_target_[i] - drive_position) - damping * drive_speed;
+      voltage = std::clamp(config_.supply_voltage_v * (desired / (capacity * leverage)
+                                                       + drive_speed * leverage / free_speed),
                            -config_.supply_voltage_v, config_.supply_voltage_v);
-    } else imported_target_[i] = std::clamp(position, low, high);
-    const double torque = geared_motor_torque(voltage, speed * entry.leverage, stall, body.cartridge_rpm,
+    } else imported_target_[i] = std::clamp(drive_position, low, high);
+    const double torque = geared_motor_torque(voltage, drive_speed * leverage, stall, body.cartridge_rpm,
                                               body.motors, body.efficiency, config_.supply_voltage_v);
-    data_->qfrc_applied[entry.dof] += torque * entry.leverage;
+    if (elastic) {
+      // Spring and a modest damper (half critical on the rotor) between rotor and
+      // joint; the rotor integrates semi-implicitly at the physics step, well inside
+      // its stability limit for any stiffness the validator allows.
+      const double inertia = rotor_inertia(body);
+      const double k = body.series_stiffness, c = std::sqrt(k * inertia);
+      // Spool backlash: motor-side slack, a dead band before the string pulls.
+      const double slack = body.has_spool ? body.spool.backlash_deg * pi / 180 / leverage / 2 : 0;
+      const double stretch = rotor_position_[i] - position;
+      const double engaged = stretch > slack ? stretch - slack : stretch < -slack ? stretch + slack : 0;
+      const double spring = k * engaged + (engaged != 0 ? c * (rotor_speed_[i] - speed) : 0);
+      const double net = torque * leverage - spring + rotor_load_[i];
+      rotor_load_[i] = 0;
+      rotor_speed_[i] += config_.timestep_s * net / inertia;
+      rotor_position_[i] += config_.timestep_s * rotor_speed_[i];
+      data_->qfrc_applied[entry.dof] += spring;
+      imported_voltage_[i] = voltage;
+      continue;
+    }
+    data_->qfrc_applied[entry.dof] += torque * leverage;
     imported_voltage_[i] = voltage;
   }
 }
@@ -878,59 +1134,65 @@ void Simulation::release_piece(bool eject) {
   held_={};
   for(int slot=0;slot<2;++slot)data_->userdata[slot+1]=ejecting_[slot]>=0?piece_body_[ejecting_[slot]]+1:0;
 }
-void Simulation::apply_stack_posture() {
-  // Standing Pins, Cups and the stacks built from them stand straight or fall;
-  // they do not come to rest at a lean. Only a piece that has nearly stopped is
-  // touched, so how a hit plays out is still the contact physics alone. At rest
-  // below the tip's balance angle a gentle damped torque finishes standing it
-  // up. Beyond that angle a resting piece must finish falling, even if it is
-  // touching the robot; otherwise a side contact can indefinitely prop a Pin
-  // at the angle seen beside the intake.
-  const double lying=radians(60);
-  for(size_t i=0;i<piece_body_.size();++i){
-    if(!piece_active_[i]||start_contact_graced(piece_body_[i])||is_held(int(i))||ejecting_[0]==int(i)||ejecting_[1]==int(i))continue;
-    const int body=piece_body_[i];const auto* r=data_->xmat+9*body;
-    const double sign=r[8]<0?-1:1;const double axis[3]{sign*r[2],sign*r[5],sign*r[8]};
-    const double tilt=std::acos(std::clamp(axis[2],-1.,1.));
-    if(tilt<radians(.3)||tilt>lying)continue;
-    mjtNum velocity[6]{};mj_objectVelocity(model_.get(),data_.get(),mjOBJ_BODY,body,velocity,0);
-    if(std::hypot(velocity[0],velocity[1])>.5||std::hypot(velocity[3],velocity[4])>.05)continue;
-    // Settling torque represents the contact patch under a standing piece.
-    // Applying it in flight would rotate a Pin or Cup without any supporting
-    // surface. A lower piece in a stack also counts as support; the robot does
-    // not, since the grip and intake already model their own contact forces.
-    bool supported=false;
-    for(int k=0;k<data_->ncon&&!supported;++k){
-      const auto& contact=data_->contact[k];
-      if(contact.dist>0)continue;
-      const int b1=model_->geom_bodyid[contact.geom1],b2=model_->geom_bodyid[contact.geom2];
-      const int other=b1==body?b2:b2==body?b1:-1;
-      if(other<0||contact.pos[2]>=data_->xipos[3*body+2]-.001)continue;
-      bool robot=false;
-      for(int parent=other;parent>0;parent=model_->body_parentid[parent])
-        if(parent==chassis_){robot=true;break;}
-      supported=!robot;
-    }
-    if(!supported)continue;
-    const auto* type=config_.field.find_type(config_.field.pieces[i].type);
-    const double balance=type->shape=="override_pin"?radians(12.2):radians(18);
-    // The moment arm is the centre of mass above the contacting end, not the
-    // full piece height. For a flipped piece the same COM sits above the other
-    // end. Use the compiled body's transverse inertia for critical damping.
-    const double com_height=type->height_m*(sign<0?1-type->com_fraction:type->com_fraction);
-    const double weight_moment=model_->body_mass[body]*config_.gravity_m_s2*com_height;
-    // axis x z is the horizontal torque that turns the axis back toward vertical.
-    const mjtNum lean[3]{axis[1],-axis[0],0};mjtNum torque[3]{};
-    if(tilt<=balance){
-      const double inertia=(model_->body_inertia[3*body]+model_->body_inertia[3*body+1])/2;
-      const double damping=2*std::sqrt(weight_moment*inertia);
-      for(int a=0;a<2;++a)torque[a]=weight_moment*lean[a]-damping*velocity[a];
-    }else{
-      const double length=std::hypot(lean[0],lean[1]);
-      for(int a=0;a<2;++a)torque[a]=-1.5*weight_moment*lean[a]/length;
-    }
-    mj_applyFT(model_.get(),data_.get(),nullptr,torque,data_->xipos+3*body,body,data_->qfrc_applied);
+void Simulation::keep_leaning_pieces_awake() {
+  // Until Step 8 a resting-posture torque stood any nearly still piece below a
+  // fixed angle (12.2 deg Pin, 18 deg Cup) back up and pushed any piece beyond it
+  // over with 1.5 times its weight moment. Contact alone already gives the drawn
+  // balance angles (atan(17.8/82.5) = 12.2 deg Pin, atan(40.1/82.25) = 26.0 deg
+  // Cup); the torque masked two defects instead: MuJoCo putting a slowly moving
+  // piece to sleep at a lean, and a Cup rolling friction large enough to hold one
+  // there (docs/PIECE_TRIALS.md). The 18 deg Cup angle also knocked over Cups
+  // released between 18 and 26 deg, which stand back up.
+  //
+  // This applies no force. A Pin or Cup touching only the floor, leaning between
+  // standing and lying, is never at rest: contact either stands it up or lays it
+  // down. Near its balance angle it moves slowly enough for MuJoCo to sleep it
+  // after mjMINAWAKE quiet steps, so its sleep countdown is restarted until it is
+  // upright or down. A piece touching a Goal, another piece or the robot may be
+  // propped there and sleeps normally.
+  if(!lean_sleep_guard_||piece_body_.empty()||!(model_->opt.enableflags&mjENBL_SLEEP))return;
+  std::vector<int> piece_of(model_->nbody,-1);
+  for(size_t i=0;i<piece_body_.size();++i)piece_of[piece_body_[i]]=static_cast<int>(i);
+  // 1: touches the floor; 2: touches anything else.
+  std::vector<int> touch(piece_body_.size(),0);
+  for(int k=0;k<data_->ncon;++k){
+    const auto& contact=data_->contact[k];if(contact.efc_address<0)continue;
+    const int b1=model_->geom_bodyid[contact.geom1],b2=model_->geom_bodyid[contact.geom2];
+    if(piece_of[b1]>=0)touch[piece_of[b1]]|=b2==0?1:2;
+    if(piece_of[b2]>=0)touch[piece_of[b2]]|=b1==0?1:2;
   }
+  for(size_t i=0;i<piece_body_.size();++i){
+    if(touch[i]!=1||!piece_active_[i]||is_held(static_cast<int>(i)))continue;
+    const int tree=model_->body_treeid[piece_body_[i]];
+    if(tree<0||data_->tree_asleep[tree]>=0)continue;
+    const double up=std::abs(data_->xmat[9*piece_body_[i]+8]);
+    // Between 1 deg and 70 deg: a lying Pin rests about 75 deg from vertical on
+    // its flange and one tip, a lying Cup at 90 deg on both rims.
+    if(up<std::cos(radians(1))&&up>std::cos(radians(70)))data_->tree_asleep[tree]=-(mjMINAWAKE+1);
+  }
+}
+double Simulation::nested_weld_tension(const NestedPair& pair) const {
+  // Force the weld applies to the Pin along the Cup axis, positive when it pulls
+  // the Pin into the Cup: what it would take to hold the pair together when
+  // something draws them apart. Contact carries a seated Pin's weight and its
+  // sideways loads; only this pull is something contact cannot provide.
+  const int nv=model_->nv,dof=piece_dof_[pair.pin];
+  const bool sparse=mj_isSparse(model_.get());
+  double force[3]{};
+  for(int row=0;row<data_->nefc;++row){
+    if(data_->efc_type[row]!=mjCNSTR_EQUALITY||data_->efc_id[row]!=pair.equality)continue;
+    const double f=data_->efc_force[row];
+    if(sparse){
+      const int start=data_->efc_J_rowadr[row];
+      for(int k=0;k<data_->efc_J_rownnz[row];++k){const int col=data_->efc_J_colind[start+k];
+        if(col>=dof&&col<dof+3)force[col-dof]+=data_->efc_J[start+k]*f;}
+    }else for(int a=0;a<3;++a)force[a]+=data_->efc_J[static_cast<size_t>(row)*nv+dof+a]*f;
+  }
+  const auto* cup=data_->xmat+9*piece_body_[pair.cup];
+  const auto* cp=data_->xpos+3*piece_body_[pair.cup];const auto* pp=data_->xpos+3*piece_body_[pair.pin];
+  double axis[3]{cup[2],cup[5],cup[8]};
+  if((pp[0]-cp[0])*axis[0]+(pp[1]-cp[1])*axis[1]+(pp[2]-cp[2])*axis[2]<0)for(auto& a:axis)a=-a;
+  return -(force[0]*axis[0]+force[1]*axis[1]+force[2]*axis[2]);
 }
 void Simulation::apply_grip(const Command& command) {
   if(grip_site_<0 || piece_body_.empty())return;
@@ -1636,10 +1898,128 @@ void Simulation::update_score() {
       }
       break;   // A piece scores in the first zone that contains it.
     }
+  }  if (config_.field.game == "Override" && !goal_body_.empty()) update_official_score();
+}
+void Simulation::update_official_score() {
+  // Pieces as SC2/SC3 see them. Held pieces are in the Robot, not Placed.
+  std::vector<ScoringPin> pins;std::vector<ScoringCup> cups;
+  for (size_t i = 0; i < piece_body_.size(); ++i) {
+    if (!piece_active_[i] || is_held(static_cast<int>(i))) continue;
+    const auto& piece = config_.field.pieces[i];
+    const auto* type = config_.field.find_type(piece.type);
+    if (!type) continue;
+    const int b = piece_body_[i];const double* R = data_->xmat + 9 * b;const double* p = data_->xpos + 3 * b;
+    const Vec3 centre{p[0], p[1], p[2]}, axis{R[2], R[5], R[8]};
+    if (type->shape == "override_pin") pins.push_back({centre, axis, piece.top_color, piece.bottom_color});
+    else if (type->shape == "override_cup") cups.push_back({centre, axis, true});  // gray (+z) half is the opaque one
   }
+  std::vector<ScoringGoal> goals;
+  for (size_t g = 0; g < goal_body_.size(); ++g) {
+    const double* p = data_->xpos + 3 * goal_body_[g];
+    goals.push_back({{p[0], p[1], p[2]}, goal_top_m_[g], std::hypot(p[0], p[1]) < .1, goal_colour_[g]});
+  }
+  // SC4: a Toggle is set when it is fully seated, "a face of the Toggle in contact and
+  // parallel with its mounts", and no Robot touches it. The official side view and
+  // setup drawing (docs/RULES_CHECK.md) show a seated Toggle with one face upright
+  // against its wall-side mounts and two inclined faces toward the field, the upper
+  // one showing its colour (Figure SC4-1: red on top means set to red). So: seated when
+  // a face's normal points horizontally away from the field within 5 degrees; colour
+  // from the face pointing up and into the field. Bar faces are yellow, red, blue
+  // (src/override_geometry.cpp) with normals at 150, 270, 30 degrees in the section.
+  std::array<char,4> toggles{{'n','n','n','n'}};
+  for (size_t t = 0; t < toggle_body_.size(); ++t) {
+    const int bar = toggle_body_[t];const double* R = data_->xmat + 9 * bar;const double* p = data_->xpos + 3 * bar;
+    bool touched = false;
+    for (int c = 0; c < data_->ncon && !touched; ++c) {
+      const int b1 = model_->geom_bodyid[data_->contact[c].geom[0]], b2 = model_->geom_bodyid[data_->contact[c].geom[1]];
+      if (b1 != bar && b2 != bar) continue;
+      touched = body_descends_from(model_.get(), b1 == bar ? b2 : b1, chassis_);
+    }
+    const double out = std::hypot(p[0], p[1]);
+    const double ox = out > 1e-9 ? p[0] / out : 0, oy = out > 1e-9 ? p[1] / out : 0;  // away from the field
+    const char colours[3]{'Y', 'r', 'b'};
+    bool seated = false;int shown = -1;double best = 0;
+    for (int i = 0; i < 3; ++i) {
+      const double a = 2 * pi * i / 3 + 5 * pi / 6, ly = std::cos(a), lz = std::sin(a);
+      const double n[3]{R[1] * ly + R[2] * lz, R[4] * ly + R[5] * lz, R[7] * ly + R[8] * lz};
+      if (n[0] * ox + n[1] * oy > std::cos(5 * pi / 180)) seated = true;
+      const double up_in = n[2] - (n[0] * ox + n[1] * oy);
+      if (n[2] > 0 && up_in > best) { best = up_in; shown = i; }
+    }
+    toggles[size_t(override_quadrant(p[0], p[1]))] = seated && !touched && shown >= 0 ? colours[shown] : 'n';
+  }
+  std::vector<ScoringRobot> robots;
+  {
+    const double* R = data_->xmat + 9 * chassis_;const double* p = data_->xpos + 3 * chassis_;
+    ScoringRobot robot;robot.alliance = preload_alliance_.empty() ? "red" : preload_alliance_;
+    const double hx = config_.width_m / 2, hy = config_.length_m / 2;
+    const double corners[4][2]{{-hx, -hy}, {hx, -hy}, {hx, hy}, {-hx, hy}};
+    for (int k = 0; k < 4; ++k)
+      robot.footprint[size_t(k)] = {p[0] + R[0] * corners[k][0] + R[1] * corners[k][1], p[1] + R[3] * corners[k][0] + R[4] * corners[k][1]};
+    robots.push_back(robot);
+  }
+  // Midfield: the central square of tape, one tile (field side / 6) across.
+  const auto score = score_override(pins, cups, goals, toggles, robots, config_.field.field_side_m / 12,
+                                    config_.field.skills_rules);
+  field_state_.official = true;
+  field_state_.official_skills_rules = score.skills_rules;field_state_.official_skills = score.skills;
+  field_state_.official_red = score.red;field_state_.official_blue = score.blue;
+  field_state_.official_autonomous_red = score.autonomous_red;field_state_.official_autonomous_blue = score.autonomous_blue;
+  field_state_.placed_pins = score.placed_pins;field_state_.placed_cups = score.placed_cups;
+  field_state_.yellow_unowned = score.yellow_unowned;field_state_.midfield_robots = score.midfield_red + score.midfield_blue;
+  field_state_.toggle_set = score.toggles;
+}
+bool Simulation::at_rest(double speed) const {
+  for (int i = 0; i < model_->nv; ++i) if (std::abs(data_->qvel[i]) > speed) return false;
+  return true;
+}
+void Simulation::set_external_force(const std::array<double,3>& force, const std::array<double,3>& point) {
+  for (double v : force) if (!std::isfinite(v)) throw std::runtime_error("external force must be finite");
+  for (double v : point) if (!std::isfinite(v)) throw std::runtime_error("external force point must be finite");
+  external_force_ = force; external_point_ = point; external_active_ = true;
+}
+void Simulation::set_energy_ledger(bool enabled) {
+  ledger_enabled_ = enabled; ledger_ = ledger_pending_ = {};
+  const size_t nv = static_cast<size_t>(model_->nv);
+  ledger_force_.assign(enabled ? nv * ledger_phases : 0, 0.);
+  ledger_snapshot_.assign(enabled ? nv : 0, 0.); ledger_velocity_.assign(enabled ? nv : 0, 0.);
+  // MuJoCo then fills data->energy during step1. It changes no dynamics.
+  if (enabled) model_->opt.enableflags |= mjENBL_ENERGY; else model_->opt.enableflags &= ~mjENBL_ENERGY;
+}
+void Simulation::ledger_mark(LedgerPhase phase) {
+  if (!ledger_enabled_) return;
+  const int nv = model_->nv; mjtNum* booked = ledger_force_.data() + static_cast<size_t>(phase) * nv;
+  for (int j = 0; j < nv; ++j) { booked[j] += data_->qfrc_applied[j] - ledger_snapshot_[j]; ledger_snapshot_[j] = data_->qfrc_applied[j]; }
+}
+void Simulation::add_body_mass(const std::string& body, double kg) {
+  if (!std::isfinite(kg) || kg < 0) throw std::runtime_error("payload mass must be finite and not negative");
+  const int id = mj_name2id(model_.get(), mjOBJ_BODY, body.c_str());
+  if (id < 0) throw std::runtime_error("no body named " + body + " for the payload");
+  model_->body_mass[id] += kg;
+  mj_setConst(model_.get(), data_.get());
+  mj_forward(model_.get(), data_.get());
+}
+void Simulation::set_wheel_lock(bool locked) {
+  // A very large joint damping, which the implicit integrator applies stably, holds a
+  // wheel still under any tile force as a locking pin would; unlocking restores it.
+  if (wheel_damping_.empty()) for (int dof : dof_) wheel_damping_.push_back(model_->dof_damping[dof]);
+  for (size_t i = 0; i < dof_.size(); ++i) model_->dof_damping[dof_[i]] = locked ? 1e4 : wheel_damping_[i];
 }
 State Simulation::state() const {
   State s; s.time_s = static_cast<double>(ticks_)*config_.timestep_s;
+  for (int k = 0; k < data_->ncon; ++k) {
+    const auto& contact = data_->contact[k];
+    if (contact.efc_address < 0) continue;
+    const int a = contact.geom[0], b = contact.geom[1];
+    const bool wall_a = std::find(walls_.begin(), walls_.end(), a) != walls_.end();
+    const bool wall_b = std::find(walls_.begin(), walls_.end(), b) != walls_.end();
+    if (wall_a == wall_b) continue;
+    const int other = wall_a ? b : a;
+    if (model_->body_rootid[model_->geom_bodyid[other]] != chassis_) continue;
+    mjtNum f[6]{}; mj_contactForce(model_.get(), data_.get(), k, f);
+    s.wall_force_n += std::max<mjtNum>(0, f[0]);
+    s.wall_friction_n += std::hypot(f[1], f[2]);
+  }
   s.x_m = data_->xpos[3*chassis_]; s.y_m = data_->xpos[3*chassis_+1]; s.z_m = data_->xpos[3*chassis_+2];
   const auto* q = data_->xquat+4*chassis_;
   s.heading_rad = std::atan2(2*(q[0]*q[3]+q[1]*q[2]), 1-2*(q[2]*q[2]+q[3]*q[3]));
@@ -1655,6 +2035,13 @@ State Simulation::state() const {
       motor.mapped=true;
       motor.encoder_deg=(data_->qpos[source.qpos]-motor_tare_[i])*source.motor_per_joint*180/pi;
       motor.encoder_rpm=data_->qvel[source.dof]*source.motor_per_joint*60/(2*pi);
+      if(source.body>=0&&config_.bodies[source.body].has_spool){
+        // A growing spool winds more string per turn as it fills: the motor angle is
+        // the integral of the changing leverage, not a fixed ratio of the travel.
+        const auto& b=config_.bodies[source.body];
+        motor.encoder_deg=(spool_motor_angle(b.spool,data_->qpos[source.qpos]-b.min)-spool_motor_angle(b.spool,motor_tare_[i]-b.min))*180/pi;
+        motor.encoder_rpm=data_->qvel[source.dof]*spool_leverage(b.spool,data_->qpos[source.qpos]-b.min)*60/(2*pi);
+      }
     }
     s.motors.push_back(motor);
   }

@@ -21,6 +21,7 @@ import argparse
 import json
 import math
 import re
+import struct
 from collections import Counter
 from pathlib import Path
 
@@ -92,7 +93,8 @@ def catalogue(components, report):
             if size:
                 found['wheels'].append({'id': c['id'], 'name': name,
                                         'diameter_m': float(size.group(1))*INCH,
-                                        'origin_m': origin_m(c), 'axes': axes(c)})
+                                        'origin_m': origin_m(c), 'axes': axes(c),
+                                        'bounds_m': c.get('bounds_m')})
         if 'Flex Wheel' in name:
             size = re.search(r'([\d.]+)"', name)
             duro = re.search(r'(\d+)A\b', name)
@@ -284,19 +286,179 @@ def solve_module(gears, report, tolerance):
     return module, unique
 
 
-def propose_drivetrain(wheels, report):
+def _stl_triangles(raw, offset, count):
+    for _ in range(count):
+        if offset + 50 > len(raw):
+            return
+        values = struct.unpack_from('<12f', raw, offset)
+        offset += 50
+        yield [list(values[3:6]), list(values[6:9]), list(values[9:12])]
+
+
+BOUNDS_TOLERANCE_M = .001
+
+
+def _inside(points, bounds):
+    low, high = bounds
+    return all(low[i] - BOUNDS_TOLERANCE_M <= p[i] <= high[i] + BOUNDS_TOLERANCE_M
+               for p in points for i in range(3))
+
+
+def component_vertices(assembly_path, data, wanted=None):
+    """Mesh vertices (assembly metres) of the `wanted` components (all when None).
+
+    Three layouts are read:
+      * the converter's OBJ files, one `g component_<id>` group per component;
+      * optimized STL batches, one per material, holding each component's triangles
+        in `optimization.components` order;
+      * STLs packed per body (`packing`, `{body}-{material}-{chunk}.stl`): each
+        body's stream keeps that order but holds only its own components, and which
+        body owns which component is in a body manifest that may not be beside it.
+        Each stream is aligned against the material's component order, a span being
+        accepted only when its triangles lie inside that component's bounds.
+    Every component's vertices are finally checked against its own bounds; one that
+    does not fit is dropped, so the caller falls back to the box (and says so)
+    rather than measuring somebody else's triangles.
+    """
+    folder = Path(assembly_path).parent
+    bounds = {c['id']: c.get('bounds_m') for c in data.get('components') or []}
+    spans = ((data.get('optimization') or {}).get('components')) or []
+    for group in spans:
+        if group.get('render_bounds_m'):
+            bounds.setdefault(('render', group['component']), group['render_bounds_m'])
+    keep = (lambda c: True) if wanted is None else (lambda c: c in wanted)
+    vertices = {}
+    meshes = data.get('visual_meshes') or []
+    packed = 'packing' in data
+    streams = {}
+    for index, mesh in enumerate(meshes):
+        path = folder / mesh.get('file', '')
+        if not path.is_file():
+            continue
+        if path.suffix.lower() == '.stl':
+            raw = path.read_bytes()
+            if packed:
+                tag = re.match(r'^(.*)-(\d{2})-(\d{2})\.stl$', path.name)
+                if not tag:
+                    continue
+                streams.setdefault((tag[1], int(tag[2])), []).append((int(tag[3]), raw))
+                continue
+            offset = 84
+            for group in (g for g in spans if g.get('material') == index):
+                count = int(group.get('output_triangles') or 0)
+                if keep(group['component']):
+                    for triangle in _stl_triangles(raw, offset, count):
+                        vertices.setdefault(group['component'], []).extend(triangle)
+                offset += 50 * count
+            continue
+        current = None
+        with path.open() as handle:
+            for line in handle:
+                if line.startswith('g '):
+                    tag = line[2:].strip()
+                    current = int(tag[10:]) if tag.startswith('component_') and tag[10:].isdigit() else None
+                    if current is not None and not keep(current):
+                        current = None
+                elif line.startswith('v ') and current is not None:
+                    vertices.setdefault(current, []).append([float(v) for v in line.split()[1:4]])
+    for (_, material), chunks in streams.items():
+        raw = b''.join(chunk[84:] for _, chunk in sorted(chunks))
+        total = len(raw) // 50
+        offset, position = 0, 0
+        groups = [g for g in spans if g.get('material') == material]
+        for group in groups:
+            count = int(group.get('output_triangles') or 0)
+            if position + count > total or count == 0:
+                continue
+            box = bounds.get(('render', group['component'])) or bounds.get(group['component'])
+            if not box:
+                continue
+            probe = [position, position + count // 2, position + count - 1]
+            if not all(_inside(next(_stl_triangles(raw, 50 * i, 1)), box) for i in probe):
+                continue
+            if keep(group['component']):
+                triangles = list(_stl_triangles(raw, 50 * position, count))
+                if all(_inside(t, box) for t in triangles):
+                    for triangle in triangles:
+                        vertices.setdefault(group['component'], []).extend(triangle)
+                else:
+                    continue
+            position += count
+    for component in list(vertices):
+        box = bounds.get(('render', component)) or bounds.get(component)
+        if not box or not _inside(vertices[component], box):
+            del vertices[component]
+    return vertices
+
+
+# A wheel is a disc: its axle is the local axis along which it is thinnest. A VEX
+# omni or traction wheel is at most ~0.45 as wide as it is across (3.25" omni:
+# 28 mm by 82.5 mm), so a thin dimension under 0.75 of the next is unambiguous.
+THIN_RATIO = .75
+
+
+def wheel_axle(wheel, points):
+    """The local axis the wheel is thinnest along, or None with the reason."""
+    if points:
+        spans = []
+        for axis in wheel['axes']:
+            along = [sum(p[i] * axis[i] for i in range(3)) for p in points]
+            spans.append(max(along) - min(along))
+        source = 'mesh'
+    else:
+        # Only a box: its extent along a local axis is exact only when that axis is
+        # one of the assembly's own; a wheel turned 45 degrees in plan has a square
+        # box whatever its width, and that case is refused below rather than guessed.
+        low, high = wheel['bounds_m']
+        extent = [high[i] - low[i] for i in range(3)]
+        spans = [sum(abs(axis[i]) * extent[i] for i in range(3)) for axis in wheel['axes']]
+        source = 'bounding box'
+        if not all(max(abs(c) for c in axis) > .999 for axis in wheel['axes']):
+            return None, ('its local axes are not aligned with the assembly and no mesh was found '
+                          'to measure it, so its thin dimension cannot be told from its box')
+    order = sorted(range(3), key=lambda i: spans[i])
+    thin, nxt = order[0], order[1]
+    if spans[nxt] <= 0 or spans[thin] / spans[nxt] > THIN_RATIO:
+        return None, (f'its {source} is {spans[thin]*1000:.1f} by {spans[nxt]*1000:.1f} mm across its two '
+                      'thinnest local axes, too close to say which one is the axle')
+    axle = wheel['axes'][thin]
+    if abs(axle[2]) > .5:
+        return None, (f'its thinnest local axis ({spans[thin]*1000:.1f} mm, from its {source}) points up, '
+                      'so it is lying flat rather than standing on the floor')
+    wheel['width_m'] = spans[thin]
+    wheel['axle_source'] = f'thinnest local axis of its {source} ({spans[thin]*1000:.1f} mm of {spans[nxt]*1000:.1f} mm)'
+    return canonical(axle), None
+
+
+def propose_drivetrain(wheels, report, vertices=None):
     if not wheels:
         return None
+    ambiguous = []
     for wheel in wheels:
-        # An omni wheel's axle is the local axis most nearly horizontal whose
-        # perpendicular plane contains the wheel's rolling direction.
-        wheel['axle'] = canonical(max(wheel['axes'], key=lambda a: abs(a[2]) < .5 and abs(a[0])+abs(a[1])))
+        axle, why = wheel_axle(wheel, (vertices or {}).get(wheel['id']))
+        if axle is None:
+            ambiguous.append(wheel['id'])
+            report.problem(f'wheel id={wheel["id"]}: axle not established: {why}. Established: its '
+                           'position and diameter. Next: re-export it as one part with its own geometry '
+                           '(the axle is its thinnest dimension), or check it in the CAD and state the axle '
+                           'in proposal.json drivetrain.axles (a unit vector in CAD axes); the proposer '
+                           'does not guess it')
+            wheel['axle'] = None
+        else:
+            wheel['axle'] = axle
+    if ambiguous:
+        return {'count': len(wheels), 'layout': None,
+                'wheel_radius_m': wheels[0]['diameter_m']/2,
+                'centres_m': [w['origin_m'] for w in wheels],
+                'axles': [w['axle'] for w in wheels],
+                'axles_unresolved': ambiguous}
     report.say('')
     report.say('Drivetrain, from the wheel placements:')
     for wheel in wheels:
         o = wheel['origin_m']
         report.say(f'  id={wheel["id"]:3d} centre=({o[0]:+.4f} {o[1]:+.4f} {o[2]:+.4f}) m  '
-                   f'axle=({wheel["axle"][0]:+.3f} {wheel["axle"][1]:+.3f} {wheel["axle"][2]:+.3f})')
+                   f'axle=({wheel["axle"][0]:+.3f} {wheel["axle"][1]:+.3f} {wheel["axle"][2]:+.3f})  '
+                   f'from the {wheel["axle_source"]}')
     layout = None
     if len(wheels) == 4:
         angles = sorted(round(math.degrees(math.atan2(w['axle'][1], w['axle'][0])) % 180, 1)
@@ -355,7 +517,8 @@ def main():
     report.say('')
 
     found = catalogue(components, report)
-    drivetrain = propose_drivetrain(found['wheels'], report)
+    drivetrain = propose_drivetrain(found['wheels'], report,
+                                    component_vertices(args.assembly, data, {w['id'] for w in found['wheels']}))
     module, meshes = solve_module(found['gears'], report, args.module_tolerance)
     pivots = propose_pivots(found['gears'], report, args.coaxial_mm/1000)
 

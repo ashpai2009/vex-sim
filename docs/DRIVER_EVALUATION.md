@@ -29,7 +29,7 @@ each run to its own frame (origin at the drive onset, front along +x).
 | `time_s` | s | sample time from the run's own clock | `pros::micros()` | simulated time |
 | `segment` | — | maneuver phase label (`drive`, `coast`, ...) | logger schedule | script `label=` |
 | `stick_left_y`, `stick_right_x` | counts −127..127 | controller sticks (0 for direct voltage) | `get_analog` | script |
-| `cmd_left`, `cmd_right` | −1..1 | commanded side voltage as a fraction of 12 V | logger | applied wheel voltage / supply |
+| `cmd_left`, `cmd_right` | −1..1 | commanded side voltage as a fraction of 12 V | logger | applied wheel voltage / supply (lags by any `command_delay_s`) |
 | `stop` | `coast`/`brake` | zero-voltage behaviour in force | logger | profile toggle or `stop=` |
 | `left_voltage_v`, `right_voltage_v` | V | voltage the motor reports | `get_voltage` | applied |
 | `left_current_a`, `right_current_a` | A | motor current | `get_current_draw` (measured) | **modeled** linear-law load × 2.5 A |
@@ -172,7 +172,17 @@ python3 tools/driver-eval.py split real/runs.json
 # 3. Compare. Tolerances default to the proposals in TOLERANCES; pass agreed
 #    ones with --tolerances FILE.json ({"steady_speed_m_s": {"abs": 0.05, "rel": 0.05}, ...}).
 python3 tools/driver-eval.py compare real/runs.json build/driver-eval/sim/runs.json --json report.json
+
+# 4. Step 3: fit drive_response on the fit runs, then judge it on the held-out runs.
+python3 tools/driver-eval.py fit real/runs.json PROFILE build/step3-fit
+python3 tools/driver-eval.py validate real/runs.json PROFILE build/step3-fit/drive-response-patch.json build/step3-validate
 ```
+
+`fit` and `validate` are described in [drive response calibration](DRIVE_RESPONSE_CALIBRATION.md).
+They replay each run at its measured motor voltage, so the logger's
+`left_voltage_v`/`right_voltage_v` and `battery_v` columns matter. In a
+simulator trace, `cmd_*` is the voltage the motors received, which lags the
+command by `drive_response.command_delay_s` when that is set.
 
 `report` and `compare` give, per run: steady speed and yaw rate, time to 50%/90%
 of steady response, mean 10–90% acceleration, peak acceleration, drive distance
@@ -219,6 +229,10 @@ run is deterministic; no run reached the perimeter margin.
 \* The coast runs drive only 1.0 s, so their "steady" window is still accelerating.
 Stop distance in parentheses is the stop angle for turning runs. `_up` runs hold
 lift stage 1 at 0.296 m. Current is the modeled value (left side, per motor).
+
+Step 4 moved rolling resistance to the wheel hub, which lowers these speeds by
+1–4 % and shortens stops by 3–12 %; rerun `sim` and `report` for the current model
+([contact calibration](CONTACT_CALIBRATION.md), section 5).
 
 What the baseline says about the model, each to be checked against real runs:
 

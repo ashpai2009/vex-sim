@@ -34,6 +34,7 @@ class ExternalAuton {
   int (*step_)(const vexsim_auton_state*,double,vexsim_auton_command*){};
   int (*mode_)(int32_t){};
   void (*controller_)(const vexsim_controller_input*){};
+  const char* (*error_)(){};
   bool running_{}, driver_{};
   ExternalLoadRequest load_request_{};
 };

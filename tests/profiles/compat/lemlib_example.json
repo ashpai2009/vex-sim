@@ -1,0 +1,125 @@
+{
+ "schema_version": 1,
+ "name": "LemLib v0.5.6 example robot (declared in its main.cpp; not a real robot)",
+ "_note": "Matches what LemLib v0.5.6 src/main.cpp declares: left -5,4,-3 and right 6,-9,7 blue 600 rpm, 360 rpm drivetrain, 4 in new omnis, 10 in track, IMU 10, horizontal Rotation 20 (2.75 in, 5.75 in behind centre), vertical Rotation -11 (2.75 in, 2.5 in left). LemLib 0.5.6 odometry adds localX * -cos(theta) to x, so its horizontal wheel must read positive moving left: angle_deg 180. Port signs in the code are mounting compensation: drive angles are forward here, and the vertical wheel reads negative forward (angle_deg 270) because the code reverses it. Mass 6.8 kg, wheel y spacing and size are guesses; standard physics. Compatibility fixture only, not a calibrated robot.",
+ "physics": "standard",
+ "drivetrain_type": "tank",
+ "mass_kg": 6.8,
+ "width_m": 0.314,
+ "length_m": 0.36,
+ "height_m": 0.12,
+ "wheel_radius_m": 0.0508,
+ "wheel_width_m": 0.025,
+ "wheel_offset_z_m": -0.04,
+ "start_x_m": 0.0,
+ "start_y_m": 0.0,
+ "start_z_m": 0.12,
+ "start_heading_deg": 0.0,
+ "external_ratio": 1.666667,
+ "wheels": [
+  {
+   "x_m": -0.127,
+   "y_m": 0.12,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": -0.127,
+   "y_m": 0.0,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": -0.127,
+   "y_m": -0.12,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": 0.127,
+   "y_m": 0.12,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": 0.127,
+   "y_m": 0.0,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": 0.127,
+   "y_m": -0.12,
+   "drive_angle_deg": 90.0
+  }
+ ],
+ "drive_keys": [
+  "W",
+  "S",
+  "D",
+  "A",
+  "Q",
+  "E"
+ ],
+ "input_scale": 0.65,
+ "motors": [
+  {
+   "name": "drive_0",
+   "port": 5,
+   "assignment": "wheel0",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_1",
+   "port": 4,
+   "assignment": "wheel1",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_2",
+   "port": 3,
+   "assignment": "wheel2",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_3",
+   "port": 6,
+   "assignment": "wheel3",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_4",
+   "port": 9,
+   "assignment": "wheel4",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_5",
+   "port": 7,
+   "assignment": "wheel5",
+   "cartridge_rpm": 600
+  }
+ ],
+ "sensors": {
+  "imu": {
+   "enabled": true,
+   "port": 10,
+   "update_hz": 100,
+   "noise_deg": 0,
+   "drift_deg_per_s": 0,
+   "calibrate_s": 2,
+   "seed": 1
+  },
+  "rotation": [
+   {
+    "port": 20,
+    "x_m": 0.0,
+    "y_m": -0.146,
+    "angle_deg": 180.0,
+    "diameter_m": 0.06985
+   },
+   {
+    "port": 11,
+    "x_m": -0.0635,
+    "y_m": 0.0,
+    "angle_deg": 270.0,
+    "diameter_m": 0.06985
+   }
+  ]
+ }
+}

@@ -92,7 +92,7 @@ AutonFreshness saved_auton_freshness(const SavedAuton& auton, const fs::path& pr
   if (!fs::exists(auton.executable, error) || !fs::exists(stamp, error)) return AutonFreshness::Stale;
   const auto built = fs::last_write_time(stamp, error);
   if (error) return AutonFreshness::Stale;
-  for (const fs::path& input : {auton.source, repo_root / "tools/pros-runtime.cpp",
+  for (const fs::path& input : {auton.source, auton.edits(), repo_root / "tools/pros-runtime.cpp",
        repo_root / "tools/build-pros-program.py", repo_root / "include/vexsim/pros_compat",
        repo_root / "include/vexsim/vexcode_compat", repo_root / "include/vexsim/auton_plugin.h",
        repo_root / "include/vexsim/pros_wire.hpp"})
@@ -131,6 +131,9 @@ void AutonBuild::start(const SavedAuton& auton, const fs::path& profile, const f
   status_ = Status::Building;
   std::vector<std::string> argv{"python3", (repo_root / "tools/build-pros-program.py").string(), "--sdk", auton.kind,
                                 profile.string(), auton.source.string(), "--output", auton.executable.string()};
+  std::error_code exists_error;
+  if (fs::is_directory(auton.edits(), exists_error)) { argv.push_back("--overlay"); argv.push_back(auton.edits().string()); }
+  mirror_ = fs::weakly_canonical(auton.cache()) / "mirror";
   worker_ = std::thread([this, argv = std::move(argv), timeout_s] { run(argv, timeout_s); });
 }
 
@@ -192,10 +195,15 @@ void AutonBuild::run(std::vector<std::string> argv, double timeout_s) {
         progress_.total = total;
       }
     } else if (errors_.size() < 3 && line.find("error:") != std::string::npos && line.rfind("error: compiling", 0) != 0) {
-      // "/long/mirror/path/file.cpp:12:3: error: ..." reads as "file.cpp:12:3: error: ..."
-      const auto at = line.find(": error:");
-      const auto slash = at == std::string::npos ? std::string::npos : line.rfind('/', at);
-      errors_.push_back(slash == std::string::npos ? line : line.substr(slash + 1));
+      // "/cache/mirror/src/file.cpp:12:3: error: ..." reads as "src/file.cpp:12:3: error: ...",
+      // the path in the team's project; anything else keeps only its file name.
+      const std::string prefix = mirror_.string() + "/";
+      if (line.rfind(prefix, 0) == 0) errors_.push_back(line.substr(prefix.size()));
+      else {
+        const auto at = line.find(": error:");
+        const auto slash = at == std::string::npos ? std::string::npos : line.rfind('/', at);
+        errors_.push_back(slash == std::string::npos ? line : line.substr(slash + 1));
+      }
     }
   };
   std::string pending, stop_reason;

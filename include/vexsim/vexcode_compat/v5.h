@@ -50,10 +50,16 @@ class motor {
   void spin(directionType dir,double speed,voltageUnits){
     device_.move_voltage(static_cast<int>(std::lround((dir==directionType::fwd?1.:-1.)*speed*1000)));
   }
+  // A velocity is a target for the motor's own velocity controller, as VEXcode
+  // documents, so it goes through PROS move_velocity (closed loop on the simulated
+  // encoder); until 2026-11-11 it was sent as an open-loop voltage. A zero target
+  // follows the runtime's move_velocity(0): the motor's stopping mode (coast unless
+  // set). Whether a real V5 motor instead holds zero speed is unmeasured; see
+  // docs/TEAM_PHYSICAL_MEASUREMENTS.md. Voltage units stay open loop.
   void spin(directionType dir,double speed,velocityUnits units){
-    double fraction=units==velocityUnits::pct?speed/100.:
-      units==velocityUnits::rpm?speed/max_rpm_:speed/(max_rpm_*6.);
-    device_.move_voltage(static_cast<int>(std::lround((dir==directionType::fwd?1.:-1.)*fraction*12000)));
+    const double rpm=units==velocityUnits::pct?speed/100.*max_rpm_:
+      units==velocityUnits::rpm?speed:speed/6.;
+    device_.move_velocity(static_cast<std::int32_t>(std::lround((dir==directionType::fwd?1.:-1.)*rpm)));
   }
   void spin(directionType dir){spin(dir,velocity_percent_,velocityUnits::pct);}
   void setVelocity(double speed,velocityUnits units){
@@ -144,9 +150,21 @@ class optical {
   void setLight(ledState){}
   void setLightPower(double){}
 };
+// A 3-wire digital output (a solenoid). Brain.ThreeWirePort.A is port 1. It reaches a
+// profile piston whose adi_port is that letter; any other port refuses on set().
 class digital_out {
- public:explicit digital_out(int){}
-  void set(bool){throw std::runtime_error("VEXcode digital output is not mapped yet");}
+ public:explicit digital_out(int port):port_(static_cast<std::uint8_t>(port)),out_(port_){}
+  void set(bool value){state_=value;out_.set_value(value);}
+  bool value() const {return state_;}
+ private:std::uint8_t port_;pros::adi::DigitalOut out_;bool state_{};
+};
+// VEXcode's pneumatics class: open() extends the cylinder (the solenoid's on state).
+class pneumatics {
+ public:explicit pneumatics(int port):out_(port){}
+  void open(){out_.set(true);}
+  void close(){out_.set(false);}
+  bool value() const {return out_.value();}
+ private:digital_out out_;
 };
 class vision {public:struct signature{};struct code{};};
 class brain {

@@ -8,11 +8,15 @@
     python3 tools/driver-eval.py split RUNS.json             assign held-out runs by the fixed rule
     python3 tools/driver-eval.py report RUNS.json            metrics of one run set (e.g. a sim baseline)
     python3 tools/driver-eval.py compare REAL.json SIM.json [--tolerances FILE] [--json OUT]
+    python3 tools/driver-eval.py fit REAL.json PROFILE OUT_DIR [--params a,b] [--jobs N]     Step 3: fit runs only
+    python3 tools/driver-eval.py validate REAL.json PROFILE PATCH.json OUT_DIR [--tolerances FILE]  held-out runs only
+    python3 tools/driver-eval.py synth TRUTH_PROFILE OUT_DIR [--only KEYS] [--reps N]        known-parameter test data
 
 Traces are `vexsim-driver-trace/1` CSVs and run sets are `vexsim-driver-runs/1`
 manifests; both are specified in docs/DRIVER_EVALUATION.md. `compare` judges
 only runs marked "holdout": fitting parameters and judging them on the same runs
 proves nothing. Every tolerance here is a proposal until the team agrees one.
+`fit`, `validate` and `synth` live in tools/driver_eval_fit.py (Step 3).
 No third-party dependencies.
 """
 import argparse
@@ -20,6 +24,7 @@ import bisect
 import csv
 import json
 import math
+import os
 import statistics
 import subprocess
 import sys
@@ -238,7 +243,10 @@ def metrics(trace, run):
         path.append(path[-1] + (speed[i] + speed[i - 1]) / 2 * (times[i] - times[i - 1]))
     path = [p - path[onset] for p in path]
     yaw = derivative(times, heading)
-    sign = 1 if (trace['cmd_left'][drive[0]] + trace['cmd_right'][drive[0]]) >= 0 else -1
+    # Direction from the whole drive step, not its first row: a simulator with a command
+    # delay reports zero applied voltage for the first rows of a step.
+    sign = 1 if sum(trace['cmd_left'][i] + trace['cmd_right'][i] for i in drive
+                    if math.isfinite(trace['cmd_left'][i] + trace['cmd_right'][i])) >= 0 else -1
     turning = run['maneuver'] == 'point_turn'
     out = {'pose_source': trace['pose_source']}
     # Steady values from the last quarter of the drive step.
@@ -533,19 +541,48 @@ def command_compare(args):
                                       'pass': entry['error_over_time'][name] <= tolerances[name]['abs']}
         entry['pass'] = all(m['pass'] is not False for m in entry['metrics'].values())
         report['runs'].append(entry)
-    held = [e for e in report['runs'] if e['split'] == 'holdout']
-    if not held:
-        report['verdict'] = 'NOT VALIDATED: no held-out real runs'
-    elif any(e['pose_source'] != 'tracked' for e in held):
-        report['verdict'] = ('NOT VALIDATED: held-out runs lack tracked pose' if not all(e['pass'] for e in held)
-                             else 'INDICATIVE ONLY: held-out runs pass on encoder pose, which cannot see slip')
-    else:
-        report['verdict'] = (f'PASS: {len(held)} held-out run(s) within the stated tolerances' if all(e['pass'] for e in held)
-                             else f'FAIL: {sum(not e["pass"] for e in held)} of {len(held)} held-out run(s) outside tolerance')
+    report['verdict'] = verdict_of([e for e in report['runs'] if e['split'] == 'holdout'])
     print_comparison(report)
     if args.json:
         Path(args.json).write_text(json.dumps(report, indent=1) + '\n')
     return 0
+
+
+def verdict_of(held):
+    """One verdict for a set of judged held-out entries. Only tracked pose can PASS."""
+    if not held:
+        return 'NOT VALIDATED: no held-out real runs'
+    if any(e['pose_source'] != 'tracked' for e in held):
+        return ('NOT VALIDATED: held-out runs lack tracked pose' if not all(e['pass'] for e in held)
+                else 'INDICATIVE ONLY: held-out runs pass on encoder pose, which cannot see slip')
+    return (f'PASS: {len(held)} held-out run(s) within the stated tolerances' if all(e['pass'] for e in held)
+            else f'FAIL: {sum(not e["pass"] for e in held)} of {len(held)} held-out run(s) outside tolerance')
+
+
+def fitting():
+    """tools/driver_eval_fit.py, given this module so both share one set of metrics."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('driver_eval_fit', Path(__file__).with_name('driver_eval_fit.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def this_module():
+    import types
+    return types.SimpleNamespace(**globals())
+
+
+def command_fit(args):
+    return fitting().fit(this_module(), args)
+
+
+def command_validate(args):
+    return fitting().validate(this_module(), args)
+
+
+def command_synth(args):
+    return fitting().synth(this_module(), args)
 
 
 def print_comparison(report):
@@ -597,9 +634,39 @@ def main(argv):
     p.add_argument('sim')
     p.add_argument('--tolerances')
     p.add_argument('--json')
+    jobs = max(1, min(8, os.cpu_count() or 1))
+    p = sub.add_parser('fit', help='Step 3: fit drive_response to fit runs (writes a patch, never the profile)')
+    p.add_argument('runs')
+    p.add_argument('profile')
+    p.add_argument('output')
+    p.add_argument('--params', help='comma-separated subset of drive_response parameters (default: all)')
+    p.add_argument('--iterations', type=int, default=15)
+    p.add_argument('--jobs', type=int, default=jobs)
+    p.add_argument('--headless')
+    p = sub.add_parser('validate', help='judge a drive_response patch on held-out runs only')
+    p.add_argument('runs')
+    p.add_argument('profile')
+    p.add_argument('patch')
+    p.add_argument('output')
+    p.add_argument('--tolerances')
+    p.add_argument('--allow-profile-change', action='store_true')
+    p.add_argument('--jobs', type=int, default=jobs)
+    p.add_argument('--headless')
+    p = sub.add_parser('synth', help='synthetic run set from a profile with known drive_response')
+    p.add_argument('profile')
+    p.add_argument('output')
+    p.add_argument('--only', help='comma-separated substrings of run keys')
+    p.add_argument('--reps', type=int, default=3)
+    p.add_argument('--battery', default='12.6,11.7,12.2', help='battery volts per repetition, cycled')
+    p.add_argument('--noise-deg', type=float, default=0.2, help='encoder noise, degrees (1 sigma)')
+    p.add_argument('--no-pose', action='store_true', help='leave pose blank, as an untracked real run')
+    p.add_argument('--seed', type=int, default=1)
+    p.add_argument('--jobs', type=int, default=jobs)
+    p.add_argument('--headless')
     args = parser.parse_args(argv)
     return {'matrix': command_matrix, 'pros-schedule': command_pros_schedule, 'sim': command_sim,
-            'split': command_split, 'extract': command_extract, 'report': command_report, 'compare': command_compare}[args.command](args)
+            'split': command_split, 'extract': command_extract, 'report': command_report, 'compare': command_compare,
+            'fit': command_fit, 'validate': command_validate, 'synth': command_synth}[args.command](args)
 
 
 if __name__ == '__main__':

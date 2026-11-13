@@ -117,7 +117,7 @@ BODY_KEYS = {'name', 'parent', 'joint', 'axis', 'pivot_m', 'rest_rotation_deg', 
              'start', 'command', 'motors', 'cartridge_rpm', 'output_per_motor_rev', 'efficiency',
              'actuator', 'pneumatic_force',
              'damping', 'hold', 'linked_to', 'link_ratio', 'pivot_from_proposal', 'region',
-             'components', 'name_patterns'}
+             'components', 'name_patterns', 'continuous'}
 
 
 def validate_spec(spec, components, report):
@@ -332,8 +332,11 @@ def build_joint(body, proposal, report):
     # joint turns, never how far. Missing travel is a refusal, not a default.
     for key in ('min', 'max'):
         if body.get(key) is None:
-            report.problem(f'{name}: {key} travel is not measured. A CAD pivot axis does not '
-                           'state how far the joint goes; measure it on the robot')
+            report.problem(f'{name}: {key} travel is not measured. Established: where the joint is '
+                           '(its axis and pivot). Not established: how far it goes; a CAD pivot axis '
+                           'never states that. Next: measure the stops on the robot (degrees for a '
+                           f'hinge, metres for a slide) and give min/max/start in assignments.json, or '
+                           f'answer {name}.travel in import-review.py')
         joint[key] = body.get(key)
     if (isinstance(joint['min'], (int, float)) and isinstance(joint['max'], (int, float))
             and joint['min'] >= joint['max']):
@@ -342,12 +345,27 @@ def build_joint(body, proposal, report):
     joint['start'] = body.get('start', joint['min'])
     sources['travel'] = 'measured on the robot'
     for key in ('command', 'motors', 'cartridge_rpm', 'output_per_motor_rev', 'efficiency',
-                'damping', 'hold', 'linked_to', 'link_ratio', 'actuator', 'pneumatic_force'):
+                'damping', 'hold', 'linked_to', 'link_ratio', 'actuator', 'pneumatic_force',
+                'continuous'):
         if body.get(key) is not None:
             joint[key] = body[key]
+    # A spinning shaft (roller, flex wheel) has no end stop. The simulator models it
+    # as a hinge that may wrap, so it is only meaningful on a hinge.
+    if body.get('continuous') is not None:
+        if not isinstance(body['continuous'], bool):
+            report.problem(f'{name}: continuous must be true or false')
+        elif body['continuous'] and joint['joint'] != 'hinge':
+            report.problem(f'{name}: continuous is for a spinning hinge (a roller or flex wheel); '
+                           f'a {joint["joint"]} has end stops')
+        elif body['continuous'] and body.get('hold') is not False:
+            report.problem(f'{name}: a continuous hinge has no end stop and no pose to hold; '
+                           'add "hold": false')
     if joint.get('command') and body.get('output_per_motor_rev') is None and body.get('actuator') != 'pneumatic':
-        report.problem(f'{name}: driven but no output_per_motor_rev. Count the teeth, or turn the '
-                       'motor one revolution and measure what the joint did')
+        report.problem(f'{name}: driven but no output_per_motor_rev. Not established from the CAD: '
+                       'the gearing between motor and joint (propose-mechanisms.py says whether it '
+                       'could solve a gear module). Next: count the teeth (a 12T driving a 60T is '
+                       '0.2), or turn the motor one revolution and measure what the joint did; give '
+                       f'it in assignments.json or answer {name}.output_per_motor_rev in import-review.py')
     return joint, sources
 
 
@@ -399,6 +417,10 @@ def pose_positions(manifest, fractions):
                 if link['joint'] in ('fixed', 'builtin'):
                     continue
                 low, high = link['min'], link['max']
+                # An unmeasured travel is refused by name elsewhere; replaying it would
+                # need the very number that is missing (it crashed here before).
+                if not isinstance(low, (int, float)) or not isinstance(high, (int, float)):
+                    continue
                 value = low + fractions.get(link['name'], 0.) * (high - low)
                 if link['joint'] == 'slide':
                     axis = link['axis']
@@ -698,6 +720,13 @@ def main():
         proposal = json.loads(args.proposal.read_text()) if args.proposal else None
         manifest = build(args.assembly, spec, proposal, report)
 
+    if manifest is None:
+        # The assignment file was refused before any geometry was read: say why,
+        # rather than failing on the manifest that was never built.
+        print('\nthis assignment does not hold together:')
+        for problem in report.problems:
+            print(f'  - {problem}')
+        return 1
     coverage = manifest.get('coverage') or {}
     counted = sum(b['component_count'] if 'component_count' in b else len(b['components'])
                   for b in manifest['bodies'])

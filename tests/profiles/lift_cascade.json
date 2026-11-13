@@ -1,0 +1,676 @@
+{
+  "schema_version": 1,
+  "camera": {
+    "distance_m": 1.15,
+    "elevation_deg": -20,
+    "target_height_m": 0.07,
+    "lookahead_m": 0.12,
+    "smoothing_s": 0.08
+  },
+  "wheel_radius_m": 0.0508,
+  "wheel_width_m": 0.025,
+  "wheel_mass_kg": 0.12,
+  "wheel_axial_inertia_kg_m2": 0.00016,
+  "wheel_radial_inertia_kg_m2": 8.5e-05,
+  "reflected_inertia_kg_m2": 0.002,
+  "timestep_s": 0.002,
+  "control_period_s": 0.01,
+  "contact_time_s": 0.01,
+  "gravity_m_s2": 9.81,
+  "field_side_m": 3.5664,
+  "wall_height_m": 0.2,
+  "wall_thickness_m": 0.04,
+  "collision_friction": 0.4,
+  "nominal_voltage_v": 12.0,
+  "supply_voltage_v": 12.0,
+  "efficiency": 0.85,
+  "bearing_drag_nm_per_rad_s": 0.001,
+  "drive_friction": 0.9,
+  "roller_friction": 0.035,
+  "slip_speed_m_s": 0.12,
+  "roller_slip_speed_m_s": 0.06,
+  "rolling_resistance": 0.012,
+  "resistance_speed_m_s": 0.05,
+  "start_x_m": 0.0,
+  "start_y_m": -0.6,
+  "start_heading_deg": 0.0,
+  "drive_keys": [
+    "W",
+    "S",
+    "D",
+    "A",
+    "Q",
+    "E"
+  ],
+  "input_scale": 0.65,
+  "brake": true,
+  "name": "Lift cascade fixture (synthetic six-wheel tank, not a real robot)",
+  "drivetrain_type": "tank",
+  "mass_kg": 6.3,
+  "width_m": 0.3,
+  "length_m": 0.36,
+  "height_m": 0.08,
+  "wheel_offset_z_m": 0.0,
+  "start_z_m": 0.06,
+  "free_speed_rpm": 600.0,
+  "stall_torque_nm": 0.35,
+  "max_torque_nm": 0.35,
+  "external_ratio": 1.333333,
+  "_note": "Step 7 public lift fixture (docs/LIFT_TRIALS.md): a spool-driven first stage (radius, gear and string growth stated in a spool block), a second stage following it 1:1, a short claw carriage following at 0.4, a pneumatic claw pivot, and a cylinder and rod linked to the pivot by polynomials solved for a stated pin. Every value is invented for testing.",
+  "wheels": [
+    {
+      "x_m": -0.14,
+      "y_m": 0.14,
+      "drive_angle_deg": 90.0
+    },
+    {
+      "x_m": -0.14,
+      "y_m": 0.0,
+      "drive_angle_deg": 90.0,
+      "coupled_to": 0
+    },
+    {
+      "x_m": -0.14,
+      "y_m": -0.14,
+      "drive_angle_deg": 90.0,
+      "coupled_to": 0
+    },
+    {
+      "x_m": 0.14,
+      "y_m": 0.14,
+      "drive_angle_deg": 90.0
+    },
+    {
+      "x_m": 0.14,
+      "y_m": 0.0,
+      "drive_angle_deg": 90.0,
+      "coupled_to": 3
+    },
+    {
+      "x_m": 0.14,
+      "y_m": -0.14,
+      "drive_angle_deg": 90.0,
+      "coupled_to": 3
+    }
+  ],
+  "motors": [
+    {
+      "name": "left3",
+      "port": 3,
+      "cartridge_rpm": 600,
+      "assignment": "wheel0"
+    },
+    {
+      "name": "left4",
+      "port": 4,
+      "cartridge_rpm": 600,
+      "assignment": "wheel0"
+    },
+    {
+      "name": "left5",
+      "port": 5,
+      "cartridge_rpm": 600,
+      "assignment": "wheel0"
+    },
+    {
+      "name": "right7",
+      "port": 7,
+      "cartridge_rpm": 600,
+      "assignment": "wheel3"
+    },
+    {
+      "name": "right8",
+      "port": 8,
+      "cartridge_rpm": 600,
+      "assignment": "wheel3"
+    },
+    {
+      "name": "right6",
+      "port": 6,
+      "cartridge_rpm": 600,
+      "assignment": "wheel3"
+    },
+    {
+      "name": "claw",
+      "port": null,
+      "cartridge_rpm": 200,
+      "power_w": 5.5,
+      "assignment": "jaw"
+    },
+    {
+      "name": "lift_a",
+      "port": null,
+      "cartridge_rpm": 200,
+      "assignment": "stage1"
+    },
+    {
+      "name": "lift_b",
+      "port": null,
+      "cartridge_rpm": 200,
+      "assignment": "stage1"
+    }
+  ],
+  "bodies": [
+    {
+      "name": "stage1",
+      "joint": "slide",
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "pivot_m": [
+        0,
+        0.2,
+        0
+      ],
+      "min": 0,
+      "max": 0.25,
+      "start": 0,
+      "mass_kg": 0.25,
+      "com_offset_m": [
+        0,
+        0,
+        0.15
+      ],
+      "inertia_size_m": [
+        0.1,
+        0.02,
+        0.3
+      ],
+      "command": "lift",
+      "motors": 2,
+      "cartridge_rpm": 200,
+      "spool": {
+        "radius_m": 0.01,
+        "gear_ratio": 1.0,
+        "growth_m_per_turn": 0.0005,
+        "backlash_deg": 0
+      },
+      "hold": true,
+      "collision_boxes": [
+        {
+          "size_m": [
+            0.1,
+            0.02,
+            0.3
+          ],
+          "position_m": [
+            0,
+            0,
+            0.15
+          ]
+        }
+      ]
+    },
+    {
+      "name": "stage2",
+      "parent": "stage1",
+      "joint": "slide",
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "pivot_m": [
+        0,
+        0.02,
+        0
+      ],
+      "min": 0,
+      "max": 0.25,
+      "start": 0,
+      "mass_kg": 0.15,
+      "com_offset_m": [
+        0,
+        0,
+        0.15
+      ],
+      "inertia_size_m": [
+        0.09,
+        0.02,
+        0.3
+      ],
+      "linked_to": "stage1",
+      "link_ratio": 1.0,
+      "collision_boxes": [
+        {
+          "size_m": [
+            0.09,
+            0.02,
+            0.3
+          ],
+          "position_m": [
+            0,
+            0,
+            0.15
+          ]
+        }
+      ]
+    },
+    {
+      "name": "carriage",
+      "parent": "stage2",
+      "joint": "slide",
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "pivot_m": [
+        0,
+        0.02,
+        0
+      ],
+      "min": 0,
+      "max": 0.1,
+      "start": 0,
+      "mass_kg": 0.1,
+      "com_offset_m": [
+        0,
+        0,
+        0.05
+      ],
+      "inertia_size_m": [
+        0.08,
+        0.02,
+        0.1
+      ],
+      "linked_to": "stage1",
+      "link_ratio": 0.4,
+      "collision_boxes": [
+        {
+          "size_m": [
+            0.08,
+            0.02,
+            0.1
+          ],
+          "position_m": [
+            0,
+            0,
+            0.05
+          ]
+        }
+      ]
+    },
+    {
+      "name": "claw",
+      "parent": "carriage",
+      "joint": "hinge",
+      "axis": [
+        1,
+        0,
+        0
+      ],
+      "pivot_m": [
+        0.0,
+        0.05,
+        0.03
+      ],
+      "min": 0,
+      "max": 20,
+      "start": 0,
+      "mass_kg": 0.2,
+      "com_offset_m": [
+        0,
+        0.01,
+        0
+      ],
+      "inertia_size_m": [
+        0.1,
+        0.03,
+        0.06
+      ],
+      "command": "claw_pivot",
+      "actuator": "pneumatic",
+      "collision_boxes": [
+        {
+          "size_m": [
+            0.1,
+            0.01,
+            0.06
+          ],
+          "position_m": [
+            0,
+            -0.012,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "cylinder",
+      "parent": "carriage",
+      "joint": "hinge",
+      "axis": [
+        1,
+        0,
+        0
+      ],
+      "pivot_m": [
+        0.0,
+        0.05,
+        0.1
+      ],
+      "min": -1.0,
+      "max": 9.129472,
+      "start": 0,
+      "mass_kg": 0.03,
+      "com_offset_m": [
+        0.0,
+        0.03,
+        -0.035
+      ],
+      "inertia_size_m": [
+        0.01,
+        0.06,
+        0.06
+      ],
+      "linked_to": "claw",
+      "link_polynomial": [
+        4.77e-06,
+        0.42323247,
+        -0.03405332,
+        -0.03997012
+      ]
+    },
+    {
+      "name": "rod",
+      "parent": "cylinder",
+      "joint": "slide",
+      "axis": [
+        0.0,
+        0.650791,
+        -0.759257
+      ],
+      "pivot_m": [
+        0,
+        0,
+        0
+      ],
+      "min": -0.018182,
+      "max": 0.001,
+      "start": 0,
+      "mass_kg": 0.01,
+      "com_offset_m": [
+        0.0,
+        0.045,
+        -0.052500000000000005
+      ],
+      "inertia_size_m": [
+        0.008,
+        0.05,
+        0.05
+      ],
+      "linked_to": "claw",
+      "link_polynomial": [
+        -6e-08,
+        -0.0455513,
+        -0.01130848,
+        0.00226643
+      ],
+      "_pin_rod_local_m": [
+        0.0,
+        0.06,
+        -0.07
+      ]
+    },
+    {
+      "name": "jaw",
+      "parent": "claw",
+      "joint": "hinge",
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "pivot_m": [
+        0.02,
+        0.03,
+        0
+      ],
+      "min": 0,
+      "max": 35,
+      "start": 0,
+      "mass_kg": 0.05,
+      "com_offset_m": [
+        0.0225,
+        0.03,
+        0.04
+      ],
+      "inertia_size_m": [
+        0.05,
+        0.06,
+        0.01
+      ],
+      "collision_boxes": [
+        {
+          "size_m": [
+            0.075,
+            0.006,
+            0.006
+          ],
+          "position_m": [
+            0.0225,
+            0.03,
+            0.04
+          ],
+          "heading_deg": 53.13010235415598
+        }
+      ],
+      "command": "claw",
+      "motors": 1,
+      "cartridge_rpm": 200,
+      "motor_power_w": 5.5,
+      "output_per_motor_rev": 1.0,
+      "hold": true,
+      "series_stiffness": 8.4,
+      "_series_stiffness": "Stands in for 1.5 N/mm of flex-wheel squash at a 75 mm lever; invented."
+    },
+    {
+      "name": "jaw_mirror",
+      "parent": "claw",
+      "joint": "hinge",
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "pivot_m": [
+        -0.02,
+        0.03,
+        0
+      ],
+      "min": -35,
+      "max": 0,
+      "start": 0,
+      "mass_kg": 0.05,
+      "com_offset_m": [
+        -0.0225,
+        0.03,
+        0.04
+      ],
+      "inertia_size_m": [
+        0.05,
+        0.06,
+        0.01
+      ],
+      "collision_boxes": [
+        {
+          "size_m": [
+            0.075,
+            0.006,
+            0.006
+          ],
+          "position_m": [
+            -0.0225,
+            0.03,
+            0.04
+          ],
+          "heading_deg": 126.86989764584402
+        }
+      ],
+      "linked_to": "jaw",
+      "link_ratio": -1.0
+    },
+    {
+      "name": "flex",
+      "parent": "jaw",
+      "joint": "hinge",
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "pivot_m": [
+        0.045,
+        0.06,
+        0
+      ],
+      "min": -120,
+      "max": 120,
+      "start": 0,
+      "mass_kg": 0.02,
+      "inertia_size_m": [
+        0.04,
+        0.04,
+        0.06
+      ],
+      "continuous": true,
+      "hold": false,
+      "collision_cylinders": [
+        {
+          "from_m": [
+            0,
+            0,
+            -0.03
+          ],
+          "to_m": [
+            0,
+            0,
+            -0.004
+          ],
+          "radius_m": 0.0206
+        },
+        {
+          "from_m": [
+            0,
+            0,
+            0.004
+          ],
+          "to_m": [
+            0,
+            0,
+            0.03
+          ],
+          "radius_m": 0.0206
+        }
+      ],
+      "ratchet_from": "jaw",
+      "ratchet_direction": 1,
+      "ratchet_backdrive": "locked",
+      "output_per_motor_rev": 1.0
+    },
+    {
+      "name": "flex_mirror",
+      "parent": "jaw_mirror",
+      "joint": "hinge",
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "pivot_m": [
+        -0.045,
+        0.06,
+        0
+      ],
+      "min": -120,
+      "max": 120,
+      "start": 0,
+      "mass_kg": 0.02,
+      "inertia_size_m": [
+        0.04,
+        0.04,
+        0.06
+      ],
+      "continuous": true,
+      "hold": false,
+      "collision_cylinders": [
+        {
+          "from_m": [
+            0,
+            0,
+            -0.03
+          ],
+          "to_m": [
+            0,
+            0,
+            -0.004
+          ],
+          "radius_m": 0.0206
+        },
+        {
+          "from_m": [
+            0,
+            0,
+            0.004
+          ],
+          "to_m": [
+            0,
+            0,
+            0.03
+          ],
+          "radius_m": 0.0206
+        }
+      ],
+      "linked_to": "flex",
+      "link_ratio": -1.0
+    }
+  ],
+  "controls": {
+    "device": "auto",
+    "field_centric": false,
+    "heading_hold": {
+      "enabled": false
+    },
+    "actions": [
+      {
+        "action": "lift",
+        "buttons": [
+          "r1"
+        ],
+        "value": 1
+      },
+      {
+        "action": "lift",
+        "buttons": [
+          "r2"
+        ],
+        "value": -1
+      },
+      {
+        "action": "claw",
+        "buttons": [
+          "l2"
+        ],
+        "value": 1
+      },
+      {
+        "action": "claw",
+        "buttons": [
+          "l1"
+        ],
+        "value": -1
+      },
+      {
+        "action": "claw_pivot",
+        "buttons": [
+          "b"
+        ],
+        "toggle": true
+      }
+    ]
+  },
+  "field_file": "impact_field.json"
+}

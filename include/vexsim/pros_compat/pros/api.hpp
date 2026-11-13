@@ -12,6 +12,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -91,8 +92,15 @@ class Motor {
   MotorGears get_gearing() const;
   std::int8_t get_port() const {return port_;}
   bool is_reversed() const {return port_<0;}
+  // PROS 4 keeps reversal on the Motor object as its port's sign.
+  std::int32_t set_reversed(bool reverse) const {port_=static_cast<std::int8_t>(reverse?-(port_<0?-port_:port_):(port_<0?-port_:port_));return 1;}
+  // The motor law already limits an 11 W motor to its 2.5 A stall current; a lower
+  // limit is not modelled, so asking for one stops the run instead of being ignored.
+  std::int32_t set_current_limit(std::int32_t milliamps) const;
+  std::int32_t get_current_limit() const;
+  std::int32_t is_over_current() const;   // simulated draw at or above the limit
  private:
-  std::int8_t port_;
+  mutable std::int8_t port_;
 };
 
 // Motors that act as one (PROS 4). Each member is a Motor on its own port, so a
@@ -130,13 +138,22 @@ class MotorGroup {
   std::int32_t set_encoder_units(MotorEncoderUnits units, std::uint8_t index=0) const {return at(index).set_encoder_units(units);}
   std::int32_t set_gearing(MotorGears gears, std::uint8_t index=0) const {return at(index).set_gearing(gears);}
   MotorGears get_gearing(std::uint8_t index=0) const {return at(index).get_gearing();}
-  motor_brake_mode_e_t get_brake_mode(std::uint8_t index=0) const {return at(index).get_brake_mode();}
+  MotorBrake get_brake_mode(std::uint8_t index=0) const {return static_cast<MotorBrake>(at(index).get_brake_mode());}
+  MotorEncoderUnits get_encoder_units(std::uint8_t index=0) const {return static_cast<MotorEncoderUnits>(at(index).get_encoder_units());}
+  std::int32_t set_encoder_units(motor_encoder_units_e_t units, std::uint8_t index=0) const {return at(index).set_encoder_units(units);}
   std::int8_t get_port(std::uint8_t index=0) const {return at(index).get_port();}
   std::vector<double> get_position_all() const {return all([](const Motor& m){return m.get_position();});}
   std::vector<double> get_actual_velocity_all() const {return all([](const Motor& m){return m.get_actual_velocity();});}
   std::vector<std::int32_t> get_voltage_all() const {return all([](const Motor& m){return m.get_voltage();});}
   std::vector<std::int32_t> get_current_draw_all() const {return all([](const Motor& m){return m.get_current_draw();});}
   std::vector<std::int8_t> get_port_all() const {return all([](const Motor& m){return m.get_port();});}
+  std::vector<double> get_temperature_all() const {return all([](const Motor& m){return m.get_temperature();});}
+  std::vector<MotorGears> get_gearing_all() const {return all([](const Motor& m){return m.get_gearing();});}
+  // MotorGroup is PROS 4 only, so its getters return PROS 4's enum classes.
+  std::vector<MotorBrake> get_brake_mode_all() const {return all([](const Motor& m){return static_cast<MotorBrake>(m.get_brake_mode());});}
+  std::vector<MotorEncoderUnits> get_encoder_units_all() const {return all([](const Motor& m){return static_cast<MotorEncoderUnits>(m.get_encoder_units());});}
+  std::int32_t set_encoder_units_all(motor_encoder_units_e_t units) const {for(const auto& m:motors_)m.set_encoder_units(units);return 1;}
+  std::vector<std::int32_t> is_reversed_all() const {return all([](const Motor& m){return std::int32_t(m.is_reversed());});}
   std::int32_t tare_position_all() const {for(const auto& m:motors_)m.tare_position();return 1;}
   std::int32_t set_zero_position_all(double position) const {for(const auto& m:motors_)m.set_zero_position(position);return 1;}
   std::int32_t set_brake_mode_all(MotorBrake mode) const {for(const auto& m:motors_)m.set_brake_mode(mode);return 1;}
@@ -152,12 +169,22 @@ class MotorGroup {
   }
 };
 
+// Accelerometer reading in g (x right, y forward, z up, including gravity).
+struct imu_accel_s { double x, y, z; };
+typedef imu_accel_s imu_accel_s_t;
+// PROS 4 IMU status; the simulated IMU is either calibrating or ready.
+enum class ImuStatus { ready=0, calibrating=19, error=0xFF };
 class Imu {
  public:
   explicit Imu(std::uint8_t port):port_(port){}
   std::int32_t reset(bool blocking=false) const;
   std::int32_t calibrate(bool blocking=false) const {return reset(blocking);}
   bool is_calibrating() const;
+  ImuStatus get_status() const {return is_calibrating()?ImuStatus::calibrating:ImuStatus::ready;}
+  // From the change of simulated chassis velocity between control frames; no noise.
+  imu_accel_s get_accel() const;
+  // The simulated IMU samples at the profile's update_hz; this request is accepted.
+  std::int32_t set_data_rate(std::uint32_t) const {return 1;}
   double get_rotation() const;
   double get_heading() const;
   std::int32_t set_rotation(double rotation) const;
@@ -171,6 +198,8 @@ class Imu {
 };
 
 // Declared so a project compiles; reads throw until the simulator models them.
+// (Rotation sensors are simulated when the profile's sensors.rotation lists their
+// port as an ideal tracking wheel; any other Rotation port throws on use.)
 class Distance {
  public:
   explicit Distance(std::uint8_t port):port_(port){}
@@ -193,7 +222,10 @@ class Rotation {
   std::int32_t get_angle() const;
   std::int32_t get_velocity() const;
   std::int32_t set_reversed(bool value) {reversed_=value;return 1;}
+  std::int32_t reverse() {reversed_=!reversed_;return 1;}
+  std::int32_t get_reversed() const {return reversed_!=(port_<0);}
   std::int32_t set_data_rate(std::uint32_t) const {return 1;}
+  std::uint8_t get_port() const {return static_cast<std::uint8_t>(port_<0?-port_:port_);}
  private:
   std::int8_t port_;
   bool reversed_;
@@ -207,6 +239,19 @@ class AIVision {
 };
 namespace adi {
 using ext_adi_port_pair_t=std::pair<std::uint8_t,std::uint8_t>;
+using ext_adi_port_tuple_t=std::tuple<std::uint8_t,std::uint8_t,std::uint8_t>;
+// Optical shaft encoder on two ADI ports: declared so a project compiles; reading
+// one stops the run (not simulated).
+class Encoder {
+ public:
+  Encoder(std::uint8_t adi_port_top, std::uint8_t adi_port_bottom, bool reversed=false):port_(adi_port_top){(void)adi_port_bottom;(void)reversed;}
+  Encoder(ext_adi_port_tuple_t ports, bool reversed=false):port_(std::get<1>(ports)){(void)reversed;}
+  std::int32_t get_value() const;
+  std::int32_t reset() const;
+ private:
+  std::uint8_t port_;
+};
+using ADIEncoder=Encoder;
 class DigitalOut {
  public:
   explicit DigitalOut(std::uint8_t port, bool init_state=false);
@@ -320,6 +365,10 @@ inline void register_btn0(void(*)()) {}
 inline void register_btn1(void(*)()) {}
 inline void register_btn2(void(*)()) {}
 inline std::uint8_t read_buttons() {return 0;}
+// PROS 4 spellings of the button callbacks; the simulated Brain has no buttons to press.
+inline void register_btn0_cb(void(*)()) {}
+inline void register_btn1_cb(void(*)()) {}
+inline void register_btn2_cb(void(*)()) {}
 }
 // The simulator acts as a competition switch that selects one period per run:
 // autonomous() runs enabled in autonomous, opcontrol() enabled in driver control.
@@ -331,7 +380,30 @@ std::uint8_t is_disabled();
 std::uint8_t is_field_control();
 std::uint8_t is_competition_switch();
 }
+// Brain screen drawing: accepted and not shown (the simulator has no Brain screen
+// besides pros::lcd's text, which is printed when a run ends).
+namespace screen {
+template<class... A> std::uint32_t set_pen(A...) {return 1;}
+template<class... A> std::uint32_t set_eraser(A...) {return 1;}
+template<class... A> std::uint32_t erase(A...) {return 1;}
+template<class... A> std::uint32_t draw_rect(A...) {return 1;}
+template<class... A> std::uint32_t fill_rect(A...) {return 1;}
+template<class... A> std::uint32_t draw_line(A...) {return 1;}
+template<class... A> std::uint32_t draw_pixel(A...) {return 1;}
+template<class... A> std::uint32_t draw_circle(A...) {return 1;}
+template<class... A> std::uint32_t fill_circle(A...) {return 1;}
+template<class... A> std::uint32_t erase_rect(A...) {return 1;}
+template<class... A> std::uint32_t print(A...) {return 1;}
+}
+// No SD card is inserted in the simulated Brain.
+namespace usd {
+inline std::int32_t is_installed() {return 0;}
+}
 namespace c {
+typedef enum { COLOR_BLACK=0x000000, COLOR_WHITE=0xFFFFFF, COLOR_RED=0xFF0000, COLOR_GREEN=0x008000,
+  COLOR_BLUE=0x0000FF, COLOR_YELLOW=0xFFFF00, COLOR_ORANGE=0xFFA500, COLOR_PURPLE=0x800080,
+  COLOR_PINK=0xFFC0CB, COLOR_GRAY=0x808080, COLOR_LIGHT_GRAY=0xD3D3D3, COLOR_DARK_GRAY=0xA9A9A9 } color_e_t;
+inline std::int32_t usd_is_installed() {return 0;}
 std::int32_t controller_rumble(controller_id_e_t id, const char* pattern);
 inline std::uint32_t millis() {return pros::millis();}
 inline void delay(std::uint32_t milliseconds) {pros::delay(milliseconds);}
@@ -361,3 +433,10 @@ inline void delay(std::uint32_t milliseconds) {pros::delay(milliseconds);}
 #define MOTOR_BRAKE_BRAKE pros::E_MOTOR_BRAKE_BRAKE
 #define MOTOR_BRAKE_HOLD pros::E_MOTOR_BRAKE_HOLD
 #endif
+
+// newlib <math.h> extras that ARM PROS projects get for free and macOS lacks
+// (LemLib uses both). Host equivalents, not team source changes.
+inline int isnanf(float value){return std::isnan(value);}
+inline int isinff(float value){return std::isinf(value);}
+inline double infinity(){return std::numeric_limits<double>::infinity();}
+inline float infinityf(){return std::numeric_limits<float>::infinity();}

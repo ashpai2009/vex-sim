@@ -1,4 +1,6 @@
 #include "vexsim/driver.hpp"
+#include "vexsim/simulation.hpp"
+#include "vexsim/v5_input.hpp"
 #include <array>
 #include <cmath>
 #include <functional>
@@ -93,6 +95,80 @@ int main(int argc, char** argv) {
       state.heading_rad = 1.5;
       require(std::abs(passive.shape(0, 0, 0, state, .02).turn) < 1e-12 && !passive.holding(),
               "a disabled hold never steers");
+    });
+    test("heading hold takes its target where the robot comes to rest, not at stick release", [&] {
+      // Regression for the 99R rehearsal's "heading unwinds at rest": the target was
+      // the heading at release, so a robot still coasting through its turn was driven
+      // back through the whole overshoot once the 0.15 s settle delay ran out.
+      auto config = base;
+      config.controls.field_centric = false;
+      config.input_scale = 1;
+      DriverInput driver(config);
+      State state{};
+      driver.reset(state);
+      driver.shape(0, 0, 1, state, .01);
+      state.yaw_rate_rad_s = 2;                          // Released while still turning.
+      for (int i = 0; i < 100; ++i) {                    // One second of coasting.
+        state.heading_rad += state.yaw_rate_rad_s * .01;
+        state.yaw_rate_rad_s *= .97;
+        const auto command = driver.shape(0, 0, 0, state, .01);
+        if (std::abs(state.yaw_rate_rad_s) > radians(config.controls.heading_hold.tolerance_deg) /
+                                                config.controls.heading_hold.settle_s)
+          require(!driver.holding() && command.turn == 0, "no correction while the robot is still turning");
+      }
+      state.yaw_rate_rad_s = 0;
+      for (int i = 0; i < 30; ++i) driver.shape(0, 0, 0, state, .01);
+      require(std::abs(driver.target_heading_rad() - state.heading_rad) < 1e-9,
+              "the target is the heading the robot came to rest at");
+      require(std::abs(driver.shape(0, 0, 0, state, .01).turn) < 1e-12, "and at rest there it is not steered");
+      const double rest = state.heading_rad;
+      state.heading_rad = rest - radians(10);            // A bump after it settled is still corrected.
+      require(driver.shape(0, 0, 0, state, .01).turn > 0 && driver.holding(), "a later disturbance is corrected");
+    });
+    test("after a turn the example robot stays where it stops, in physics", [&] {
+      // The same failure through the real drive: spin, let go, wait. Before the fix
+      // the example robot kept yawing back (2.7 deg over 8 s; the 99R fixture 120 deg).
+      auto config = base;
+      config.controls.field_centric = false;
+      Simulation sim(config);
+      DriverInput driver(sim.config());
+      const double dt = sim.config().timestep_s * sim.config().control_ticks();
+      Command command{};
+      auto run = [&](double seconds, double turn_axis) {
+        for (int tick = 0; tick < static_cast<int>(std::lround(seconds / sim.config().timestep_s)); ++tick) {
+          if (tick % sim.config().control_ticks() == 0) command = driver.shape(0, 0, turn_axis, sim.state(), dt);
+          sim.step(command);
+        }
+      };
+      driver.reset(sim.state());
+      run(1, 1);
+      run(2, 0);
+      const double settled = sim.state().heading_rad;
+      run(6, 0);
+      const double drift = std::abs(sim.state().heading_rad - settled) * 180 / pi;
+      std::cout << "  heading moved " << drift << " deg in the 6 s after settling\n";
+      require(drift < sim.config().controls.heading_hold.tolerance_deg,
+              "with every command at zero the heading stays within the hold tolerance");
+    });
+    test("the default stick mapping turns clockwise on a right stick, in physics", [&] {
+      // A profile with no controls.turn uses the built-in binding. Right stick right
+      // must turn a V5 robot clockwise (negative yaw); the old default turned it left.
+      auto config = base;
+      config.controls = Controls{};
+      config.controls.heading_hold.enabled = false;
+      Simulation sim(config);
+      DriverInput driver(sim.config());
+      V5Frame frame{}; frame.connected = true; frame.sticks = {0, 0, 127, 0};
+      const double dt = sim.config().timestep_s * sim.config().control_ticks();
+      Command command{};
+      for (int tick = 0; tick < static_cast<int>(.5 / sim.config().timestep_s); ++tick) {
+        if (tick % sim.config().control_ticks() == 0)
+          command = driver.shape(v5_axis(frame, sim.config().controls.forward), v5_axis(frame, sim.config().controls.strafe),
+                                 v5_axis(frame, sim.config().controls.turn), sim.state(), dt);
+        sim.step(command);
+      }
+      std::cout << "  right stick turned the default robot " << sim.state().heading_rad * 180 / pi << " deg\n";
+      require(sim.state().heading_rad < -radians(5), "right stick right turns clockwise");
     });
     test("driver scaling and field-centric round trip", [&] {
       auto config = base;

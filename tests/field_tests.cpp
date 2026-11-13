@@ -138,7 +138,7 @@ int main(int argc, char** argv) {
     test("fallen Pins and Cups keep rolling after a hard hit", [&] {
       const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,
         "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,"rolling_friction":0.03},
-                       "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045,"rolling_friction":0.03}},
+                       "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045,"rolling_friction":0.005}},
         "pieces":[{"type":"pin","position_m":[0.7,0.7,0],"roll_deg":90},
                   {"type":"cup","position_m":[-0.7,0.7,0],"roll_deg":90}]})";
       Simulation sim(load_config(write_profile(field,"")));
@@ -691,7 +691,9 @@ int main(int argc, char** argv) {
       for(int wall=0;wall<4;++wall)for(double direction:{-1.,1.})for(bool raised:{false,true}){
         const double heading=wall*pi/2;
         c.start_x_m=1.48*std::sin(heading);c.start_y_m=-1.48*std::cos(heading);c.start_heading_deg=wall*90;
-        const double alignment=wall<2?1:-1;
+        // Every Toggle mount now faces the field the same way (src/field.cpp, official
+        // colour order), so one drive direction turns every wall's Toggle the same way.
+        const double alignment=1;
         Simulation sim(c);double peak_z=0,tilt=1,peak_angle=0,peak_speed=0;
         for(int i=0;i<2500;++i){Command cmd{};cmd.forward=-1;cmd.intake=direction;cmd.lift=raised?1:0;sim.step(cmd);
           const auto st=sim.state();const int root=mj_name2id(sim.model(),mjOBJ_BODY,"chassis");
@@ -798,7 +800,7 @@ int main(int argc, char** argv) {
       std::ostringstream field;
       field<<R"({"schema_version":1,"game":"Override","piece_types":{
         "pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,"rolling_friction":0.01},
-        "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045,"rolling_friction":0.01}},
+        "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045,"rolling_friction":0.005}},
         "structures":[{"name":"middle","shape":"override_goal","position_m":[0.8,0.8,0],"size_m":[0.1425,0.1425,0.2227]}],"pieces":[)";
       for(int i=0;i<8;++i){if(i)field<<',';
         const bool cup=i%2;const double half=cup?.08225:.0825;
@@ -821,7 +823,7 @@ int main(int argc, char** argv) {
       std::ostringstream field;
       field<<R"({"schema_version":1,"game":"Override","piece_types":{
         "pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,"rolling_friction":0.01},
-        "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045,"rolling_friction":0.01}},
+        "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045,"rolling_friction":0.005}},
         "structures":[{"name":"middle","shape":"override_goal","position_m":[0.8,0.8,0],"size_m":[0.1425,0.1425,0.2227]}],"pieces":[)";
       for(int i=0;i<8;++i){if(i)field<<',';const bool cup=i%2;
         const double center=.2227+.008+.0835*i+.003*(i+1);
@@ -876,17 +878,21 @@ int main(int argc, char** argv) {
           "rolling_friction":0.03,"tip_rolling_friction":0.001}},
         "pieces":[{"type":"pin","position_m":[0.9,0.9,0]}]})";
       // The balance angle is geometry, not a tuned constant: the Pin stands on a
-      // 17.8 mm tip radius with its centre of mass 82.5 mm up, so it should fall
-      // past atan(.0178/.0825) = 12.175 deg. A one-degree sweep puts the
-      // simulated threshold between 12 and 13, so this brackets it to the degree.
-      for(double tilt:{12.,13.,25.}) {
+      // 17.8 mm tip with its centre of mass 82.5 mm up. Its collision tip is a
+      // twelve-sided hull, and leaning this way it pivots on a flat edge 17.8 cos 15
+      // = 17.19 mm out, so it should fall past atan(.01719/.0825) = 11.77 deg
+      // (12.18 deg toward a corner). Until Step 8 a resting-posture torque set the
+      // threshold at a fixed 12.2 deg instead; contact alone now decides it
+      // (docs/PIECE_TRIALS.md), so 11 deg recovers and 12.5 deg falls.
+      for(double tilt:{11.,12.5,25.}) {
         Simulation sim(load_config(write_profile(field,"")));auto* d=sim.render_data();const auto* m=sim.model();
         const int pin=mj_name2id(m,mjOBJ_BODY,"piece0"),j=mj_name2id(m,mjOBJ_JOINT,"piece0_free");
         auto* q=d->qpos+m->jnt_qposadr[j];const double a=radians(tilt);
         q[2]=.0825*std::cos(a)+.0178*std::cos(pi/12)*std::sin(a)+.0001;
         q[3]=std::cos(a/2);q[4]=std::sin(a/2);q[5]=q[6]=0;mj_forward(m,d);
         double lowest=1;for(int i=0;i<1500;++i){sim.step({});lowest=std::min(lowest,d->xmat[9*pin+8]);}
-        require(tilt==12?lowest>.95:lowest<.5,"a Pin within its balance angle recovers, while one beyond it falls instead of resting tilted");
+        require(tilt==11?lowest>.95:lowest<.5,"a Pin within its balance angle recovers, while one beyond it falls instead of resting tilted");
+        if(tilt==11)require(d->xmat[9*pin+8]>.9999,"and stands fully back up rather than sleeping at a lean");
       }
     });
     test("airborne Pin has no artificial self-righting torque", [&] {
@@ -1072,7 +1078,7 @@ int main(int argc, char** argv) {
         "piece_types":{"pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,
                               "rolling_friction":0.03,"tip_rolling_friction":0.001},
                        "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045,
-                              "rolling_friction":0.03}},
+                              "rolling_friction":0.005}},
         "pieces":[{"type":"pin","position_m":[0,-1.70,0]},
                   {"type":"pin","position_m":[0.4,-1.70,0],"roll_deg":90},
                   {"type":"cup","position_m":[0.8,-1.70,0],"roll_deg":90}]})";
@@ -1115,7 +1121,7 @@ int main(int argc, char** argv) {
         "pin":{"shape":"override_pin","radius_m":0.04015,"height_m":0.165,"mass_kg":0.06,
                "rolling_friction":0.03,"tip_rolling_friction":0.001},
         "cup":{"shape":"override_cup","radius_m":0.0401,"height_m":0.1645,"mass_kg":0.045,
-               "rolling_friction":0.03}})";
+               "rolling_friction":0.005}})";
       const std::string field=R"({"schema_version":1,"game":"Override","field_side_m":3.6576,)"+types+R"(,
         "pieces":[{"type":"cup","position_m":[0.9,0.9,0]},
                   {"type":"pin","position_m":[0.9,0.9,0.30]},

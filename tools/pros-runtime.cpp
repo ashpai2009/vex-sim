@@ -95,9 +95,44 @@ struct Shared {
   std::array<bool,22> velocity_mode{};
   std::array<double,22> hold_deg{},target_rpm{};
   double imu_offset_deg{},imu_calibrated_at_s{-1};
+  // Rotation sensors on the profile's ideal tracking wheels: accumulated wheel
+  // angle (degrees, positive rolling along the wheel's angle_deg), its rate, and the
+  // team's zero, per port.
+  std::array<double,22> rotation_deg{},rotation_rate{},rotation_zero{};
+  std::array<std::int32_t,22> current_limit_ma=[]{std::array<std::int32_t,22> all;all.fill(2500);return all;}();
+  double accel_x_g{},accel_y_g{};   // robot frame, from successive frames
+  // 3-wire digital outputs (A..H at 1..8): -1 never set, else the last value.
+  std::array<int,9> adi_out=[]{std::array<int,9> all;all.fill(-1);return all;}();
 };
 Shared& shared(){static Shared* state=new Shared;return *state;} // usable from global constructors
 thread_local TaskRecord* self=nullptr;
+// Ideal tracking wheels: the wheel's contact point moves with the chassis between
+// two ground-truth poses, and the wheel turns by that motion along its rolling
+// direction over its radius. No slip, backlash or encoder quantisation is modelled.
+void advance_rotation_sensors(Shared& s,const vexsim::pros_wire::Frame& next){
+  if(!s.have_frame)return;
+  const auto& a=s.frame.sensors;const auto& b=next.sensors;
+  const double pi=3.14159265358979323846,ha=a.heading_deg*pi/180,hb=b.heading_deg*pi/180;
+  const double turn=std::remainder(hb-ha,2*pi),mid=ha+turn/2,dt=b.time_s-a.time_s;
+  for(int port=1;port<=21;++port){
+    const double diameter=vexsim_pros_config::rotation_diameter_m[port];
+    if(diameter<=0)continue;
+    const double px=vexsim_pros_config::rotation_x_m[port],py=vexsim_pros_config::rotation_y_m[port];
+    const double ax=a.x_m+std::cos(ha)*px-std::sin(ha)*py,ay=a.y_m+std::sin(ha)*px+std::cos(ha)*py;
+    const double bx=b.x_m+std::cos(hb)*px-std::sin(hb)*py,by=b.y_m+std::sin(hb)*px+std::cos(hb)*py;
+    const double angle=mid+vexsim_pros_config::rotation_angle_deg[port]*pi/180;
+    const double rolled=(bx-ax)*std::cos(angle)+(by-ay)*std::sin(angle);
+    const double turned=rolled/(diameter/2)*180/pi;
+    s.rotation_deg[port]+=turned;
+    s.rotation_rate[port]=dt>0?turned/dt:0;
+  }
+  if(dt>0){
+    const double ax=(b.vx_m_s-a.vx_m_s)/dt,ay=(b.vy_m_s-a.vy_m_s)/dt;
+    // World to robot frame (x right, y forward) at the new heading, in g.
+    s.accel_x_g=(std::cos(hb)*ax+std::sin(hb)*ay)/9.80665;
+    s.accel_y_g=(-std::sin(hb)*ax+std::cos(hb)*ay)/9.80665;
+  }
+}
 
 double now_s(){return shared().frame.sensors.time_s;}
 int port_number(int port) {
@@ -315,6 +350,15 @@ void fill_command(vexsim_auton_command& command){
       command.actions[index].value+=output;++action_count[index];
     }
   }
+  for(int index=1;index<=8;++index){
+    const char* piston=vexsim_pros_config::adi_assignment[index];
+    if(!piston[0]||s.adi_out[index]<0)continue;
+    if(command.action_count>=VEXSIM_AUTON_MAX_ACTIONS)throw std::runtime_error("too many PROS mechanism outputs");
+    auto& action=command.actions[command.action_count++];
+    std::strncpy(action.name,piston,VEXSIM_AUTON_NAME_BYTES-1);
+    action.value=s.adi_out[index]?1.:-1.;
+    action_count[command.action_count-1]=1;
+  }
   for(unsigned i=0;i<command.wheel_override_count;++i)
     if(wheel_count[i])command.wheel_effort[i]/=wheel_count[i];
   double* built[]{&command.lift,&command.claw,&command.intake,&command.gripper,&command.toggle_roller};
@@ -460,18 +504,83 @@ std::int32_t Distance::get_distance() const {unavailable("Distance sensor on por
 std::int32_t Distance::get_confidence() const {unavailable("Distance sensor on port "+std::to_string(port_));}
 std::int32_t Distance::get_object_size() const {unavailable("Distance sensor on port "+std::to_string(port_));}
 double Distance::get_object_velocity() const {unavailable("Distance sensor on port "+std::to_string(port_));}
-std::int32_t Rotation::reset() const {unavailable("Rotation sensor on port "+std::to_string(std::abs(port_)));}
-std::int32_t Rotation::reset_position() const {unavailable("Rotation sensor on port "+std::to_string(std::abs(port_)));}
-std::int32_t Rotation::set_position(std::int32_t) const {unavailable("Rotation sensor on port "+std::to_string(std::abs(port_)));}
-std::int32_t Rotation::get_position() const {unavailable("Rotation sensor on port "+std::to_string(std::abs(port_)));}
-std::int32_t Rotation::get_angle() const {unavailable("Rotation sensor on port "+std::to_string(std::abs(port_)));}
-std::int32_t Rotation::get_velocity() const {unavailable("Rotation sensor on port "+std::to_string(std::abs(port_)));}
+// A Rotation sensor reads only where the profile's sensors.rotation puts an ideal
+// tracking wheel on its port (centidegrees, as PROS returns). A negative port or the
+// reversed flag flips the sign, as on a V5.
+namespace {
+int rotation_port(std::int8_t port){
+  const int number=std::abs(port);
+  if(number<1||number>21||vexsim_pros_config::rotation_diameter_m[number]<=0)
+    unavailable("Rotation sensor on port "+std::to_string(number)+" (not a sensors.rotation tracking wheel in this profile)");
+  return number;
+}
+double rotation_sign(std::int8_t port,bool reversed){return (port<0)!=reversed?-1.:1.;}
+}
+std::int32_t Rotation::reset() const {return reset_position();}
+std::int32_t Rotation::reset_position() const {
+  const int n=rotation_port(port_);auto& s=shared();std::lock_guard guard(s.lock);s.rotation_zero[n]=s.rotation_deg[n];return 1;
+}
+std::int32_t Rotation::set_position(std::int32_t position) const {
+  const int n=rotation_port(port_);auto& s=shared();std::lock_guard guard(s.lock);
+  s.rotation_zero[n]=s.rotation_deg[n]-rotation_sign(port_,reversed_)*position/100.;return 1;
+}
+std::int32_t Rotation::get_position() const {
+  const int n=rotation_port(port_);auto& s=shared();std::lock_guard guard(s.lock);
+  return static_cast<std::int32_t>(std::lround(rotation_sign(port_,reversed_)*(s.rotation_deg[n]-s.rotation_zero[n])*100));
+}
+std::int32_t Rotation::get_angle() const {
+  const int n=rotation_port(port_);auto& s=shared();std::lock_guard guard(s.lock);
+  const double deg=rotation_sign(port_,reversed_)*s.rotation_deg[n];
+  return static_cast<std::int32_t>(std::lround(std::fmod(std::fmod(deg,360.)+360.,360.)*100))%36000;
+}
+std::int32_t Rotation::get_velocity() const {
+  const int n=rotation_port(port_);auto& s=shared();std::lock_guard guard(s.lock);
+  return static_cast<std::int32_t>(std::lround(rotation_sign(port_,reversed_)*s.rotation_rate[n]*100));
+}
+imu_accel_s Imu::get_accel() const {
+  check_imu(port_);auto& s=shared();std::lock_guard guard(s.lock);return {s.accel_x_g,s.accel_y_g,1.0};
+}
+std::int32_t Motor::set_current_limit(std::int32_t milliamps) const {
+  const int number=port_number(port_);
+  if(milliamps<2500)throw std::runtime_error("PROS set_current_limit("+std::to_string(milliamps)+" mA) on "+port_text(number)+
+                                             ": current limits below 2.5 A are not modelled by the simulator");
+  std::lock_guard guard(shared().lock);shared().current_limit_ma[number]=milliamps;return 1;
+}
+std::int32_t Motor::get_current_limit() const {
+  const int number=port_number(port_);std::lock_guard guard(shared().lock);return shared().current_limit_ma[number];
+}
+std::int32_t Motor::is_over_current() const {return get_current_draw()>=get_current_limit();}
+std::int32_t pros::adi::Encoder::get_value() const {unavailable("ADI encoder on port "+std::to_string(port_));}
+std::int32_t pros::adi::Encoder::reset() const {unavailable("ADI encoder on port "+std::to_string(port_));}
 std::int32_t AIVision::get_object_count() const {unavailable("AI Vision sensor on port "+std::to_string(port_));}
 namespace adi {
-DigitalOut::DigitalOut(std::uint8_t port,bool):smart_port_(0),port_(port){}
+namespace {
+// PROS takes a 3-wire port as 1..8 or as the letter 'A'..'H' (either case).
+int adi_index(std::uint8_t port){
+  if(port>='a'&&port<='h')return port-'a'+1;
+  if(port>='A'&&port<='H')return port-'A'+1;
+  return port>=1&&port<=8?port:0;
+}
+std::string adi_name(std::uint8_t port){
+  const int index=adi_index(port);
+  return index?std::string(1,char('A'+index-1)):std::to_string(port);
+}
+}
+// A solenoid on a port that a profile piston claims (bodies[].adi_port) drives that
+// piston: set_value(true) extends it towards its maximum. A V5 solenoid holds its
+// last state, so the value is resent every tick until it changes.
+DigitalOut::DigitalOut(std::uint8_t port,bool init):smart_port_(0),port_(port){
+  const int index=adi_index(port);
+  if(index&&vexsim_pros_config::adi_assignment[index][0])shared().adi_out[index]=init?1:0;
+}
 DigitalOut::DigitalOut(ext_adi_port_pair_t pair,bool):smart_port_(pair.first),port_(pair.second){}
-std::int32_t DigitalOut::set_value(std::int32_t) const {
-  unavailable("ADI digital output (pneumatics) on port "+std::to_string(port_));
+std::int32_t DigitalOut::set_value(std::int32_t value) const {
+  const int index=smart_port_?0:adi_index(port_);
+  if(!index||!vexsim_pros_config::adi_assignment[index][0])
+    unavailable("ADI digital output on port "+adi_name(port_)+(smart_port_?" of a 3-wire expander":"")+
+                ": no piston in the profile states this adi_port");
+  shared().adi_out[index]=value?1:0;
+  return 1;
 }
 std::int32_t DigitalIn::get_value() const {unavailable("ADI digital input on port "+std::to_string(port_));}
 std::int32_t DigitalIn::get_new_press() const {unavailable("ADI digital input on port "+std::to_string(port_));}
@@ -722,6 +831,7 @@ int main(){
     vexsim::pros_wire::Reply reply;
     {
       std::unique_lock guard(s.lock);
+      advance_rotation_sensors(s,frame);
       s.frame=frame;s.have_frame=true;
       if(!run_due(guard))reply.status=-1;
       else if(!s.error.empty()){

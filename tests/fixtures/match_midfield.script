@@ -1,0 +1,4 @@
+# Driver Control for vex-sim-headless robots/1516X/robot.json match: times count
+# from the start of Driver Control (0:15 Match time). Forward into the Midfield, stop.
+2.0  left_y=127
+3.0

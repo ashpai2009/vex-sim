@@ -1,5 +1,8 @@
 #include "vexsim/start_placement.hpp"
 #include <algorithm>
+#include <array>
+#include <utility>
+#include <vector>
 #include <cmath>
 #include <stdexcept>
 
@@ -14,6 +17,21 @@ StartWall quadrant_wall(StartQuadrant q) {
     case StartQuadrant::B2:return StartWall::North;
   }
   throw std::runtime_error("unknown start quadrant");
+}
+using Mat=std::array<double,9>;using Vec=std::array<double,3>;
+Mat multiply(const Mat& a,const Mat& b){Mat r{};
+  for(int i=0;i<3;++i)for(int j=0;j<3;++j)for(int k=0;k<3;++k)r[3*i+j]+=a[3*i+k]*b[3*k+j];return r;}
+Vec rotate_vec(const Mat& m,const Vec& v){return {m[0]*v[0]+m[1]*v[1]+m[2]*v[2],m[3]*v[0]+m[4]*v[1]+m[5]*v[2],m[6]*v[0]+m[7]*v[1]+m[8]*v[2]};}
+// Euler XYZ in degrees, MuJoCo's default sequence, as src/model.cpp emits it.
+Mat euler(const std::array<double,3>& d){
+  const double a=d[0]*pi/180,b=d[1]*pi/180,g=d[2]*pi/180;
+  const double ca=std::cos(a),sa=std::sin(a),cb=std::cos(b),sb=std::sin(b),cg=std::cos(g),sg=std::sin(g);
+  return {cb*cg,-cb*sg,sb, sa*sb*cg+ca*sg,-sa*sb*sg+ca*cg,-sa*cb, -ca*sb*cg+sa*sg,ca*sb*sg+sa*cg,ca*cb};
+}
+Mat about(Vec axis,double angle){
+  const double n=std::sqrt(axis[0]*axis[0]+axis[1]*axis[1]+axis[2]*axis[2]);for(auto& v:axis)v/=n;
+  const double c=std::cos(angle),s=std::sin(angle),t=1-c,x=axis[0],y=axis[1],z=axis[2];
+  return {t*x*x+c,t*x*y-s*z,t*x*z+s*y, t*x*y+s*z,t*y*y+c,t*y*z-s*x, t*x*z-s*y,t*y*z+s*x,t*z*z+c};
 }
 }
 StartFootprint start_footprint(const Config& c, double heading_deg) {
@@ -40,6 +58,45 @@ StartFootprint start_footprint(const Config& c, double heading_deg) {
   for(const auto& w:c.wheels){
     const double x=w.x_m*co-w.y_m*si,y=w.x_m*si+w.y_m*co;
     include(x,y,wheel_reach,wheel_reach);
+  }
+  // Imported mechanisms at their start pose. Their proxies can reach past the
+  // chassis (the 1516X tank's rear Toggle arm stands 4.4 mm past its frame), and
+  // a start inside the wall is pushed out on the first step: an unasked launch.
+  // Each body's frame follows MJCF: parent * pivot * rest rotation * joint start.
+  {
+    std::vector<std::pair<Mat,Vec>> frame(c.bodies.size());std::vector<char> done(c.bodies.size(),0);
+    const auto solve=[&](auto& self,size_t i)->std::pair<Mat,Vec>{
+      if(done[i])return frame[i];
+      const auto& b=c.bodies[i];
+      std::pair<Mat,Vec> parent{{1,0,0,0,1,0,0,0,1},{0,0,0}};
+      for(size_t j=0;j<c.bodies.size();++j)if(c.bodies[j].name==b.parent){parent=self(self,j);break;}
+      Mat rotation=multiply(parent.first,euler(b.rest_rotation_deg));
+      Vec origin=rotate_vec(parent.first,b.pivot_m);for(int k=0;k<3;++k)origin[k]+=parent.second[k];
+      // The joint axis is stated in the parent frame (src/model.cpp axis_in_body).
+      const Vec axis=rotate_vec(parent.first,b.axis);
+      if(b.joint=="hinge")rotation=multiply(about(axis,b.start*pi/180),rotation);
+      else if(b.joint=="slide"){const double n=std::sqrt(axis[0]*axis[0]+axis[1]*axis[1]+axis[2]*axis[2]);
+        if(n>0)for(int k=0;k<3;++k)origin[k]+=axis[k]/n*b.start;}
+      frame[i]={rotation,origin};done[i]=1;return frame[i];
+    };
+    for(size_t i=0;i<c.bodies.size();++i){
+      const auto [rotation,origin]=solve(solve,i);
+      for(const auto& box:c.bodies[i].collision_boxes){
+        const Mat local=multiply(rotation,euler({box.rotation_deg[0],box.rotation_deg[1],box.rotation_deg[2]+box.heading_deg}));
+        for(int corner=0;corner<8;++corner){
+          const Vec offset{(corner&1?.5:-.5)*box.size_m[0],(corner&2?.5:-.5)*box.size_m[1],(corner&4?.5:-.5)*box.size_m[2]};
+          const Vec centre=rotate_vec(rotation,box.position_m),turned=rotate_vec(local,offset);
+          const double x=origin[0]+centre[0]+turned[0],y=origin[1]+centre[1]+turned[1];
+          include(x*co-y*si,x*si+y*co,0,0);
+        }
+      }
+      // A cylinder lies inside the sphere of its radius around each end.
+      for(const auto& cylinder:c.bodies[i].collision_cylinders)for(const auto& end:{cylinder.from_m,cylinder.to_m}){
+        const Vec centre=rotate_vec(rotation,end);
+        const double x=origin[0]+centre[0],y=origin[1]+centre[1];
+        include(x*co-y*si,x*si+y*co,cylinder.radius_m,cylinder.radius_m);
+      }
+    }
   }
   for(const auto& r:c.rollers)if(r.parent=="chassis"){
     const double x=r.position_m[0]*co-r.position_m[1]*si;

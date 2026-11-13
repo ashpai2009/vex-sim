@@ -8,16 +8,20 @@ first to pin a public repository, then pass `DIR/source` as the project folder.
 Source is compiled in a temporary copy; bundled V5 SDK headers are replaced
 there without editing the team repository. Compilation is an explicit action.
 
-This is an **early, limited VEXcode path**. Supported: open-loop `motor` and
-`motor_group` spin in volts or percent, `stop`/`setStopping` with coast,
+This is an **early, limited VEXcode path**. Supported: `motor` and
+`motor_group` spin in volts (open loop) or as a velocity in percent/rpm/dps (a
+velocity target, closed loop on the simulated encoder, since 2026-11-11; it was open
+loop before; a zero target stops in the motor's stopping mode), `digital_out` `set`
+and `pneumatics` `open`/`close` on a 3-wire port that a profile piston states as
+`adi_port` (2026-11-11), `stop`/`setStopping` with coast,
 brake or hold on wheel motors ([stop modes](PROS_COMPATIBILITY.md#motor-stop-modes)),
 wheel position/velocity, inertial
 heading/rotation, `wait`, simulated `Brain.timer`, and the `autonomous()`
 competition entry. A small
 original-source fixture proves a 0.5 s route and repeatable sensor feedback.
 Unsupported calls fail at compilation or with an explicit runtime error.
-Digital outputs, distance/optical/rotation sensors, threads, mechanism brake/hold,
-controller input are pending. The runner calls `pre_auton()` after initialization
+Distance/optical/rotation sensors, threads, mechanism brake/hold are pending; a
+digital output on a port no piston claims refuses. The runner calls `pre_auton()` after initialization
 and before either competition period when a project defines it; the small
 VEXcode fixture checks that ordering. The public JAR
 Template currently declares empty drive motor groups; its source must be

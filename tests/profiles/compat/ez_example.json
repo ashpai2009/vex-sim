@@ -1,0 +1,131 @@
+{
+ "schema_version": 1,
+ "name": "EZ-Template v3.2.2 example robot (declared in its main.cpp; not a real robot)",
+ "_note": "Matches what EZ-Template v3.2.2 src/main.cpp declares: left -5,-6,-7,-8 and right 11,15,16,17, IMU 21, 4.125 in wheels at 420 rpm (blue 600 rpm cartridges assumed, 600:420), no tracking wheels. Track width is not declared; 11 in is a guess, as are the 6.8 kg mass and wheel spacing; standard physics. Compatibility fixture only.",
+ "physics": "standard",
+ "drivetrain_type": "tank",
+ "mass_kg": 6.8,
+ "width_m": 0.339,
+ "length_m": 0.38,
+ "height_m": 0.12,
+ "wheel_radius_m": 0.05239,
+ "wheel_width_m": 0.025,
+ "wheel_offset_z_m": -0.04,
+ "start_x_m": 0.0,
+ "start_y_m": 0.0,
+ "start_z_m": 0.12,
+ "start_heading_deg": 0.0,
+ "external_ratio": 1.428571,
+ "wheels": [
+  {
+   "x_m": -0.1397,
+   "y_m": 0.135,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": -0.1397,
+   "y_m": 0.045,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": -0.1397,
+   "y_m": -0.045,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": -0.1397,
+   "y_m": -0.135,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": 0.1397,
+   "y_m": 0.135,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": 0.1397,
+   "y_m": 0.045,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": 0.1397,
+   "y_m": -0.045,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": 0.1397,
+   "y_m": -0.135,
+   "drive_angle_deg": 90.0
+  }
+ ],
+ "drive_keys": [
+  "W",
+  "S",
+  "D",
+  "A",
+  "Q",
+  "E"
+ ],
+ "input_scale": 0.65,
+ "motors": [
+  {
+   "name": "drive_0",
+   "port": 5,
+   "assignment": "wheel0",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_1",
+   "port": 6,
+   "assignment": "wheel1",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_2",
+   "port": 7,
+   "assignment": "wheel2",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_3",
+   "port": 8,
+   "assignment": "wheel3",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_4",
+   "port": 11,
+   "assignment": "wheel4",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_5",
+   "port": 15,
+   "assignment": "wheel5",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_6",
+   "port": 16,
+   "assignment": "wheel6",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_7",
+   "port": 17,
+   "assignment": "wheel7",
+   "cartridge_rpm": 600
+  }
+ ],
+ "sensors": {
+  "imu": {
+   "enabled": true,
+   "port": 21,
+   "update_hz": 100,
+   "noise_deg": 0,
+   "drift_deg_per_s": 0,
+   "calibrate_s": 2,
+   "seed": 1
+  }
+ }
+}

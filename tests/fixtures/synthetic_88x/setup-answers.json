@@ -1,0 +1,17 @@
+{
+  "_fixture": "88X synthetic labelled fixture: the only values typed into the generated setup.json. Mass and height are fixture assumptions, not measurements.",
+  "name": "88X synthetic X-drive (labelled fixture, not calibrated)",
+  "mass_kg": 4.0,
+  "height_m": 0.07,
+  "drivetrain.wheels": {
+    "front_left": "FrontLeft",
+    "front_right": "FrontRight",
+    "rear_left": "BackLeft",
+    "rear_right": "BackRight"
+  },
+  "mechanisms.lift.motor": [
+    "LiftLeft",
+    "LiftRight"
+  ],
+  "mechanisms.clamp.piston": "Clamp"
+}

@@ -1,5 +1,6 @@
 #include "vexsim/simulation.hpp"
 #include "vexsim/driver.hpp"
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -27,6 +28,108 @@ int main(int argc, char** argv) {
       require(std::abs(motor_torque(base,0,10,false)) < std::abs(motor_torque(base,0,10,true)), "coast disconnects braking");
       auto geared = base; geared.external_ratio = 2;
       require(motor_torque(geared,12,0,true) > 1.9*motor_torque(base,12,0,true), "external ratio multiplies torque");
+    });
+    test("drive_response defaults leave the motor law unchanged and each term acts alone", [&] {
+      // The law before calibration existed, written out independently.
+      const auto plain = [&](const Config& c, double v, double w, bool brake) {
+        if (!brake && v == 0) return -c.bearing_drag_nm_per_rad_s * w;
+        const double ms = w * c.external_ratio, free = c.free_speed_rpm * 2 * pi / 60;
+        const double t = std::clamp(c.stall_torque_nm * (v / c.nominal_voltage_v - ms / free), -c.max_torque_nm, c.max_torque_nm);
+        return t * 1 * c.external_ratio * c.efficiency - c.bearing_drag_nm_per_rad_s * w;
+      };
+      for (double v : {-12., -3., 0., 6., 12.}) for (double w : {-20., -1., 0., 4., 30.}) for (bool b : {false, true})
+        require(motor_torque(base, v, w, b) == plain(base, v, w, b), "default drive_response must be bit-identical");
+      auto k = base; k.drive_response.present = true; k.drive_response.source = "test";
+      auto with = [&](auto edit) { auto c = k; edit(c.drive_response); return c; };
+      const double free = base.free_speed_rpm * 2 * pi / 60 / base.external_ratio;  // wheel rad/s
+      const auto half = with([](DriveResponse& d) { d.torque_scale = .5; });
+      require(std::abs(motor_torque(half, 12, 0, true) - .5 * motor_torque(base, 12, 0, true)) < 1e-12, "torque_scale scales stall torque");
+      const auto slow = with([](DriveResponse& d) { d.free_speed_scale = .8; });
+      require(std::abs(motor_torque(slow, 12, .8 * free, true) + base.bearing_drag_nm_per_rad_s * .8 * free) < 1e-9,
+              "free_speed_scale moves the zero-torque speed");
+      const auto strong = with([](DriveResponse& d) { d.brake_scale = 2; });
+      const double brake1 = motor_torque(base, 0, 10, true) + base.bearing_drag_nm_per_rad_s * 10;
+      const double brake2 = motor_torque(strong, 0, 10, true) + base.bearing_drag_nm_per_rad_s * 10;
+      require(std::abs(brake2 - 2 * brake1) < 1e-9 && brake1 < 0, "brake_scale scales short-circuit braking");
+      require(motor_torque(strong, 0, 10, false) == motor_torque(base, 0, 10, false), "brake_scale leaves coast alone");
+      require(motor_torque(strong, 6, 10, true) == motor_torque(base, 6, 10, true), "brake_scale leaves a driven motor alone");
+      const auto rubbing = with([](DriveResponse& d) { d.friction_torque_nm = .05; d.viscous_drag_nm_per_rad_s = .001; });
+      const double ms = 10 * base.external_ratio;
+      const double loss = (.05 * std::tanh(ms / drive_friction_smoothing_rad_s) + .001 * ms) * base.external_ratio;
+      require(std::abs(motor_torque(rubbing, 0, 10, false) - (motor_torque(base, 0, 10, false) - loss)) < 1e-12,
+              "coast feels only the drivetrain losses");
+      require(std::abs(motor_torque(rubbing, 12, 10, true) - (motor_torque(base, 12, 10, true) - loss)) < 1e-12,
+              "a driven motor loses the same friction");
+      require(motor_torque(rubbing, 0, 0, false) == 0, "no loss at rest");
+      require(std::abs(motor_torque(base, 12, 0, true, 1, 1.1) - 1.1 * motor_torque(base, 12, 0, true)) < 1e-12,
+              "side gain scales stall torque");
+    });
+    test("drive_response bounds are validated", [&] {
+      auto good = base; good.drive_response.present = true; good.drive_response.source = "test";
+      good.validate();
+      const auto refused = [&](const char* why, auto edit) {
+        auto c = good; edit(c.drive_response);
+        try { c.validate(); } catch (const std::exception&) { return; }
+        throw std::runtime_error(std::string("accepted ") + why);
+      };
+      refused("torque_scale 0.2", [](DriveResponse& d) { d.torque_scale = .2; });
+      refused("torque_scale NaN", [](DriveResponse& d) { d.torque_scale = std::nan(""); });
+      refused("free_speed_scale 1.3", [](DriveResponse& d) { d.free_speed_scale = 1.3; });
+      refused("negative friction", [](DriveResponse& d) { d.friction_torque_nm = -.01; });
+      refused("friction 1 N m (a units slip)", [](DriveResponse& d) { d.friction_torque_nm = 1; });
+      refused("viscous 0.1", [](DriveResponse& d) { d.viscous_drag_nm_per_rad_s = .1; });
+      refused("brake_scale 4", [](DriveResponse& d) { d.brake_scale = 4; });
+      refused("delay 15 ms (in milliseconds?)", [](DriveResponse& d) { d.command_delay_s = 15; });
+      refused("delay off the 2 ms grid", [](DriveResponse& d) { d.command_delay_s = .003; });
+      refused("side balance on an X-drive", [](DriveResponse& d) { d.side_balance = .05; });
+      refused("yaw inertia 0.1", [](DriveResponse& d) { d.yaw_inertia_scale = .1; });
+      refused("empty source", [](DriveResponse& d) { d.source.clear(); });
+    });
+    test("drive_response coast, brake, delay and yaw inertia in the full simulation", [&] {
+      auto room = base; room.field_side_m = 12;
+      // Drive 1 s at full command, then stop in the given mode; distance after the stop.
+      const auto stopping = [&](Config c, Command::Stop mode, double* settle_speed = nullptr) {
+        Simulation sim(c); run(sim, {}, .3);
+        const size_t n = c.wheels.size();
+        Command go; go.wheel_effort = std::vector<double>(n, 1.0);
+        for (size_t i = 0; i < n; ++i) go.wheel_effort[i] = mix_drive(c, {1, 0, 0})[i];
+        run(sim, go, 1.0);
+        const auto at = sim.state();
+        Command stop; stop.wheel_effort.assign(n, 0.0); stop.wheel_stop.assign(n, mode);
+        run(sim, stop, 1.5);
+        const auto end = sim.state();
+        if (settle_speed) *settle_speed = std::hypot(end.vx_m_s, end.vy_m_s);
+        return std::hypot(end.x_m - at.x_m, end.y_m - at.y_m);
+      };
+      auto calibrated = room; calibrated.drive_response.present = true; calibrated.drive_response.source = "test";
+      const double brake = stopping(room, Command::Stop::Brake), coast = stopping(room, Command::Stop::Coast);
+      require(brake < coast, "brake stops sooner than coast");
+      auto stronger = calibrated; stronger.drive_response.brake_scale = 2;
+      const double brake2 = stopping(stronger, Command::Stop::Brake);
+      require(brake2 < .9 * brake, "a larger brake_scale stops sooner");
+      require(std::abs(stopping(stronger, Command::Stop::Coast) - coast) < 1e-9, "brake_scale does not change coast");
+      auto rubbing = calibrated; rubbing.drive_response.friction_torque_nm = .08;
+      double settled = 1;
+      const double coast_f = stopping(rubbing, Command::Stop::Coast, &settled);
+      require(coast_f < .8 * coast, "drivetrain friction shortens the coast");
+      std::cout << "  stop distance brake " << brake << " m, brake x2 " << brake2 << " m, coast " << coast
+                << " m, coast with friction " << coast_f << " m\n";
+      // Command delay: nothing reaches the wheels until the delay has passed.
+      auto late = calibrated; late.drive_response.command_delay_s = .02;
+      Simulation sim(late); run(sim, {}, .3);
+      const int ticks = static_cast<int>(std::llround(.02 / late.timestep_s));
+      for (int i = 0; i < ticks; ++i) {
+        sim.step({1, 0, 0});
+        require(std::abs(sim.state().wheels[0].voltage_v) < 1e-12, "voltage reached the motor before the delay");
+      }
+      sim.step({1, 0, 0});
+      require(std::abs(sim.state().wheels[0].voltage_v) > 1, "voltage arrives after the delay");
+      sim.reset(); sim.step({1, 0, 0});
+      require(std::abs(sim.state().wheels[0].voltage_v) < 1e-12, "reset refills the delay with zero commands");
+      // Yaw inertia: a heavier chassis in yaw turns up more slowly.
+      const auto yaw_after = [&](Config c) { Simulation s(c); run(s, {}, .3); run(s, {0, 0, 1}, .15); return std::abs(s.state().yaw_rate_rad_s); };
+      auto heavy = calibrated; heavy.drive_response.yaw_inertia_scale = 2.5;
+      require(yaw_after(heavy) < .9 * yaw_after(room), "yaw_inertia_scale slows the turn-up");
     });
     test("wheel mixing signs and combined command limits", [&] {
       const auto f = mix_drive(base, {1,0,0}), s = mix_drive(base,{0,1,0}), t = mix_drive(base,{0,0,1});

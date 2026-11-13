@@ -21,13 +21,13 @@ add_library(vexsim_config src/config.cpp src/field.cpp src/override_geometry.cpp
 target_include_directories(vexsim_config PUBLIC include PRIVATE "${VEXSIM_DEPS}/json")
 target_compile_options(vexsim_config PRIVATE -Wall -Wextra -Wpedantic)
 include(CTest)
-add_library(vexsim_core src/simulation.cpp src/model.cpp src/visuals.cpp src/driver.cpp src/v5_input.cpp src/v5_usb.cpp src/autonomous.cpp src/external_auton.cpp src/saved_autons.cpp)
+add_library(vexsim_core src/simulation.cpp src/model.cpp src/visuals.cpp src/driver.cpp src/v5_input.cpp src/v5_usb.cpp src/autonomous.cpp src/external_auton.cpp src/saved_autons.cpp src/code_workspace.cpp src/override_scoring.cpp src/match_clock.cpp)
 target_link_libraries(vexsim_core PUBLIC vexsim_config mujoco_native "-framework IOKit" "-framework CoreFoundation")
 target_include_directories(vexsim_core PRIVATE "${VEXSIM_DEPS}/json")
 target_compile_options(vexsim_core PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(vex-controller-check apps/controller_check.cpp)
 target_link_libraries(vex-controller-check PRIVATE vexsim_core)
-add_executable(vex-sim-headless apps/simulator/headless.cpp)
+add_executable(vex-sim-headless apps/simulator/headless.cpp apps/simulator/impact.cpp apps/simulator/claw_trial.cpp apps/simulator/lift_trial.cpp apps/simulator/piece_trial.cpp apps/simulator/collision_audit.cpp)
 target_link_libraries(vex-sim-headless PRIVATE vexsim_core)
 if(VEXSIM_BUILD_GUI)
   if(NOT EXISTS "${VEXSIM_DEPS}/glfw-3.4/CMakeLists.txt")
@@ -65,6 +65,10 @@ if(BUILD_TESTING)
   add_executable(sensor-tests tests/sensor_tests.cpp)
   target_link_libraries(sensor-tests PRIVATE vexsim_core)
   add_test(NAME sensors COMMAND sensor-tests "${CMAKE_CURRENT_SOURCE_DIR}/robots/example/robot.json")
+  # Override scoring per Game Manual v2.1 SC2-SC6 (docs/RULES_CHECK.md).
+  add_executable(override-scoring-tests tests/override_scoring_tests.cpp)
+  target_link_libraries(override-scoring-tests PRIVATE vexsim_core)
+  add_test(NAME override-scoring COMMAND override-scoring-tests "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json")
   add_executable(field-tests tests/field_tests.cpp)
   target_link_libraries(field-tests PRIVATE vexsim_core)
   target_include_directories(field-tests PRIVATE "${VEXSIM_DEPS}/json")
@@ -77,6 +81,12 @@ if(BUILD_TESTING)
   target_include_directories(scoring-tests PRIVATE "${VEXSIM_DEPS}/json")
   add_test(NAME scoring COMMAND scoring-tests "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json")
   add_test(NAME score-route COMMAND vex-sim-headless "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json" score-route 36)
+  # One simulated Head-to-Head Match (manual 2.1 clock, SC7 bonus, SC1 final score);
+  # boundaries themselves are unit-tested in override-scoring.
+  add_test(NAME match-clock COMMAND vex-sim-headless "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json" match
+           "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/match_midfield.script")
+  set_tests_properties(match-clock PROPERTIES PASS_REGULAR_EXPRESSION
+    "0:15.00 Autonomous ended: red 0.00, blue 0.00.*Autonomous Bonus red 6.00, blue 6.00.*1:50.00 Endgame.*2:00.00 Match ended.*with the Autonomous Bonus red 24.00, blue 6.00.*not official")
   add_executable(claw-clearance-tests tests/claw_clearance_tests.cpp)
   target_link_libraries(claw-clearance-tests PRIVATE vexsim_core)
   add_test(NAME claw-clearance COMMAND claw-clearance-tests "${CMAKE_CURRENT_SOURCE_DIR}/robots/1516X/robot.json")
@@ -132,6 +142,19 @@ if(BUILD_TESTING)
   # isolated from other compiler-heavy tests so host load cannot fake a
   # timeout and hide an actual cache/build regression.
   set_tests_properties(saved-auton-build PROPERTIES RUN_SERIAL TRUE)
+  add_executable(code-workspace-tests tests/code_workspace_tests.cpp)
+  target_link_libraries(code-workspace-tests PRIVATE vexsim_core)
+  add_test(NAME code-workspace COMMAND code-workspace-tests
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles/pros_basic.json")
+  set_tests_properties(code-workspace PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
+  # Step 10 in the real window (hidden): edit, build errors at file:line, run, stop,
+  # crash, save to source, routines. Needs a window session; skipped (77) without one.
+  find_package(Python3 COMPONENTS Interpreter)
+  add_test(NAME code-panel COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/code_panel_smoke.py" "$<TARGET_FILE:vex-sim>")
+  set_tests_properties(code-panel PROPERTIES RUN_SERIAL TRUE TIMEOUT 900 SKIP_RETURN_CODE 77 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  add_executable(impact-ledger-tests tests/impact_ledger_tests.cpp)
+  target_link_libraries(impact-ledger-tests PRIVATE vexsim_core)
+  add_test(NAME impact-ledger COMMAND impact-ledger-tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles/impact_tank.json")
   add_executable(start-placement-tests tests/start_placement_tests.cpp)
   target_link_libraries(start-placement-tests PRIVATE vexsim_core)
   add_test(NAME start-placement COMMAND start-placement-tests
@@ -195,6 +218,71 @@ if(BUILD_TESTING)
     add_test(NAME driver-eval COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/driver_eval_tests.py"
              "$<TARGET_FILE:vex-sim-headless>")
+    # Step 3 fitting: recovers deliberately changed drive_response values from synthetic
+    # runs and guards held-out data. It runs eight simulators at once, so it runs alone.
+    add_test(NAME driver-fit COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/driver_fit_tests.py"
+             "$<TARGET_FILE:vex-sim-headless>")
+    set_tests_properties(driver-fit PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
+    # Step 4 contact model regressions (grip, omni slip, scrub, coast/brake, wall pressure)
+    # and the contact fitting workflow on synthetic data with known coefficients.
+    add_test(NAME contact COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/contact_tests.py" "$<TARGET_FILE:vex-sim-headless>")
+    add_test(NAME contact-fit COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/contact_fit_tests.py" "$<TARGET_FILE:vex-sim-headless>")
+    # Step 5 impact regressions (walls, Goals, Toggle pressure, loose pieces: no force
+    # before contact, no unexplained energy, rebound and wheel lift kept) and the
+    # comparison tooling for future real footage.
+    add_test(NAME impact COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/impact_tests.py" "$<TARGET_FILE:vex-sim-headless>")
+    add_test(NAME impact-eval COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/impact_eval_tests.py" "$<TARGET_FILE:vex-sim-headless>")
+    # Step 6 claw trials on the public synthetic claw (pick-up, carry, release, score,
+    # failed approaches, capacity, the retained-grip cause test) and a quick matrix
+    # through the report tool, which fails on any error, phantom contact or launch.
+    add_test(NAME claw-trials COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/claw_trial_tests.py" "$<TARGET_FILE:vex-sim-headless>")
+    add_test(NAME claw-trials-matrix COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tools/claw-trials.py" "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles/claw_trial_tank.json"
+             --quick --out "${CMAKE_CURRENT_BINARY_DIR}/claw-trials-quick" --headless "$<TARGET_FILE:vex-sim-headless>")
+    set_tests_properties(claw-trials claw-trials-matrix PROPERTIES TIMEOUT 900)
+    # Step 7 lift cascade, spool, claw heights, hold and piston linkage on the public
+    # fixture; with the private tank package installed, its CAD heights, piston pin and
+    # carriage obstruction too.
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/robots/local/1516X-tank/robot.json")
+      add_test(NAME lift-trials COMMAND "${Python3_EXECUTABLE}"
+               "${CMAKE_CURRENT_SOURCE_DIR}/tests/lift_trial_tests.py" "$<TARGET_FILE:vex-sim-headless>" --tank)
+    else()
+      add_test(NAME lift-trials COMMAND "${Python3_EXECUTABLE}"
+               "${CMAKE_CURRENT_SOURCE_DIR}/tests/lift_trial_tests.py" "$<TARGET_FILE:vex-sim-headless>")
+    endif()
+    set_tests_properties(lift-trials PROPERTIES TIMEOUT 900)
+    # Step 8 Pin and Cup trials (tipping, tilt board, knocks, drops, nesting, the Cup
+    # with four Pins, Goal stacks, releases) and the synthetic fit/validate workflow.
+    add_test(NAME piece-trials COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/piece_trial_tests.py" "$<TARGET_FILE:vex-sim-headless>"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles/impact_tank.json")
+    add_test(NAME piece-trials-matrix COMMAND "${Python3_EXECUTABLE}"
+             "${CMAKE_CURRENT_SOURCE_DIR}/tools/piece-trials.py" "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiles/impact_tank.json"
+             --quick --out "${CMAKE_CURRENT_BINARY_DIR}/piece-trials-quick" --headless "$<TARGET_FILE:vex-sim-headless>")
+    set_tests_properties(piece-trials piece-trials-matrix PROPERTIES TIMEOUT 900)
+    # Step 9 collision-shape audit: the public fixture's three deliberate render/proxy
+    # differences, normal-corrected sizes, the report tool and clean stdout.
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/robots/local/1516X-tank/robot.json")
+      add_test(NAME collision-audit COMMAND "${Python3_EXECUTABLE}"
+               "${CMAKE_CURRENT_SOURCE_DIR}/tests/collision_audit_tests.py" "$<TARGET_FILE:vex-sim-headless>" --tank)
+    else()
+      add_test(NAME collision-audit COMMAND "${Python3_EXECUTABLE}"
+               "${CMAKE_CURRENT_SOURCE_DIR}/tests/collision_audit_tests.py" "$<TARGET_FILE:vex-sim-headless>")
+    endif()
+    set_tests_properties(collision-audit PROPERTIES TIMEOUT 1200)
+    # Step 11 public template matrix: LemLib and EZ-Template original autonomous must
+    # compile and run deterministically against their declared-robot profiles. Clones
+    # pinned commits into build/compat-src; skipped (77) without network.
+    add_test(NAME template-compat COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/template-compat.py"
+             --check --headless "$<TARGET_FILE:vex-sim-headless>" --out "${CMAKE_CURRENT_BINARY_DIR}/template-compat")
+    set_tests_properties(template-compat PROPERTIES RUN_SERIAL TRUE TIMEOUT 1800 SKIP_RETURN_CODE 77)
+    set_tests_properties(contact contact-fit PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
     add_test(NAME drive-train-audit COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/drive_train_audit_tests.py")
     add_test(NAME import-failures COMMAND "${Python3_EXECUTABLE}"
@@ -211,6 +299,33 @@ if(BUILD_TESTING)
     add_test(NAME import-acceptance COMMAND "${Python3_EXECUTABLE}"
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/acceptance_check_tests.py"
              "$<TARGET_FILE:vex-sim-headless>")
+    # Step 13 blind-import rehearsal failures F1-F6 and the SG1 size / missing CAD
+    # motor warnings, on synthetic public fixtures (docs/BLIND_IMPORT_REHEARSAL.md).
+    add_test(NAME import-rehearsal-fixes COMMAND "${Python3_EXECUTABLE}" -B
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_rehearsal_fixes_tests.py"
+             "$<TARGET_FILE:vex-sim-headless>")
+    set_tests_properties(import-rehearsal-fixes PROPERTIES TIMEOUT 600)
+    # Unattended import: body-keyed setup template, named import-review answers that
+    # refuse by name and write nothing when incomplete, and the generated controller
+    # sanity script (tools/controller-check.py) that never invents a binding.
+    add_test(NAME import-unattended COMMAND "${Python3_EXECUTABLE}" -B
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_unattended_tests.py"
+             "$<TARGET_FILE:vex-sim-headless>")
+    set_tests_properties(import-unattended PROPERTIES TIMEOUT 900)
+    # Second import fixture (synthetic 88X: X-drive with out-of-order ports, VEXcode
+    # motor_group lift, pneumatic clamp fired by team code through its 3-wire port).
+    # The STEP needs .deps/cad-venv; without it the parser and profile checks run alone.
+    add_test(NAME synthetic-88x COMMAND "${Python3_EXECUTABLE}" -B
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/synthetic_88x_tests.py"
+             "$<TARGET_FILE:vex-sim-headless>")
+    set_tests_properties(synthetic-88x PROPERTIES TIMEOUT 1200)
+    # The CAD proposer (catalogue, wheel axles from each wheel's measured thin dimension,
+    # pivots, layout, refusals; plus the 1516X X-drive when its assets are installed)
+    # and the legacy lift/claw import path.
+    add_test(NAME mechanism-proposal COMMAND "${Python3_EXECUTABLE}" -B
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/mechanism_proposal_tests.py")
+    add_test(NAME import-pipeline COMMAND "${Python3_EXECUTABLE}" -B
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/import_pipeline_tests.py")
   endif()
   add_executable(config-tests tests/config_tests.cpp)
   target_link_libraries(config-tests PRIVATE vexsim_config)

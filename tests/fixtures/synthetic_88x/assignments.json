@@ -1,0 +1,89 @@
+{
+  "_fixture": "88X synthetic labelled fixture (2026-11-11). Travel and ratios are fixture assumptions, not measurements of any robot.",
+  "exclude": [],
+  "bodies": [
+    {
+      "name": "chassis",
+      "joint": "fixed"
+    },
+    {
+      "name": "wheel0",
+      "joint": "builtin",
+      "components": [
+        4
+      ]
+    },
+    {
+      "name": "wheel1",
+      "joint": "builtin",
+      "components": [
+        6
+      ]
+    },
+    {
+      "name": "wheel2",
+      "joint": "builtin",
+      "components": [
+        8
+      ]
+    },
+    {
+      "name": "wheel3",
+      "joint": "builtin",
+      "components": [
+        10
+      ]
+    },
+    {
+      "name": "lift",
+      "parent": "chassis",
+      "joint": "slide",
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "pivot_m": [
+        0,
+        -0.01,
+        0.16
+      ],
+      "min": 0,
+      "max": 0.25,
+      "start": 0,
+      "command": "lift",
+      "motors": 2,
+      "cartridge_rpm": 100,
+      "output_per_motor_rev": 0.0254,
+      "components": [
+        16,
+        17,
+        18,
+        20
+      ]
+    },
+    {
+      "name": "clamp",
+      "parent": "lift",
+      "joint": "hinge",
+      "axis": [
+        1,
+        0,
+        0
+      ],
+      "pivot_m": [
+        0,
+        0,
+        0.16
+      ],
+      "min": 0,
+      "max": 60,
+      "start": 0,
+      "command": "clamp",
+      "actuator": "pneumatic",
+      "components": [
+        19
+      ]
+    }
+  ]
+}

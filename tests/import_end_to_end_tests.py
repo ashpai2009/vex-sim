@@ -113,6 +113,16 @@ class Builder:
                        [centre[0] - r, centre[1] - r, centre[2] - r / 2],
                        [centre[0], centre[1], centre[2] + r]]
             faces = ((0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3))
+            if component['name'] == OMNI:
+                # A wheel is a disc: 28 mm along its axle (local x), 82.6 mm across,
+                # so the proposer can find the axle from its thin dimension.
+                t = component['transform_mm']
+                local = [[t[r][c] for r in range(3)] for c in range(3)]
+                half = (.014, .0413, .0413)
+                corners = [[centre[a] + sum((1 if k >> i & 1 else -1) * half[i] * local[i][a]
+                                            for i in range(3)) for a in range(3)] for k in range(8)]
+                faces = ((0, 2, 1), (1, 2, 3), (4, 5, 6), (5, 7, 6), (0, 1, 4), (1, 5, 4),
+                         (2, 6, 3), (3, 6, 7), (0, 4, 2), (2, 4, 6), (1, 3, 5), (3, 7, 5))
             for face in faces:
                 points = [corners[i] for i in face]
                 records += struct.pack('<12fH', 0., 0., 1.,

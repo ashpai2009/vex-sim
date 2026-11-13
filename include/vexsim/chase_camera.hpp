@@ -1,6 +1,7 @@
 #pragma once
 #include "vexsim/simulation.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace vexsim {
@@ -27,6 +28,80 @@ inline mjvCamera driver_station_camera(double field_side_m,
   view.elevation=-std::atan2(dz,horizontal)*180/pi;
   view.distance=std::hypot(horizontal,dz);
   return view;
+}
+// Where the HUD hides the scene, as fractions of the window (0 at the left/top).
+// `left` is the width of the panel column down the left side, `bottom` the height of
+// the footer; the field is framed in what is left. Aspect is the window's width over
+// height; fovy is the model's vertical field of view.
+struct OrbitLayout {
+  double aspect{1.5}, left{0}, bottom{0}, fovy_deg{45}, wall_height_m{.3};
+};
+// Where a world point lands in a window seen through `view`: x, y from the top-left
+// in fractions of the window, and its depth (negative behind the eye).
+inline std::array<double,3> project_point(const mjvCamera& view, const OrbitLayout& layout, const double point[3]) {
+  const double az=view.azimuth*pi/180, el=view.elevation*pi/180;
+  const double f[3]{std::cos(el)*std::cos(az),std::cos(el)*std::sin(az),std::sin(el)};
+  const double eye[3]{view.lookat[0]-view.distance*f[0],view.lookat[1]-view.distance*f[1],view.lookat[2]-view.distance*f[2]};
+  double r[3]{f[1],-f[0],0};
+  const double rn=std::hypot(r[0],r[1]);r[0]/=rn;r[1]/=rn;
+  const double u[3]{r[1]*f[2]-r[2]*f[1],r[2]*f[0]-r[0]*f[2],r[0]*f[1]-r[1]*f[0]};
+  const double d[3]{point[0]-eye[0],point[1]-eye[1],point[2]-eye[2]};
+  const double depth=d[0]*f[0]+d[1]*f[1]+d[2]*f[2];
+  const double t=std::tan(layout.fovy_deg*pi/360);
+  return {(1+(d[0]*r[0]+d[1]*r[1])/depth/(t*layout.aspect))/2,(1-(d[0]*u[0]+d[1]*u[1]+d[2]*u[2])/depth/t)/2,depth};
+}
+// The first field orbit (C). It looks across the field from outside the side nearest
+// the robot, square to that side, so the robot is in the near half of the frame.
+// With no panel down the left (layout.left 0) it is the long-standing centred view.
+// With one -- the imported-mechanism panel is about 410 points wide, a quarter of a
+// 1600-point window and over half of a 760-point one -- the field is framed in the
+// rest of the window: the camera is pulled back no further than needed and turned
+// about its own eye (turning, unlike sliding the aim, moves near and far walls across
+// the image together) until every corner of the perimeter, floor and wall top, lies
+// right of the panel and above the footer, with a 2% margin. Before this the tank's
+// panel covered the far-left quarter of the field and hid the robot there.
+inline mjvCamera field_orbit_camera(double field_side_m, double robot_x=0, double robot_y=0,
+                                    const OrbitLayout& layout={}) {
+  mjvCamera view{};mjv_defaultCamera(&view);view.type=mjCAMERA_FREE;
+  view.lookat[0]=view.lookat[1]=view.lookat[2]=0;
+  view.distance=field_side_m*1.4;view.elevation=-42;
+  // MuJoCo azimuth is the direction the camera looks: 90 looks north from the south.
+  view.azimuth=90;
+  if(std::hypot(robot_x,robot_y)>.25){
+    if(std::abs(robot_y)>=std::abs(robot_x))view.azimuth=robot_y>0?-90:90;
+    else view.azimuth=robot_x>0?180:0;
+  }
+  if(layout.left<=0)return view;
+  const double margin=.02,half=field_side_m/2;
+  const double low_x=std::min(.9,layout.left+margin),high_y=1-layout.bottom-margin;
+  const double base_az=view.azimuth,el=view.elevation*pi/180;
+  mjvCamera best=view;bool found=false;double best_offset=1e9;
+  for(double scale=1.;scale<=3.&&!found;scale+=.02){
+    const double distance=field_side_m*1.4*scale;
+    const double eye[3]{-distance*std::cos(el)*std::cos(base_az*pi/180),-distance*std::cos(el)*std::sin(base_az*pi/180),
+                        -distance*std::sin(el)};
+    for(double turn=0;turn<=30;turn+=.25){
+      mjvCamera candidate=view;
+      candidate.distance=distance;candidate.azimuth=base_az+turn;
+      const double az=candidate.azimuth*pi/180;
+      candidate.lookat[0]=eye[0]+distance*std::cos(el)*std::cos(az);
+      candidate.lookat[1]=eye[1]+distance*std::cos(el)*std::sin(az);
+      candidate.lookat[2]=eye[2]+distance*std::sin(el);
+      double min_x=1e9,max_x=-1e9;bool fits=true;
+      for(double cx:{-half,half})for(double cy:{-half,half})for(double cz:{0.,layout.wall_height_m}){
+        const double corner[3]{cx,cy,cz};
+        const auto p=project_point(candidate,layout,corner);
+        if(p[2]<=0||p[0]<low_x||p[0]>1-margin||p[1]<margin||p[1]>high_y)fits=false;
+        min_x=std::min(min_x,p[0]);max_x=std::max(max_x,p[0]);
+      }
+      if(!fits)continue;
+      // Of the turns that fit at this distance, the one that centres the field in
+      // the free band.
+      const double offset=std::abs((min_x+max_x)/2-(low_x+1-margin)/2);
+      if(offset<best_offset){best_offset=offset;best=candidate;found=true;}
+    }
+  }
+  return found?best:view;
 }
 // A driver's head does not snap. The aim eases toward the robot with the same kind
 // of time-based smoothing the chase camera uses, so the view is frame-rate

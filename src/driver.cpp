@@ -108,7 +108,7 @@ Command to_robot_frame(double field_x, double field_y, double turn, double headi
 void DriverInput::reset(const State& state) {
   target_heading_ = state.heading_rad;
   integral_ = previous_error_ = settle_timer_ = 0;
-  holding_ = false; initialised_ = true; had_turn_input_ = false;
+  holding_ = false; initialised_ = true; had_turn_input_ = false; awaiting_rest_ = false;
 }
 Command DriverInput::shape(double forward_axis, double strafe_axis, double turn_axis,
                            const State& state, double dt) {
@@ -123,15 +123,25 @@ Command DriverInput::shape(double forward_axis, double strafe_axis, double turn_
     had_turn_input_ = true;
     settle_timer_ = 0;
   } else if (hold.enabled) {
-    // After a turn the heading target is re-armed, then held once the robot settles.
+    // After a turn the heading target is re-armed, and taken where the robot comes
+    // to rest, not where the stick was let go. A robot keeps turning after release
+    // (a coasting drive can carry on for half a turn); a target fixed at the release
+    // heading made the hold drive it back through the whole overshoot, which showed
+    // as a robot yawing back tens of degrees at rest with every command at zero.
+    // At rest means turning slower than tolerance_deg per settle_s -- slow enough to
+    // stay inside the tolerance for the settle time -- continuously for settle_s.
     if (had_turn_input_) {
       had_turn_input_ = false;
-      target_heading_ = state.heading_rad;
+      awaiting_rest_ = true;
       integral_ = previous_error_ = 0;
       settle_timer_ = hold.settle_s;
     }
-    if (settle_timer_ > 0) {
-      settle_timer_ = std::max(0.0, settle_timer_ - dt);
+    if (awaiting_rest_) {
+      const double rest_rate = hold.tolerance_deg * pi / 180 / std::max(hold.settle_s, dt);
+      if (std::abs(state.yaw_rate_rad_s) > rest_rate) settle_timer_ = hold.settle_s;
+      else settle_timer_ = std::max(0.0, settle_timer_ - dt);
+      target_heading_ = state.heading_rad;
+      if (settle_timer_ <= 0) awaiting_rest_ = false;
     } else {
       double error = target_heading_ - state.heading_rad;
       while (error > pi) error -= 2 * pi;

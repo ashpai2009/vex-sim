@@ -1,4 +1,5 @@
 #include "vexsim/simulation.hpp"
+#include "vexsim/match_clock.hpp"
 #include "vexsim/autonomous.hpp"
 #include "vexsim/external_auton.hpp"
 #include "vexsim/driver.hpp"
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <fstream>
 #include <map>
+#include <set>
 #include <iostream>
 #include <stdexcept>
 #include <vector>
@@ -93,17 +95,214 @@ void require_sticks_only(const std::vector<ControllerSegment>& script) {
 // with open windings. It is a model output, never a measurement.
 double modeled_current_a(const vexsim::Config& c, double voltage_v, double motor_rpm, bool coasting) {
   if (coasting && std::abs(voltage_v) < 1e-12) return 0;
-  return 2.5 * std::min(1.0, std::abs(voltage_v / c.supply_voltage_v - motor_rpm / c.free_speed_rpm));
+  return 2.5 * std::min(1.0, std::abs(voltage_v / c.supply_voltage_v - motor_rpm / (c.free_speed_rpm * c.drive_response.free_speed_scale)));
 }
 }
+
+// ---- Step 4 contact tests (tools/contact-eval.py) ------------------------------------
+// Each reproduces one bench test a team can do with a spring scale, a tape measure and
+// the robot, and prints one JSON line. The field's game objects are removed; the tile
+// floor and perimeter remain. Pulls are velocity-controlled, as a steady hand pull is.
+std::string run_contact_test(vexsim::Config config, const std::string& test, const std::string& options) {
+  std::map<std::string, double> opt{{"speed", .05}, {"height", -1}, {"v0", .5}, {"effort", 1}, {"seconds", 3}, {"trace", 0}};
+  std::stringstream list(options);
+  for (std::string item; std::getline(list, item, ',');) {
+    if (item.empty()) continue;
+    const auto eq = item.find('=');
+    if (eq == std::string::npos || !opt.count(item.substr(0, eq)))
+      throw std::runtime_error("contact-test option must be one of speed, height, v0, effort, seconds, trace as key=value: " + item);
+    opt[item.substr(0, eq)] = std::stod(item.substr(eq + 1));
+  }
+  static const std::set<std::string> tests{"pull_locked_forward", "pull_free_forward", "pull_locked_lateral",
+                                           "pull_free_lateral", "lateral_glide", "forward_glide", "wall_push", "wall_slide", "wall_bump"};
+  if (!tests.count(test)) throw std::runtime_error("unknown contact test: " + test);
+  config.has_field = false; config.field = {}; config.keep_upright = false;
+  vexsim::Simulation sim(config);
+  const double dt = config.timestep_s, weight = config.mass_kg * config.gravity_m_s2;
+  const bool bump = test == "wall_bump";
+  double contact_y = 0;
+  const bool wall = test == "wall_push" || test == "wall_slide";
+  const bool glide = test == "lateral_glide" || test == "forward_glide";
+  if (wall) {
+    // Closest legal placement facing the +Y wall, then 2 cm back.
+    double lo = 0, hi = config.field_side_m / 2;
+    for (int i = 0; i < 30; ++i) {
+      const double mid = (lo + hi) / 2;
+      try { sim.place_robot(0, mid, 0); lo = mid; } catch (const std::exception&) { hi = mid; }
+    }
+    sim.place_robot(0, lo - .02, 0);
+  } else if (bump) {
+    // Coasting robot rolled at the +Y wall and let go 3 cm short: ordinary low-speed contact.
+    double lo = 0, hi = config.field_side_m / 2;
+    for (int i = 0; i < 30; ++i) {
+      const double mid = (lo + hi) / 2;
+      try { sim.place_robot(0, mid, 0); lo = mid; } catch (const std::exception&) { hi = mid; }
+    }
+    contact_y = lo;
+    sim.place_robot(0, lo - .35, 0);
+  } else sim.place_robot(0, 0, 0);
+  const size_t n = config.wheels.size();
+  vexsim::Command idle; idle.wheel_effort.assign(n, 0.0);
+  idle.wheel_stop.assign(n, vexsim::Command::Stop::Coast);
+  const bool locked = test.find("locked") != std::string::npos;
+  sim.set_wheel_lock(locked);
+  for (int i = 0; i < static_cast<int>(.5 / dt); ++i) sim.step(idle);
+  const auto rest = sim.state();
+  const double z0 = rest.z_m;
+  const double height = opt["height"] >= 0 ? opt["height"] : z0;  // pull height above the floor
+  // Robot axes: the chassis drives along its +Y; +X is its right.
+  const auto axes = [&](const vexsim::State& s, bool lateral) {
+    const double c = std::cos(s.heading_rad), d = std::sin(s.heading_rad);
+    return lateral ? std::array<double, 2>{c, d} : std::array<double, 2>{-d, c};
+  };
+  const bool lateral = test.find("lateral") != std::string::npos || test == "wall_slide";
+  vexsim::Command drive = idle;
+  if (wall) {
+    drive.wheel_effort = vexsim::mix_drive(config, {opt["effort"], 0, 0});
+    drive.wheel_stop.clear();
+  }
+  const double mass = config.mass_kg, kp = 40 * mass, ki = 600 * mass;
+  double integral = 0, force = 0, sum_force = 0, sum_speed = 0, sum_wall = 0, sum_slip = 0, peak_z = 0, peak_tilt = 0;
+  double peak_ke_late = 0, ke_mid = -1, peak_speed_late = 0, released_at = -1, release_speed = 0, glided = 0;
+  int samples = 0;
+  const double total = glide ? 12.0 : bump ? 3.0 : opt["seconds"];
+  double impact_speed = 0, rebound_speed = 0, ke_before = 0, ke_after_max = 0;
+  bool touched = false;
+  const int steps = static_cast<int>(std::llround(total / dt));
+  const double inertia_z = sim.model()->body_inertia[3 * mj_name2id(sim.model(), mjOBJ_BODY, "chassis") + 2];
+  std::array<double, 2> start_xy{rest.x_m, rest.y_m}, release_xy{};
+  std::set<std::string> touching;
+  for (int i = 0; i < steps; ++i) {
+    const auto s = sim.state();
+    const double t = i * dt;
+    const auto dir = axes(s, lateral);
+    const double v = s.vx_m_s * dir[0] + s.vy_m_s * dir[1];
+    const bool pulling = test.rfind("pull_", 0) == 0 || test == "wall_slide" || ((glide || bump) && released_at < 0);
+    if (pulling) {
+      const double target = glide || bump ? opt["v0"] : opt["speed"];
+      integral += (target - v) * dt;
+      force = std::clamp(kp * (target - v) + ki * integral, -3 * weight, 3 * weight);
+      sim.set_external_force({force * dir[0], force * dir[1], 0}, {0, 0, height - z0});
+      if ((glide && t > .3 && (v >= .97 * opt["v0"] || t > 2.5)) || (bump && s.y_m >= contact_y - .03)) {
+        released_at = t; release_speed = v; release_xy = {s.x_m, s.y_m}; sim.clear_external_force();
+      }
+    } else sim.clear_external_force();
+    sim.step(wall ? drive : idle);
+    const auto after = sim.state();
+    {  // Which robot geoms touch the perimeter during the run: tells a bumper from a wheel or a mechanism.
+      const auto* m = sim.model(); const auto* d = sim.data();
+      for (int k = 0; k < d->ncon; ++k) {
+        const int a = d->contact[k].geom[0], b = d->contact[k].geom[1];
+        for (const auto& [wall_geom, other] : {std::pair{a, b}, std::pair{b, a}}) {
+          const char* name = mj_id2name(m, mjOBJ_GEOM, wall_geom);
+          if (name && std::string(name).rfind("wall", 0) == 0 && m->body_rootid[m->geom_bodyid[other]] != 0) {
+            const char* o = mj_id2name(m, mjOBJ_GEOM, other);
+            touching.insert(std::string(o ? o : "geom") + "@" + mj_id2name(m, mjOBJ_BODY, m->geom_bodyid[other]));
+          }
+        }
+      }
+    }
+    if (opt["trace"] > 0 && i % static_cast<int>(opt["trace"]) == 0)
+      std::cerr << t << ' ' << after.x_m << ' ' << after.y_m << ' ' << after.z_m - z0 << ' ' << after.vx_m_s << ' '
+                << after.vy_m_s << ' ' << after.yaw_rate_rad_s << ' ' << after.wall_force_n << ' ' << after.tilt_deg << '\n';
+    peak_z = std::max(peak_z, after.z_m - z0);
+    peak_tilt = std::max(peak_tilt, after.tilt_deg);
+    const double ke = .5 * mass * (after.vx_m_s * after.vx_m_s + after.vy_m_s * after.vy_m_s)
+                    + .5 * inertia_z * after.yaw_rate_rad_s * after.yaw_rate_rad_s;
+    if (t >= total / 2 && ke_mid < 0) ke_mid = ke;
+    if (t >= total / 2) {
+      peak_ke_late = std::max(peak_ke_late, ke);
+      peak_speed_late = std::max(peak_speed_late, std::hypot(after.vx_m_s, after.vy_m_s));
+    }
+    if (bump && released_at >= 0) {
+      // Speed toward the wall just before first contact, and the fastest retreat after it.
+      const double toward = after.vy_m_s;
+      if (!touched && after.wall_force_n > 0) { touched = true; impact_speed = std::max(impact_speed, toward); ke_before = ke; }
+      if (!touched) { impact_speed = toward; ke_before = ke; }
+      if (touched) { rebound_speed = std::max(rebound_speed, -toward); ke_after_max = std::max(ke_after_max, after.wall_force_n > 0 ? 0.0 : ke); }
+    }
+    if (t >= total / 2 && !glide && !bump) {
+      ++samples; sum_force += force; sum_speed += v; sum_wall += after.wall_force_n;
+      double slip = 0; for (const auto& w : after.wheels) slip += std::abs(w.slip_m_s); sum_slip += slip / n;
+    }
+    if (glide && released_at >= 0) {
+      const auto d2 = axes(after, lateral);
+      glided = (after.x_m - release_xy[0]) * d2[0] + (after.y_m - release_xy[1]) * d2[1];
+      if (t > released_at + .05 && std::abs(after.vx_m_s * d2[0] + after.vy_m_s * d2[1]) < .005) break;
+    }
+  }
+  std::ostringstream out; out << std::setprecision(8);
+  out << "{\"test\":\"" << test << "\",\"weight_n\":" << weight << ",\"pull_height_m\":" << height;
+  if (bump) {
+    if (!touched) throw std::runtime_error("wall_bump never reached the wall");
+    out << ",\"impact_speed_m_s\":" << impact_speed << ",\"rebound_speed_m_s\":" << rebound_speed
+        << ",\"kinetic_energy_before_j\":" << ke_before << ",\"kinetic_energy_after_max_j\":" << ke_after_max;
+  } else if (glide) {
+    if (released_at < 0) throw std::runtime_error(test + " never released");
+    out << ",\"release_speed_m_s\":" << release_speed << ",\"distance_m\":" << glided;
+  } else {
+    out << ",\"force_n\":" << (samples ? sum_force / samples : 0) << ",\"speed_m_s\":" << (samples ? sum_speed / samples : 0)
+        << ",\"wall_force_n\":" << (samples ? sum_wall / samples : 0) << ",\"mean_wheel_slip_m_s\":" << (samples ? sum_slip / samples : 0);
+  }
+  out << ",\"peak_rise_m\":" << peak_z << ",\"peak_tilt_deg\":" << peak_tilt << ",\"kinetic_energy_mid_j\":" << std::max(0.0, ke_mid)
+      << ",\"peak_kinetic_energy_late_j\":" << peak_ke_late << ",\"peak_speed_late_m_s\":" << peak_speed_late
+      << ",\"drift_m\":" << std::hypot(sim.state().x_m - start_xy[0], sim.state().y_m - start_xy[1]);
+  out << ",\"wall_geoms\":[";
+  bool first = true;
+  for (const auto& g : touching) { out << (first ? "" : ",") << '"' << g << '"'; first = false; }
+  out << "]}";
+  return out.str();
+}
+// Step 5 impact scenarios, in impact.cpp.
+std::string run_impact_test(vexsim::Config config, const std::string& scenario, const std::string& options);
+// Step 6 claw trials, in claw_trial.cpp.
+std::string run_claw_trial(vexsim::Config config, const std::string& piece, const std::string& options);
+// Step 7 lift and pivot trials, in lift_trial.cpp.
+std::string run_lift_trial(vexsim::Config config, const std::string& options);
+// Step 8 Pin and Cup trials, in piece_trial.cpp.
+std::string run_piece_trial(vexsim::Config config, const std::string& test, const std::string& options);
+std::string run_collision_audit(vexsim::Config config, const std::string& options);
 int main(int argc, char** argv) {
   try {
-    if (argc < 2 || argc > 5) throw std::runtime_error("Usage: vex-sim-headless PROFILE [forward|strafe|turn|coast|brake|idle|lift|claw|intake|mechanisms|visual-poses|pickup|mechanics-cycle|route|score-route|field-audit|auton|auton-plugin|driver-plugin|controller|drive-trace] [seconds|routine.json|plugin.dylib] [output.csv|limit_s|controller-script]");
+    if (argc < 2 || argc > 5) throw std::runtime_error("Usage: vex-sim-headless PROFILE [forward|strafe|turn|coast|brake|idle|lift|claw|intake|mechanisms|visual-poses|pickup|mechanics-cycle|route|score-route|field-audit|auton|auton-plugin|driver-plugin|controller|drive-trace|contact-test|impact|claw-trial|lift-trial|piece-trial|collision-audit] [seconds|routine.json|plugin.dylib] [output.csv|limit_s|controller-script]");
     const std::string mode = argc > 2 ? argv[2] : "forward";
     // Physical scenarios omit private render assets. The visual-poses audit
     // explicitly loads them and inspects MuJoCo's prepared scene without GLFW.
-    auto config = vexsim::load_config(argv[1], mode!="visual-poses");
+    // An impact run with visual=1 also loads the render meshes, to measure how far
+    // the visible robot still is from the target when its collision proxies touch.
+    const bool impact_visual = (((mode=="impact"||mode=="claw-trial") && argc>4 && std::string(argv[4]).find("visual=1")!=std::string::npos) ||
+                               (mode=="lift-trial" && argc>3 && std::string(argv[3]).find("visual=1")!=std::string::npos));
+    // The collision audit compares render meshes with proxies, so it always loads them.
+    auto config = vexsim::load_config(argv[1], mode!="visual-poses" && mode!="collision-audit" && !impact_visual);
     if(config.cad_preview)throw std::runtime_error("CAD preview has no verified physics mapping; headless driving is disabled");
+    if(mode=="contact-test"){
+      if(argc<4)throw std::runtime_error("Usage: vex-sim-headless PROFILE contact-test TEST [key=value,...]");
+      std::cout<<run_contact_test(config,argv[3],argc>4?argv[4]:"")<<'\n';
+      return 0;
+    }
+    if(mode=="piece-trial"){
+      if(argc<4)throw std::runtime_error("Usage: vex-sim-headless PROFILE piece-trial stand|tilt|knock|roll|spin|drop|nest|cluster|stack|release [key=value,...]");
+      std::cout<<run_piece_trial(config,argv[3],argc>4?argv[4]:"")<<'\n';
+      return 0;
+    }
+    if(mode=="collision-audit"){
+      std::cout<<run_collision_audit(config,argc>3?argv[3]:"")<<'\n';
+      return 0;
+    }
+    if(mode=="lift-trial"){
+      std::cout<<run_lift_trial(config,argc>3?argv[3]:"")<<'\n';
+      return 0;
+    }
+    if(mode=="claw-trial"){
+      if(argc<4)throw std::runtime_error("Usage: vex-sim-headless PROFILE claw-trial pin|cup|pair [key=value,...]");
+      std::cout<<run_claw_trial(config,argv[3],argc>4?argv[4]:"")<<'\n';
+      return 0;
+    }
+    if(mode=="impact"){
+      if(argc<4)throw std::runtime_error("Usage: vex-sim-headless PROFILE impact wall|goal|toggle|pieces [key=value,...]");
+      std::cout<<run_impact_test(config,argv[3],argc>4?argv[4]:"")<<'\n';
+      return 0;
+    }
     if(mode=="visual-poses"){
       if(config.visual_meshes.empty())throw std::runtime_error("visual-poses needs per-body CAD meshes");
       vexsim::Simulation sim(config);
@@ -161,7 +360,7 @@ int main(int argc, char** argv) {
       return 0;
     }
     const double seconds = (argc > 3 && mode != "field-audit" && mode != "auton" && mode != "auton-plugin" &&
-                            mode != "driver-plugin" && mode != "controller" && mode != "drive-trace") ? std::stod(argv[3]) : 2;
+                            mode != "driver-plugin" && mode != "controller" && mode != "drive-trace" && mode != "match") ? std::stod(argv[3]) : 2;
     if (!std::isfinite(seconds) || seconds <= 0 || seconds > 3600) throw std::runtime_error("seconds must be in (0, 3600]");
     vexsim::Command command{};
     const bool cycle=mode=="mechanics-cycle";
@@ -192,6 +391,13 @@ int main(int argc, char** argv) {
     // tools/driver-eval.py compares with a real robot (docs/DRIVER_EVALUATION.md):
     //   vex-sim-headless PROFILE drive-trace SCRIPT OUT.csv
     const bool drive_trace = mode == "drive-trace";
+    // match: one Head-to-Head Match on the profile's Override field, timed and scored
+    // per manual 2.1 (include/vexsim/match_clock.hpp): 0:15 Autonomous with the
+    // controller disabled (no team program runs in it here), 1:45 Driver Control from
+    // an optional controller script whose times count from the start of Driver
+    // Control, the Endgame, the Autonomous Bonus at 0:15, and the SC1 final score.
+    //   vex-sim-headless PROFILE match [SCRIPT]
+    const bool match = mode == "match";
     // The Skills preset is a different layout, so it needs auditing separately:
     //   field-audit           the practice preset the profile ships with
     //   field-audit skills    the same audit after the Skills transform
@@ -202,7 +408,7 @@ int main(int argc, char** argv) {
     else if (mode == "lift") command.lift = 1;
     else if (mode == "claw") command.claw = 1;
     else if (mode == "intake") command.intake = 1;
-    else if (mode != "idle" && mode != "mechanisms" && !pickup && !route && !score_route && !audit && !auton && !auton_plugin && !driver_plugin && !controller && !drive_trace) throw std::runtime_error("Unknown test mode: " + mode);
+    else if (mode != "idle" && mode != "mechanisms" && !pickup && !route && !score_route && !audit && !auton && !auton_plugin && !driver_plugin && !controller && !drive_trace && !match) throw std::runtime_error("Unknown test mode: " + mode);
     if ((mode == "lift" || mode == "claw" || pickup || route || score_route) && !config.lift.enabled)
       throw std::runtime_error("this profile has no mechanisms; add a mechanisms block first");
     if(config.has_field){
@@ -357,6 +563,92 @@ int main(int argc, char** argv) {
       }
       if (!out.good()) throw std::runtime_error("trace write failed");
       std::cout << "drive trace " << argv[4] << ": " << sim.state().time_s << " s, peak tilt " << peak_tilt << " deg\n";
+      return 0;
+    }
+    if (match) {
+      if (!config.has_field) throw std::runtime_error("match needs a profile with an Override field_file");
+      if (config.field.skills_rules)
+        throw std::runtime_error("this is the Robot Skills field (RSC rules, one 1:00 period); a Head-to-Head Match needs the match field");
+      std::vector<ControllerSegment> script;
+      if (argc > 3) { script = load_controller_script(argv[3]); require_sticks_only(script); }
+      vexsim::Simulation sim(config);
+      vexsim::DriverInput driver(sim.config());
+      vexsim::MatchClock clock;
+      // SC1 gives no speed for "at rest"; 5 mm/s (or 5 mrad/s) on every degree of
+      // freedom is this run's reading of it, and is printed with the result.
+      constexpr double rest_speed = .005;
+      const int ticks = config.control_ticks();
+      const double dt = ticks * config.timestep_s;
+      static const std::array<const char*, 12> names{"l1","l2","r1","r2","y","b","x","a","up","down","left","right"};
+      std::cout << std::fixed << std::setprecision(2)
+                << "simulated Head-to-Head Match, manual 2.1 timing: practice only, no referee, "
+                   "violations not checked, not an official result\n";
+      auto phase_name = [](vexsim::MatchPhase p) {
+        return p == vexsim::MatchPhase::Autonomous ? "Autonomous" : p == vexsim::MatchPhase::Driver ? "Driver Control"
+             : p == vexsim::MatchPhase::Ended ? "Match ended" : "Scored";
+      };
+      auto score_of = [](const vexsim::FieldState& f) {
+        vexsim::OverrideScore s;
+        s.red = f.official_red; s.blue = f.official_blue;
+        s.autonomous_red = f.official_autonomous_red; s.autonomous_blue = f.official_autonomous_blue;
+        return s;
+      };
+      auto previous = clock.phase();
+      bool endgame_said = false;
+      const double give_up = clock.timing().end_s() + clock.timing().score_after_s + 1;
+      std::cout << "0:00.00 Autonomous: controller disabled\n";
+      while (clock.phase() != vexsim::MatchPhase::Scored) {
+        const double t = sim.state().time_s;
+        if (t > give_up) throw std::runtime_error("the match clock never reached its final score");
+        vexsim::Command command{};
+        if (clock.phase() == vexsim::MatchPhase::Driver) {
+          const double driving = t - clock.timing().autonomous_s;
+          const ControllerSegment* segment = nullptr;
+          for (const auto& s : script) if (driving + 1e-9 < s.until_s) { segment = &s; break; }
+          vexsim::V5Frame frame;
+          if (segment) {
+            frame.connected = segment->input.connected;
+            for (int a = 0; a < 4; ++a) frame.sticks[a] = segment->input.analog[a];
+            frame.buttons = segment->input.buttons;
+          } else frame.connected = true;   // script over: sticks at rest
+          const auto& c = sim.config().controls;
+          command = driver.shape(vexsim::v5_axis(frame, c.forward), vexsim::v5_axis(frame, c.strafe),
+                                 vexsim::v5_axis(frame, c.turn), sim.state(), dt);
+          std::vector<std::string> held;
+          for (size_t b = 0; b < names.size(); ++b) if (vexsim::v5_button(frame, names[b])) held.push_back(names[b]);
+          command.actions = vexsim::resolve_actions(c, held, {});
+        }
+        for (int tick = 0; tick < ticks; ++tick) sim.step(command);
+        const auto s = sim.state();
+        if (!std::isfinite(s.x_m) || !std::isfinite(s.z_m)) throw std::runtime_error("the simulation went non-finite");
+        const auto phase = clock.update(s.time_s, score_of(s.field), sim.at_rest(rest_speed));
+        auto stamp = [&]() {
+          const int whole = int(s.time_s);
+          char text[32]; std::snprintf(text, sizeof text, "%d:%05.2f", whole / 60, s.time_s - 60 * (whole / 60));
+          return std::string(text);
+        };
+        if (phase != previous) {
+          if (previous == vexsim::MatchPhase::Autonomous) {
+            const auto& r = clock.result();
+            std::cout << stamp() << " Autonomous ended: red " << r.autonomous_red << ", blue " << r.autonomous_blue
+                      << " (SC7.1: no Midfield Robots or Midfield Ownership); Autonomous Bonus red " << r.bonus_red
+                      << ", blue " << r.bonus_blue << " (violations not checked)\n";
+            driver.reset(s);
+          }
+          if (previous == vexsim::MatchPhase::Driver)
+            std::cout << stamp() << " Match ended; robots disabled"
+                      << (phase == vexsim::MatchPhase::Ended ? "; SC1: waiting up to 5 s for rest" : "") << '\n';
+          if (phase != vexsim::MatchPhase::Ended && phase != vexsim::MatchPhase::Scored) std::cout << stamp() << ' ' << phase_name(phase) << '\n';
+          previous = phase;
+        }
+        if (clock.endgame() && !endgame_said) { std::cout << stamp() << " Endgame (last 10 s)\n"; endgame_said = true; }
+      }
+      const auto& r = clock.result();
+      std::cout << "final score at " << r.final_time_s << " s ("
+                << (r.final_at_rest ? "everything at rest" : "5 s after the end") << ", rest = every DOF under "
+                << std::setprecision(3) << rest_speed << std::setprecision(2) << "): field red " << r.field_red << ", blue " << r.field_blue << "; with the Autonomous Bonus red "
+                << r.total_red << ", blue " << r.total_blue << "\n"
+                << "not official: no referee, violations (SG/GG, SC7.3-7.4) not checked, SC8 Autonomous Win Point not evaluated\n";
       return 0;
     }
     if (controller) {
@@ -1120,6 +1412,15 @@ int main(int argc, char** argv) {
     if (config.has_field)
       std::cout << "score red=" << s.field.points_red << " blue=" << s.field.points_blue
         << " pieces_scored=" << s.field.scored << " of " << s.field.pieces << '\n';
+    if (config.has_field && s.field.official && s.field.official_skills_rules)
+      std::cout << "official skills (manual 2.1 RSC3) score=" << s.field.official_skills;
+    else if (config.has_field && s.field.official)
+      std::cout << "official (manual 2.1 SC2-SC6) red=" << s.field.official_red << " blue=" << s.field.official_blue;
+    if (config.has_field && s.field.official)
+      std::cout
+        << " placed_pins=" << s.field.placed_pins << " placed_cups=" << s.field.placed_cups << " unowned_yellow_halves="
+        << s.field.yellow_unowned << " midfield_robots=" << s.field.midfield_robots << " toggles="
+        << std::string(s.field.toggle_set.begin(), s.field.toggle_set.end()) << '\n';
     std::cout << "time=" << s.time_s << "s x=" << s.x_m << "m y=" << s.y_m << "m yaw=" << s.heading_rad
       << "rad speed=" << std::hypot(s.vx_m_s,s.vy_m_s) << "m/s wall=" << wall << "s realtime_factor=" << s.time_s/wall << '\n';
     if (csv && !csv.good()) throw std::runtime_error("CSV write failed");

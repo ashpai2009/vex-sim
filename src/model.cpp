@@ -137,6 +137,22 @@ constexpr double v5_rotor_inertia_kg_m2 = 5e-4;
 // leverage is motor radians per unit of joint travel, and inertia reflects as its
 // square, which is why a fine-pitch slide carries tens of kilograms of apparent
 // mass that no part of the robot weighs.
+double spool_turns(const SpoolSpec& spool, double travel){
+  // Length wound after n turns: 2 pi (r0 n + g n^2 / 2). Solved for n.
+  const double r0=spool.radius_m,g=spool.growth_m_per_turn;
+  if(g<=0)return travel/(2*pi*r0);
+  const double disc=r0*r0+g*travel/pi;
+  return (-r0+std::sqrt(std::max(0.,disc)))/g;
+}
+double spool_motor_angle(const SpoolSpec& spool, double travel){return 2*pi*spool.gear_ratio*spool_turns(spool,travel);}
+double spool_leverage(const SpoolSpec& spool, double travel){
+  const double radius=spool.radius_m+spool.growth_m_per_turn*std::max(0.,spool_turns(spool,travel));
+  return spool.gear_ratio/radius;
+}
+double rotor_inertia(const BodySpec& body){
+  const double leverage=body.joint=="slide"?2*pi/body.output_per_motor_rev:1/body.output_per_motor_rev;
+  return body.motors*v5_rotor_inertia_kg_m2*leverage*leverage;
+}
 double body_armature(const BodySpec& body){
   if(body.reflected_inertia>0)return body.reflected_inertia;
   // A piston has no rotor behind it; the cylinder's own rod and piston are in the body.
@@ -147,13 +163,16 @@ double body_armature(const BodySpec& body){
   // the motor law stable on a light flex-wheel shaft.
   if(!body.ratchet_from.empty())return v5_rotor_inertia_kg_m2*leverage*leverage;
   if(body.command.empty())return 0;
+  // Behind a series spring the rotor is simulated on the motor side, not added here.
+  if(body.series_stiffness>0)return 0;
   return body.motors*v5_rotor_inertia_kg_m2*leverage*leverage;
 }
 static std::string body_proxies(const std::vector<CollisionBox>& boxes,const std::string& name){
   std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(17);
   for(size_t i=0;i<boxes.size();++i){const auto& b=boxes[i];
     out<<"<geom name='"<<name<<"_collision"<<i<<"' type='box' pos='"<<b.position_m[0]<<' '<<b.position_m[1]<<' '<<b.position_m[2]
-      <<"' euler='0 0 "<<radians(b.heading_deg)<<"' size='"<<b.size_m[0]/2<<' '<<b.size_m[1]/2<<' '<<b.size_m[2]/2
+      <<"' euler='"<<radians(b.rotation_deg[0])<<' '<<radians(b.rotation_deg[1])<<' '<<radians(b.rotation_deg[2]+b.heading_deg)
+      <<"' size='"<<b.size_m[0]/2<<' '<<b.size_m[1]/2<<' '<<b.size_m[2]/2
       <<"' contype='4' conaffinity='17' mass='0' group='3'/>";
   }
   return out.str();
@@ -190,6 +209,9 @@ static std::string imported_bodies(const Config& c,const std::string& parent){
       <<b.com_offset_m[2]<<"' size='"<<size[0]/2<<' '<<size[1]/2<<' '<<size[2]/2
       <<"' rgba='.62 .64 .68 1' material='aluminum' contype='0' conaffinity='0' mass='0' group='1'/>";
     x<<body_proxies(b.collision_boxes,b.name);
+    for(size_t i=0;i<b.collision_cylinders.size();++i){const auto& r=b.collision_cylinders[i];
+      x<<"<geom name='"<<b.name<<"_cylinder"<<i<<"' type='cylinder' fromto='"<<r.from_m[0]<<' '<<r.from_m[1]<<' '<<r.from_m[2]<<' '
+       <<r.to_m[0]<<' '<<r.to_m[1]<<' '<<r.to_m[2]<<"' size='"<<r.radius_m<<"' contype='4' conaffinity='17' mass='0' group='3'/>";}
     x<<imported_bodies(c,b.name);
     x<<"</body>";
   }
@@ -274,8 +296,22 @@ std::string make_model(const Config& c) {
       << c.wheel_mass_kg << "' diaginertia='" << c.wheel_radial_inertia_kg_m2 << ' ' << c.wheel_radial_inertia_kg_m2
       << ' ' << c.wheel_axial_inertia_kg_m2 << "'/>"
       << (has_mesh(c,"wheel"+std::to_string(i))?mesh_geoms(c,"wheel"+std::to_string(i)):(c.cad_preview?std::string{}:wheel_visuals(c,w)))
+      // The support sphere carries the wheel on the tile only: one smooth floor
+      // contact (the explicit pair below) under the custom slip law. It is a full
+      // wheel diameter across, far wider than the tread, so it no longer meets
+      // anything else. Until Step 5 it did, and walls, Goals and game pieces were
+      // struck by wheel surface that does not exist: a side hit on a bumpered tank
+      // landed entirely on spheres 38 mm outside the tread, and a spinning sphere
+      // flicked a lying Pin to 2.6 times the robot's speed.
       << "<geom name='support" << i << "' group='3' type='sphere' size='" << c.wheel_radius_m
-      << "' rgba='.3 .9 .3 .3' condim='1' contype='2' conaffinity='5'/></body>";
+      << "' rgba='.3 .9 .3 .3' condim='1' contype='0' conaffinity='0'/>"
+      // The tread: what a wheel presents to walls, field elements and game pieces,
+      // at the wheel's own radius and width. Bits 4, 16, 64 and 128 are the
+      // perimeter, field and pieces, the Toggle bars and their bearing blocks;
+      // never the floor (bit 1), which belongs to the support sphere alone.
+      << "<geom name='tread" << i << "' group='3' type='cylinder' size='" << c.wheel_radius_m << "' fromto='"
+      << -ax*c.wheel_width_m/2 << ' ' << -ay*c.wheel_width_m/2 << " 0 " << ax*c.wheel_width_m/2 << ' ' << ay*c.wheel_width_m/2
+      << " 0' rgba='.3 .9 .3 .3' contype='0' conaffinity='212'/></body>";
   }
   x<<flex_rollers(c,"chassis");
   x<<imported_bodies(c,"chassis");
@@ -437,9 +473,12 @@ std::string make_model(const Config& c) {
     for(int i=1;i<=stages;++i)
       x << "<joint name='lift_stage" << i << "_link' joint1='lift_stage" << i << "_slide' joint2='lift_slide'"
         << " polycoef='0 " << static_cast<double>(i)/(stages+1) << " 0 0 0'/>";
-    for(const auto& b:c.bodies)if(!b.linked_to.empty())
-      x << "<joint name='" << b.name << "_link' joint1='" << b.name << "_joint' joint2='" << b.linked_to
-        << "_joint' polycoef='0 " << b.link_ratio << " 0 0 0'/>";
+    for(const auto& b:c.bodies)if(!b.linked_to.empty()){
+      x << "<joint name='" << b.name << "_link' joint1='" << b.name << "_joint' joint2='" << b.linked_to << "_joint' polycoef='";
+      if(b.link_polynomial.empty())x << "0 " << b.link_ratio << " 0 0 0";
+      else for(size_t k=0;k<5;++k)x << (k?" ":"") << (k<b.link_polynomial.size()?b.link_polynomial[k]:0.);
+      x << "'/>";
+    }
     for(const auto& r:c.rollers)if(!r.linked_to.empty())
       x << "<joint name='" << r.name << "_chain' joint1='" << r.name << "_hinge' joint2='" << r.linked_to
         << "_hinge' polycoef='0 " << r.chain_ratio << " 0 0 0' solref='.004 1'/>";

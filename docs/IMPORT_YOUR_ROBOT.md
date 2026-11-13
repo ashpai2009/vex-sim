@@ -48,8 +48,10 @@ after it runs on a plain `python3`.
   another joint, to any depth. A joint may be driven by one to four motors, left passive, or
   rigidly coupled to another joint at a fixed ratio — which is how a cascade stage, a chained
   roller or a linked four-bar side behaves.
-- **A hinge turns at most a full circle** (`±360°`). A roller that spins continuously is modelled
-  as a hinge across that range with `hold: false`.
+- **A hinge turns at most a full circle** (`±360°`), unless it is `"continuous": true` with
+  `"hold": false` (a roller, flex wheel or toggle wheel): then it has no end stop. Write
+  `continuous` in `assignments.json`; the mapper refuses it on a slide, or on a hinge that would
+  hold a pose.
 - **Not supported:** a body that has both a rest rotation and children of its own; the builder
   refuses rather than emitting a tree that is subtly wrong for every child.
 
@@ -83,20 +85,36 @@ python3 tools/map-bodies.py robots/myteam/cad/assembly.json \
     --proposal robots/myteam/proposal.json \
     --out robots/myteam/bodies.json
 
-# 5. say what you measured
-python3 tools/setup-robot.py --template robots/myteam/setup.json
-$EDITOR robots/myteam/setup.json
+# 5. say what you measured, and which motor drives which body
+python3 tools/setup-robot.py --template robots/myteam/setup.json \
+    --bodies robots/myteam/bodies.json --controls robots/myteam/controls.json
+$EDITOR robots/myteam/setup.json        # mechanisms are already keyed by your body names
 
 # 6. answer whatever is still open, and build everything downstream
 python3 tools/import-review.py --package robots/myteam \
+    --simulator build/vex-sim-headless                 # interactive
+#   or unattended, with named answers:
+python3 tools/import-review.py --package robots/myteam --answers-template review.json
+$EDITOR review.json
+python3 tools/import-review.py --package robots/myteam --answers review.json \
     --simulator build/vex-sim-headless
 
 # 7. prove it, then seal it
 python3 tools/robot-package.py verify robots/myteam --refresh \
     --simulator build/vex-sim-headless
+python3 tools/controller-check.py robots/myteam/robot.json --out check.script \
+    --run build/vex-sim-headless
 python3 tools/robot-package.py seal robots/myteam --reviewed-by "your name"
 ./sim robots/myteam/robot.json
 ```
+
+With `--bodies`, the setup form has one entry per moving body, named as in your
+manifest and saying what the manifest already states about it (joint, travel, command,
+how many motors `assignments.json` says drive it). Every `motor` and weight is left
+null, because which motor drives which body is your decision and a weight is a
+measurement; the program's declared motors are listed under `_program_motors` so the
+names can be copied exactly. A driven body left without a motor is refused by name
+before anything else. Without `--bodies` the form is the older lift/intake/claw one.
 
 Step 6 re-runs the mapper, packs the render meshes against the manifest it just rebuilt, and
 writes the profile. Running it a second time refuses unless you pass `--overwrite`, because a
@@ -141,7 +159,7 @@ stays on the chassis.
      "axis": [1, 0, 0], "pivot_m": [0, 0.285, 0.302],
      "min": -360, "max": 360, "start": 0,
      "command": "intake", "cartridge_rpm": 600, "output_per_motor_rev": 1.0,
-     "hold": false,                              // it spins; it has no pose
+     "hold": false, "continuous": true,          // it spins; no pose, no end stop
      "name_patterns": ["^Intake roller$"]}
   ]
 }
@@ -163,12 +181,65 @@ marked required.
 | `drivetrain.external_ratio` | motor revolutions per wheel revolution; 36T→72T is `2.0` | provisional if skipped |
 | each joint's `min` / `max` / `start` | measured on the robot, degrees or metres | **yes** |
 | each joint's `output_per_motor_rev` | count the teeth, or turn the motor one revolution and measure | **yes** |
-| each mechanism's `motor` | the variable name from your program | **yes** |
+| each mechanism's `motor` | the variable name from your program, or a list of names when several motors drive it (`["arm_left", "arm_right"]`) | **yes** |
+| each piston's `piston` | the solenoid's variable name from your program (`digital_out`, `pros::adi::DigitalOut`); team code then fires it through that 3-wire port | **yes** for a piston |
+| `drivetrain.wheels` | X-drive only: which motor variable drives each corner, `{"front_left": .., "front_right": .., "rear_left": .., "rear_right": ..}` | provisional if skipped: ports go to wheels in numeric order, which drives the wrong corners when the front-left motor is not the lowest port |
 | each body's `mass_kg` | weigh it; skipped splits the robot total by bounding-box volume | provisional if skipped |
+
+A motor that no mechanism names is taken as a drive motor. Name only one of a two-motor arm and
+the other falls into the drivetrain; `setup-robot.py` then refuses, names the left-over motor and
+its cartridge, and shows the list form. A list whose length disagrees with the assignment file's
+`motors`, a motor listed twice, or one motor under two mechanisms is refused too.
 
 `height_m` is the one people get wrong. The CAD envelope's height includes the tower and the
 arm at whatever pose you exported; using it as the chassis collision box makes the robot drag
 its belly on the tiles and move half a millimetre under full power.
+
+### Warnings that do not stop the build
+
+`setup-robot.py` (and so `import-review.py`) prints these and still writes the profile:
+
+- **`the CAD envelope ... exceeds the 18 in (457 mm) starting size`** (SG1). It also says it
+  cannot establish whether the CAD is in the starting configuration: a folded robot is legal,
+  so the check is a prompt to measure, not a rule check. A long envelope also matters for start
+  placement: the robot may begin against a wall.
+- **`your program declares N motor port(s) but the CAD draws M`**, by cartridge. Which declared
+  motor is the undrawn one is reported as `cannot establish`, never guessed. Check that the
+  mechanism it drives exists and that its mass is in your weighed total.
+
+### When the proposer cannot find a wheel axle
+
+`propose-mechanisms.py` takes each wheel's axle from the thinnest local dimension of its mesh.
+When two dimensions are too close to choose, or the mesh is missing, it says `axle not
+established`, leaves `drivetrain.axles_unresolved` and exits non-zero rather than guess; fix
+the CAD export (a wheel should be one part with its own mesh) instead of editing the proposal.
+
+### Answering the review unattended
+
+Every question `import-review.py` asks has a name: `component.ID`, `BODY.parent`,
+`BODY.pivot`, `BODY.travel`, `BODY.output_per_motor_rev`, `BODY.motor`, `BODY.buttons`,
+`mass_kg`, `height_m`, `drivetrain.external_ratio`, `BODY.mass_kg`. `--answers-template
+FILE` writes the questions this package will ask, each with the default an interactive
+review would take on Enter, or `null` where only a measurement or a decision will do.
+Nothing in the package changes. Fill it in and pass it as `--answers FILE`. Each value is
+the final answer, not a keystroke:
+
+```json
+{"answers": {
+  "arm.travel": {"min": -5, "max": 90, "start": 0},
+  "arm.output_per_motor_rev": 0.2,
+  "arm.motor": ["arm_left", "arm_right"],
+  "arm.buttons": "program",
+  "mass_kg": 5.5,
+  "arm.mass_kg": "skip"
+}}
+```
+
+An answer the file does not give (`missing:`), one that does not check out
+(`invalid:`, with the reason) or a name the package does not ask (`not asked:`) is listed
+by name, and nothing is written: no partial profile, assignments or form. `"skip"` leaves a
+value unmeasured; it is recorded as provisional and named by the simulator at every run.
+A non-JSON `--answers` file is replayed as typed lines, as before.
 
 ## Proving it
 
@@ -194,6 +265,18 @@ Then drive it with the team's own buttons, without any team code:
 ./build/vex-sim-headless robots/myteam/robot.json controller my-check.script
 ```
 
+You do not have to write that script. `tools/controller-check.py PROFILE --out
+check.script` writes one from the profile's own stick axes and `controls.actions`:
+forward, back, a right turn (and a right strafe on an X-drive), then each bound
+mechanism towards its maximum and its minimum, and each piston toggled and back, held
+for a time worked out from the mechanism's travel and gearing. With `--run
+build/vex-sim-headless` it runs the script and checks each step moved the way its
+binding asks (the robot went forward, turned clockwise, the joint moved towards the end
+its button asks for). A mechanism with no button bound is listed `NOT TESTED` with the
+reason; no binding is invented for it, and it is not reported as working. A pass means
+the profile's bindings are consistent in the simulator; it says nothing about the real
+robot or about your own program.
+
 Each script line holds a V5 Controller state until a time (`2.0 buttons=r1`,
 `3.5 left_y=127 right_x=40`; format in `tests/fixtures/ratchet_claw.script`). The run goes
 through the profile's stick axes and `controls.actions`, prints the pose, chassis tilt and
@@ -201,6 +284,20 @@ every joint at the end of each line, and ends with the peak tilt and chassis hei
 mechanism that tips or launches the chassis shows up there. `--audit-poses` also writes
 `-back`, `-side` and `-close` views of every pose; a part left on the wrong body can hide
 from any single viewpoint.
+
+Then run the team's own `opcontrol()` against it (it compiles and runs native code: use a
+program you trust):
+
+```sh
+./sim pros-drive --headless my-check.script robots/myteam/robot.json robots/myteam
+```
+
+A package folder stands for the program `package.json` names. A lone PROS `.cpp` (what the
+package keeps) builds without its project: when it includes `"main.h"` and none is beside it,
+the build writes the PROS 4 template `main.h` and says it is a stand-in, so a program whose own
+`main.h` declares more will still need its whole project folder. Team code reaches a mechanism
+by the port its motor is on, so a body whose `command` differs from its name (`roller` driven as
+`intake`) still moves.
 
 ## When the CAD cannot finish the mechanism
 
@@ -326,6 +423,8 @@ python3 tests/import_end_to_end_tests.py      # two whole robots
 python3 tests/onshape_import_tests.py         # the mated Onshape path, offline
 python3 tests/import_review_gaps_tests.py     # what the Onshape import still does not flag
 python3 tests/acceptance_check_tests.py build/vex-sim-headless  # synthetic CAD + original code acceptance
+python3 -B tests/import_rehearsal_fixes_tests.py build/vex-sim-headless  # the 99R rehearsal failures
+python3 -B tests/import_unattended_tests.py build/vex-sim-headless   # body-keyed form, named answers, sanity script
 ```
 
 All run on synthetic fixtures built from real VEX catalogue names, with no private CAD. The

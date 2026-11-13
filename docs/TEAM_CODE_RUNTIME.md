@@ -62,6 +62,15 @@ stops after 15 minutes (`VEXSIM_AUTON_BUILD_TIMEOUT_S`) rather than leaving
 set into the past (for example copied with `cp -p`) can escape the window's
 timestamp check; touch it, or run `./sim save-auton` again, to force a check.
 
+### Editing in the window
+
+The window's code panel (F8, or E in the Saved Autons list) edits a code auton's
+files, builds with Cmd+B, shows errors at `file:line`, runs with Cmd+R and records a
+timestamped trace; see [Code panel](CODE_WORKSPACE.md). Its edits live in
+`team-program.edits/` beside the cache and are laid over the mirror with
+`--overlay`; the team checkout changes only on a confirmed Save to Source. The
+freshness check includes the overlay folder, so an edit triggers a rebuild.
+
 A parser is useful for setup and diagnostics; it cannot discover the behavior of
 arbitrary C++ or replace the runtime and linker that its library expects. The
 implementation below is the required step from source audit to original-code
@@ -83,7 +92,9 @@ execution.
    robot profile. Implement motor command modes, reversal, cartridge/gear ratio,
    velocity/position feedback, brake/coast, encoders, IMU, tracking rotations,
    controller sticks/buttons and digital pneumatics with the units and error
-   behavior of the selected SDK. Sensor reads come from the simulated state,
+   behavior of the selected SDK. (Pneumatics: a 3-wire output reaches a piston body
+   whose profile states its `adi_port`; any other port refuses. VEXcode velocity spins
+   are velocity targets, closed loop on the simulated encoder.) Sensor reads come from the simulated state,
    not ground truth unless a real device would provide that value.
 4. **Competition lifecycle and time.** Call the team's `initialize`,
    `competition_initialize`, `autonomous` and `opcontrol` as appropriate. Drive

@@ -1,0 +1,109 @@
+{
+ "schema_version": 1,
+ "name": "RW-Template 1110923 drive (declared config; not a real robot)",
+ "_note": "Drive only: RW-Template 1110923 declares left 1,2,3 and right 4,5,6 blue 600 rpm, 36:48 to 3.17 in wheels (450 rpm), 12.3 in track, inertial 7. Its arm (16, 17), intake (18), pistons, optical and distance sensors are not modelled here, so its pinned default autonomous (redGoalRush) cannot match this profile. Code reversal flags are mounting compensation. Mass 6.8 kg and wheel spacing are guesses; standard physics. Compatibility fixture only.",
+ "physics": "standard",
+ "drivetrain_type": "tank",
+ "mass_kg": 6.8,
+ "width_m": 0.372,
+ "length_m": 0.36,
+ "height_m": 0.12,
+ "wheel_radius_m": 0.04026,
+ "wheel_width_m": 0.025,
+ "wheel_offset_z_m": -0.04,
+ "start_x_m": 0.0,
+ "start_y_m": 0.0,
+ "start_z_m": 0.12,
+ "start_heading_deg": 0.0,
+ "external_ratio": 1.333333,
+ "wheels": [
+  {
+   "x_m": -0.1562,
+   "y_m": 0.12,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": -0.1562,
+   "y_m": 0.0,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": -0.1562,
+   "y_m": -0.12,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": 0.1562,
+   "y_m": 0.12,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": 0.1562,
+   "y_m": 0.0,
+   "drive_angle_deg": 90.0
+  },
+  {
+   "x_m": 0.1562,
+   "y_m": -0.12,
+   "drive_angle_deg": 90.0
+  }
+ ],
+ "drive_keys": [
+  "W",
+  "S",
+  "D",
+  "A",
+  "Q",
+  "E"
+ ],
+ "input_scale": 0.65,
+ "motors": [
+  {
+   "name": "drive_0",
+   "port": 1,
+   "assignment": "wheel0",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_1",
+   "port": 2,
+   "assignment": "wheel1",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_2",
+   "port": 3,
+   "assignment": "wheel2",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_3",
+   "port": 4,
+   "assignment": "wheel3",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_4",
+   "port": 5,
+   "assignment": "wheel4",
+   "cartridge_rpm": 600
+  },
+  {
+   "name": "drive_5",
+   "port": 6,
+   "assignment": "wheel5",
+   "cartridge_rpm": 600
+  }
+ ],
+ "sensors": {
+  "imu": {
+   "enabled": true,
+   "port": 7,
+   "update_hz": 100,
+   "noise_deg": 0,
+   "drift_deg_per_s": 0,
+   "calibrate_s": 2,
+   "seed": 1
+  }
+ }
+}

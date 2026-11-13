@@ -39,15 +39,32 @@ error naming the device, rather than returning an invented reading.
 
 | Area | Simulated | Compiles, then stops the run if called |
 | --- | --- | --- |
-| Motors | `move`, `move_voltage`, `move_velocity`, `brake`, positions and velocity on wheels **and** mapped mechanisms, tare/zero, encoder units, brake modes, `get_voltage`, `get_current_draw` (from the motor law), `get_temperature` (fixed 25 °C: no thermal model) | — |
-| IMU | `reset`/`calibrate` (profile `calibrate_s`; reads `PROS_ERR_F` while calibrating, as a real one does), rotation, heading, `set_rotation`/`set_heading`/tare | — |
+| Motors | `move`, `move_voltage`, `move_velocity`, `brake`, positions and velocity on wheels **and** mapped mechanisms, tare/zero, encoder units, brake modes, `get_voltage`, `get_current_draw` (from the motor law), `is_over_current` (draw at or above the limit), `set_reversed`, `get_temperature` (fixed 25 °C: no thermal model); PROS 4 `pros::MotorGroup` with per-index and `*_all` forms | `set_current_limit` below 2.5 A (not modelled) |
+| IMU | `reset`/`calibrate` (profile `calibrate_s`; reads `PROS_ERR_F` while calibrating, as a real one does), rotation, heading, `set_rotation`/`set_heading`/tare, `get_status`, `get_accel` (from the simulated chassis velocity change, robot frame, z = 1 g; no noise), `set_data_rate` (accepted) | — |
+| Rotation | ports listed in the profile's `sensors.rotation` as **ideal tracking wheels** (no slip, backlash or quantisation): position, angle, velocity in centidegrees, reset/set position, reversal by negative port or flag | Rotation on any other port |
 | RTOS | `pros::Task` (lambda or C function, priorities, `delay_until`, `remove`, `join`, `suspend`/`resume`, notifications, `get_state`), `pros::Mutex`, `millis`, `micros`, `delay` | — |
-| Brain screen, controller | `pros::lcd` (the last screen is printed when the run ends), master controller `get_analog`/`get_digital`/`get_digital_new_press`/`is_connected` (live in driver control, neutral in autonomous), `rumble`; `pros::competition` status | partner controller (reports not connected, reads neutral); controller screen `print`/`set_text` are accepted and not shown |
-| Sensors | — | `Distance`, `Rotation`, `AIVision`, ADI digital in/out (pneumatics) |
+| Brain screen, controller | `pros::lcd` (also the PROS 4 `liblvgl/llemu.hpp` spelling and `register_btn*_cb`), `pros::screen` drawing (accepted, not shown), `pros::usd::is_installed` (no SD card) (the last screen is printed when the run ends), master controller `get_analog`/`get_digital`/`get_digital_new_press`/`is_connected` (live in driver control, neutral in autonomous), `rumble`; `pros::competition` status | partner controller (reports not connected, reads neutral); controller screen `print`/`set_text` are accepted and not shown |
+| Pneumatics | `pros::adi::DigitalOut` / `Pneumatics` `set_value` on a 3-wire port (`'A'`..`'H'` or 1..8) that a profile piston states as `adi_port`: true extends it towards its maximum (polarity provisional; the profile cannot know the valve plumbing), false retracts; the state is held until changed (2026-11-11) | a port no piston claims, and outputs on a 3-wire expander |
+| Sensors | — | `Distance`, `AIVision`, ADI digital in, ADI `Encoder` |
 
 Not declared yet, so a project using them fails to compile with the name in the
-error: `pros::MotorGroup` (LemLib and EZ-Template use it), GPS, Optical,
-Vision, serial and the C device API beyond `controller_rumble`.
+error: GPS, Optical, Vision, serial and the C device API beyond `controller_rumble`.
+
+Build environment differences the builder emulates (team files are never changed):
+`static/` files are linked as `_binary_static_<name>_start/_end` and a forced
+`vexsim_asset.h` defines the PROS-style `ASSET()` macro with the length as end - start
+(macOS's linker cannot reproduce GNU ld's absolute `_size` symbol); a source in
+`src/<dir>/` gets `include/<dir>/` as a quote include path, as PROS's `common.mk` does;
+`<bits/stdc++.h>` and newlib's `isnanf`/`infinity` have host equivalents; the project's
+`include/liblvgl` is treated as SDK and replaced by the facade.
+
+`sensors.rotation` entries: `port`, `x_m`, `y_m` (chassis frame, like wheels), `angle_deg`
+(the direction in which the sensor reads positive, like `drive_angle_deg`: 90 forward,
+0 right, 180 left, 270 backward) and `diameter_m`. Mounting reversal belongs in the
+angle: a vertical wheel the code reverses (`pros::Rotation(-11)`) reads positive
+backward, angle 270. LemLib 0.5.6's odometry adds `localX * -cos(theta)` to x, so its
+horizontal wheel must read positive moving left (angle 180). See
+[Template compatibility](TEMPLATE_COMPATIBILITY.md).
 
 **Tasks are deterministic.** One task runs at a time and the scheduler switches
 only where a task blocks: `delay`, `delay_until`, a held `Mutex`, `join` or a
@@ -117,7 +134,7 @@ and mechanism physics as manual driving, and simulated sensor frames return to
 the team's code. Regressions: `tests/fixtures/pros_basic.cpp` (motors, IMU,
 vendored SDK copy), `pros_stop_modes.cpp`, `pros_tasks.cpp` (exact task trace)
 and `pros_mechanism.cpp` (two-motor arm encoders, reversal, mechanism hold).
-LemLib and EZ-Template have not been tried yet. JAR and RW use the separate
+LemLib v0.5.6 and EZ-Template v3.2.2 example projects compile unchanged and their original autonomous runs end to end ([Template compatibility](TEMPLATE_COMPATIBILITY.md)). JAR and RW use the separate
 [VEXcode facade](VEXCODE_COMPATIBILITY.md). The long-term contract and acceptance criteria are in
 [TEAM_CODE_RUNTIME.md](TEAM_CODE_RUNTIME.md).
 

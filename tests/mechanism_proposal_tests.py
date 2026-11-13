@@ -53,10 +53,29 @@ GEAR60 = '60T High Strength Gear V2 (276-7748)'
 GEAR12 = '12T High Strength Gear (276-2251)'
 
 
-def propose(components, bounds=None):
+def wheel_vertices(components):
+    """The corners of a 28 mm wide, 82.5 mm across disc for every wheel, in its own
+    frame, whose local X is the axle (frame_for). The proposer measures a wheel's axle
+    as its thinnest local dimension; a fixture has to state that geometry rather than
+    rely on which horizontal axis is listed first."""
+    vertices = {}
+    for c in components:
+        if 'Wheel' not in c['name']:
+            continue
+        t = c['transform_mm']
+        axes = [[t[r][k] for r in range(3)] for k in range(3)]
+        centre = [t[r][3] / 1000 for r in range(3)]
+        half = (.014, .04125, .04125)
+        vertices[c['id']] = [[centre[a] + sum((1 if n >> i & 1 else -1) * half[i] * axes[i][a] for i in range(3))
+                              for a in range(3)] for n in range(8)]
+    return vertices
+
+
+def propose(components, bounds=None, vertices=None):
     report = P.Report()
     found = P.catalogue(components, report)
-    drivetrain = P.propose_drivetrain(found['wheels'], report)
+    drivetrain = P.propose_drivetrain(found['wheels'], report,
+                                      wheel_vertices(components) if vertices is None else vertices)
     module, meshes = P.solve_module(found['gears'], report, .03)
     pivots = P.propose_pivots(found['gears'], report, .002)
     return found, drivetrain, module, pivots, report
@@ -156,7 +175,10 @@ check(module is None and any('gear ratios not derived' in p for p in report.prob
 real = sorted(ROOT.glob('robots/*/local-assets/*/assembly.json'))
 if real:
     data = json.loads(real[-1].read_text())
-    _, drivetrain, _, pivots, _ = propose(data['components'], data.get('bounds_m'))
+    wheels = {c['id'] for c in data['components'] if 'Wheel' in c['name']}
+    measured = P.component_vertices(real[-1], data, wheels)
+    check(set(measured) == wheels, f'every real wheel is measured from its own mesh ({len(measured)} of {len(wheels)})')
+    _, drivetrain, _, pivots, _ = propose(data['components'], data.get('bounds_m'), measured)
     print(f'\nreal assembly: {real[-1].relative_to(ROOT)}')
     check(drivetrain and drivetrain['layout'] == 'x_drive', 'the real robot reads as an X-drive')
     # The profile documents the wrist pivot as the common axis of the two 60T gears

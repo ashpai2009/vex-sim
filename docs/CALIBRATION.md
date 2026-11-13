@@ -8,4 +8,4 @@ Fit motor response and losses against known mass, then traction, passive roller 
 
 Keep raw data, fit revision, source uncertainty and versioned profiles. Validate with held-out runs and report distance, heading, time, pose and piece-position errors. Check smaller timesteps for the populated robot/payload after parameter changes using `tools/check-mechanism-timestep.py`. Numerical convergence establishes a modeled limit, not real-world transfer accuracy.
 
-The current profile remains provisional until independent real-robot comparisons pass agreed tolerances. Automatic real/sim fitting and the in-app calibration/configuration workspace remain future tools.
+The current profile remains provisional until independent real-robot comparisons pass agreed tolerances. Drive response (motor response, acceleration, braking, steering balance) now has an automatic fit-and-validate workflow on the driver-evaluation runs: see [drive response calibration](DRIVE_RESPONSE_CALIBRATION.md). Grip, slip and mechanism fitting, and the in-app calibration workspace, remain future tools.

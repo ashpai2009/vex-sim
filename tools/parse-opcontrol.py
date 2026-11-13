@@ -50,6 +50,12 @@ MOTOR_GROUP = re.compile(
 MOVE = re.compile(r'\b(\w+)\s*(?:\.|->)\s*(?:move(?:_velocity|_voltage|_absolute)?'
                   r'|spin|setVelocity)\s*\(([^;]*)\)')
 STOP = re.compile(r'\b(\w+)\s*(?:\.|->)\s*(?:brake|stop)\s*\(')
+# A group of motors declared one by one: VEXcode `motor_group lift = motor_group(a, b);`
+# or `motor_group lift(a, b);`. A button that moves the group moves every member.
+NAMED_GROUP = re.compile(r'(?:vex\s*::\s*)?motor_group\s+(\w+)\s*(?:=\s*(?:vex\s*::\s*)?motor_group\s*)?'
+                         r'\(([^;]*)\)\s*;')
+# A variable that holds a button's state, e.g. `bool aPressed = Controller1.ButtonA.pressing();`
+BUTTON_ALIAS = re.compile(r'(?:\b(?:bool|auto|int|const\s+bool)\s+)?\b(\w+)\s*=\s*([^;=][^;]*);')
 
 
 def strip_comments(text):
@@ -126,6 +132,40 @@ def clauses(text):
     return result
 
 
+def named_groups(text, motors):
+    """Group name -> member motor names, for groups of separately declared motors."""
+    groups = {}
+    for match in NAMED_GROUP.finditer(text):
+        members = [name for name in re.findall(r'\b\w+\b', match.group(2)) if name in motors]
+        if members:
+            groups[match.group(1)] = members
+    return groups
+
+
+def button_aliases(text):
+    """Variables that hold a button's state, so a condition written with them
+    (`if (aPressed && !aWasPressed)`, the usual hand-written edge detector) is
+    credited to that button. One copy deep (`aWasPressed = aPressed;`) is followed."""
+    aliases = {}
+    for _ in range(2):
+        for match in BUTTON_ALIAS.finditer(text):
+            name, value = match.group(1), match.group(2)
+            if BUTTON_PATTERN.search(name):
+                continue
+            found = [b.group(1).lower() for b in BUTTON_PATTERN.finditer(value)]
+            found += [b for word in re.findall(r'\b\w+\b', value) for b in aliases.get(word, [])
+                      if word != name]
+            if found:
+                aliases[name] = sorted(set(aliases.get(name, [])) | set(found))
+    return aliases
+
+
+def condition_buttons(condition, aliases):
+    buttons = [b.group(1).lower() for b in BUTTON_PATTERN.finditer(condition)]
+    buttons += [b for word in re.findall(r'\b\w+\b', condition) for b in aliases.get(word, [])]
+    return list(dict.fromkeys(buttons))
+
+
 def signed_value(arguments):
     numbers = re.findall(r'-?\d+\.?\d*', arguments)
     for number in numbers:
@@ -135,10 +175,11 @@ def signed_value(arguments):
     return 0.
 
 
-def parse_bindings(text, motors, problems):
+def parse_bindings(text, motors, problems, groups=None, aliases=None):
     bindings = []
+    groups, aliases = groups or {}, aliases or {}
     for condition, body in clauses(text):
-        buttons = [b.group(1).lower() for b in BUTTON_PATTERN.finditer(condition)]
+        buttons = condition_buttons(condition, aliases)
         if not buttons:
             continue
         for move in MOVE.finditer(body):
@@ -149,16 +190,18 @@ def parse_bindings(text, motors, problems):
             # VEXcode states direction as a word: spin(reverse, 100, percent).
             if re.search(r'\breverse\b', arguments):
                 value = -value
-            if name not in motors:
+            if name not in motors and name not in groups:
                 problems.append(f'button {"+".join(buttons)} moves "{name}", which is not a '
                                 f'declared motor in this file')
                 continue
-            for button in buttons:
-                bindings.append({'button': button, 'motor': name,
-                                 'direction': 1 if value > 0 else -1,
-                                 'magnitude': abs(value),
-                                 'held': True,
-                                 'combination': buttons if len(buttons) > 1 else None})
+            for member in groups.get(name, [name]):
+                for button in buttons:
+                    bindings.append({'button': button, 'motor': member,
+                                     'direction': 1 if value > 0 else -1,
+                                     'magnitude': abs(value),
+                                     'held': True,
+                                     'combination': buttons if len(buttons) > 1 else None,
+                                     **({'via_group': name} if name in groups else {})})
     seen, unique = set(), []
     for binding in bindings:
         key = (binding['button'], binding['motor'], binding['direction'])
@@ -230,21 +273,26 @@ def parse_drive(text, motors):
     return facts
 
 
-def parse_pistons(text, problems):
+def parse_pistons(text, problems, aliases=None):
     pistons, bindings = {}, []
+    aliases = aliases or {}
     for match in PISTON_DECL.finditer(text):
         name = match.group(1) or match.group(3) or match.group(5)
         port = (match.group(2) or match.group(4) or match.group(6)).upper()
         pistons[name] = {'name': name, 'port': port}
     for condition, body in clauses(text):
-        buttons = [b.group(1).lower() for b in BUTTON_PATTERN.finditer(condition)]
+        buttons = condition_buttons(condition, aliases)
         if not buttons:
             continue
         for move in PISTON_SET.finditer(body):
             name, verb, arguments = move.group(1), move.group(2).lower(), move.group(3)
             if name not in pistons:
                 continue
-            if verb == 'toggle' or '!' in arguments or re.search(r'\bnot\b', arguments):
+            variable = re.fullmatch(r'\s*(\w+)\s*', arguments)
+            flipped_here = variable and re.search(r'\b' + re.escape(variable.group(1)) + r'\s*=\s*!\s*'
+                                                  + re.escape(variable.group(1)) + r'\b', body)
+            if verb == 'toggle' or '!' in arguments or re.search(r'\bnot\b', arguments) or flipped_here:
+                # set(clamped) right after clamped = !clamped is a toggle, not a retract.
                 action = 'toggle'
             elif verb in ('extend', 'open') or re.search(r'true|\b1\b|HIGH', arguments, re.I):
                 action = 'extend'
@@ -255,7 +303,7 @@ def parse_pistons(text, problems):
                                  'on_press': bool(NEW_PRESS.search(condition))})
     # A toggle variable flipped on a press and written to the piston elsewhere.
     for condition, body in clauses(text):
-        buttons = [b.group(1).lower() for b in BUTTON_PATTERN.finditer(condition)]
+        buttons = condition_buttons(condition, aliases)
         flipped = re.search(r'(\w+)\s*=\s*!\s*\1', body)
         if buttons and flipped:
             for name in pistons:
@@ -275,10 +323,12 @@ def parse(text):
     motors = parse_motors(text, problems)
     if not motors:
         problems.append('no motor declarations found; paste the file that declares your motors')
-    bindings = parse_bindings(text, motors, problems)
+    groups = named_groups(text, motors)
+    aliases = button_aliases(text)
+    bindings = parse_bindings(text, motors, problems, groups, aliases)
     axes = parse_axes(text, problems)
     drivetrain = parse_drive(text, motors)
-    pistons, piston_bindings = parse_pistons(text, problems)
+    pistons, piston_bindings = parse_pistons(text, problems, aliases)
     bound = {b['motor'] for b in bindings}
     for motor in motors.values():
         if motor['name'] not in bound and not motor.get('drive_side'):
@@ -289,7 +339,8 @@ def parse(text):
     return {'schema_version': 1, 'tool': VERSION, 'reviewed': False,
             'motors': sorted(motors.values(), key=lambda m: m['ports']),
             'bindings': bindings, 'axes': axes, 'drivetrain': drivetrain,
-            'pistons': pistons, 'piston_bindings': piston_bindings, 'problems': problems}
+            'pistons': pistons, 'piston_bindings': piston_bindings, 'problems': problems,
+            **({'groups': groups} if groups else {})}
 
 
 def report(result):

@@ -49,6 +49,6 @@ class DriverInput {
  private:
   const Config& config_;
   double target_heading_{}, integral_{}, previous_error_{}, settle_timer_{};
-  bool holding_{}, initialised_{}, had_turn_input_{};
+  bool holding_{}, initialised_{}, had_turn_input_{}, awaiting_rest_{};
 };
 }

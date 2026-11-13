@@ -169,6 +169,47 @@ void Config::validate() const {
     if(!std::isfinite(com_offset_m[i])||std::abs(com_offset_m[i])>limit)
       throw std::runtime_error("com_offset_m must be finite and inside the chassis extents");
   }
+  if(contact_response.present){
+    const auto& k=contact_response;
+    if(k.source.empty()||k.source.size()>300)throw std::runtime_error("contact_response.source must contain 1..300 characters");
+    // Wide enough for any VEX wheel on foam tiles; outside means a units slip or missing physics.
+    const auto bounded=[](const std::optional<double>& value,double lo,double hi,const char* name,const char* unit){
+      if(value&&(!std::isfinite(*value)||*value<lo||*value>hi))
+        throw std::runtime_error(std::string("contact_response.")+name+" must be in ["+std::to_string(lo).substr(0,6)+", "
+                                 +std::to_string(hi).substr(0,6)+"] "+unit);
+    };
+    bounded(k.drive_friction,.2,1.6,"drive_friction","(dimensionless)");
+    bounded(k.roller_friction,.002,.3,"roller_friction","(dimensionless)");
+    bounded(k.slip_speed_m_s,.01,.5,"slip_speed_m_s","m/s");
+    bounded(k.roller_slip_speed_m_s,.005,.5,"roller_slip_speed_m_s","m/s");
+    bounded(k.rolling_resistance,0,.08,"rolling_resistance","(dimensionless)");
+    bounded(k.wall_friction,0,1.2,"wall_friction","(dimensionless)");
+  }
+  if(drive_response.present){
+    const auto& d=drive_response;
+    if(d.source.empty()||d.source.size()>300)throw std::runtime_error("drive_response.source must contain 1..300 characters");
+    // Bounds are wide enough for a real V5 drivetrain and narrow enough that a value
+    // outside them means a units mistake or missing physics, not a fit.
+    const auto bounded=[](double value,double lo,double hi,const char* name,const char* unit){
+      if(!std::isfinite(value)||value<lo||value>hi)
+        throw std::runtime_error(std::string("drive_response.")+name+" must be in ["+std::to_string(lo).substr(0,6)+", "
+                                 +std::to_string(hi).substr(0,6)+"] "+unit);
+    };
+    bounded(d.torque_scale,.3,1.5,"torque_scale","(dimensionless)");
+    bounded(d.free_speed_scale,.7,1.15,"free_speed_scale","(dimensionless)");
+    bounded(d.friction_torque_nm,0,.15,"friction_torque_nm","N m per motor");
+    bounded(d.viscous_drag_nm_per_rad_s,0,.01,"viscous_drag_nm_per_rad_s","N m s/rad per motor");
+    bounded(d.brake_scale,0,3,"brake_scale","(dimensionless)");
+    bounded(d.command_delay_s,0,.1,"command_delay_s","s");
+    bounded(d.side_balance,-.2,.2,"side_balance","(dimensionless)");
+    bounded(d.yaw_inertia_scale,.5,3,"yaw_inertia_scale","(dimensionless)");
+    const double steps=d.command_delay_s/timestep_s;
+    if(std::abs(steps-std::round(steps))>1e-6)
+      throw std::runtime_error("drive_response.command_delay_s must be a whole number of physics steps ("
+                               +std::to_string(timestep_s)+" s)");
+    if(d.side_balance!=0&&drivetrain_type!="tank")
+      throw std::runtime_error("drive_response.side_balance applies to tank drives only");
+  }
   if(has_chassis_inertia){
     const auto& I=chassis_inertia_kg_m2;
     for(double value:I)if(!std::isfinite(value)||value<=0)throw std::runtime_error("chassis_inertia_kg_m2 must be finite and positive");
@@ -415,6 +456,17 @@ void Config::validate() const {
     // could put it on a port a motor already owns and nothing would object.
     if(imu.enabled&&ports.count(imu.port))
       throw std::runtime_error("imu.port "+std::to_string(imu.port)+" is already used by a motor");
+    std::set<int> rotation_ports;
+    for(const auto& r:rotation_sensors){
+      if(r.port<1||r.port>21)throw std::runtime_error("sensors.rotation port must be a V5 smart port 1..21");
+      if(ports.count(r.port)||(imu.enabled&&imu.port==r.port)||!rotation_ports.insert(r.port).second)
+        throw std::runtime_error("sensors.rotation port "+std::to_string(r.port)+" is already used by another device");
+      if(!std::isfinite(r.x_m)||!std::isfinite(r.y_m)||std::abs(r.x_m)>.5||std::abs(r.y_m)>.5)
+        throw std::runtime_error("sensors.rotation x_m and y_m must be finite and within 0.5 m of the chassis origin");
+      if(!std::isfinite(r.angle_deg))throw std::runtime_error("sensors.rotation angle_deg must be finite");
+      if(!std::isfinite(r.diameter_m)||r.diameter_m<.02||r.diameter_m>.2)
+        throw std::runtime_error("sensors.rotation diameter_m must be in [0.02, 0.2] m");
+    }
     // A coupled chain of wheels shares its motors: a wheel with none is fine as
     // long as something on its chain is driven.
     auto root=[&](size_t i){while(wheels[i].coupled_to>=0)i=static_cast<size_t>(wheels[i].coupled_to);return i;};
@@ -475,9 +527,25 @@ void Config::validate() const {
         throw std::runtime_error("body inertia_size_m must be finite and at most 1 m"+where);
       if(body.inertia_size_m==std::array<double,3>{})
         throw std::runtime_error("body inertia_size_m must state the extents its mass is spread over"+where);
-      if(body.collision_boxes.size()>8)throw std::runtime_error("a body supports at most 8 collision proxies"+where);
+      if(body.collision_boxes.size()>24)throw std::runtime_error("a body supports at most 24 collision boxes"+where);
+      if(body.collision_cylinders.size()>8)throw std::runtime_error("a body supports at most 8 collision cylinders"+where);
+      for(const auto& cylinder:body.collision_cylinders){
+        double length=0;
+        for(int a=0;a<3;++a){
+          if(!std::isfinite(cylinder.from_m[a])||!std::isfinite(cylinder.to_m[a])||std::abs(cylinder.from_m[a])>1||std::abs(cylinder.to_m[a])>1)
+            throw std::runtime_error("body collision cylinder ends must be finite and within +/-1 m"+where);
+          length+=std::pow(cylinder.to_m[a]-cylinder.from_m[a],2);
+        }
+        if(std::sqrt(length)<.001||std::sqrt(length)>1)throw std::runtime_error("a body collision cylinder must be 1 mm to 1 m long"+where);
+        if(!std::isfinite(cylinder.radius_m)||cylinder.radius_m<=.001||cylinder.radius_m>.2)
+          throw std::runtime_error("a body collision cylinder radius must be 1 mm to 0.2 m"+where);
+      }
       for(const auto& box:body.collision_boxes){
         check_heading(box);
+        for(double v:box.rotation_deg)if(!std::isfinite(v)||std::abs(v)>360)
+          throw std::runtime_error("body collision box rotation_deg must be finite and within +/-360 degrees"+where);
+        if(box.heading_deg!=0&&box.rotation_deg!=std::array<double,3>{})
+          throw std::runtime_error("a body collision box takes heading_deg or rotation_deg, not both"+where);
         for(int a=0;a<3;++a)
           if(!std::isfinite(box.size_m[a])||box.size_m[a]<=0||box.size_m[a]>1||
              !std::isfinite(box.position_m[a])||std::abs(box.position_m[a])>1)
@@ -503,6 +571,8 @@ void Config::validate() const {
         if(!body.command.empty())throw std::runtime_error("a ratchet body is driven through its clutch and cannot have a command of its own"+where);
         if(!body.linked_to.empty())throw std::runtime_error("a ratchet body cannot also be linked to another joint"+where);
         if(body.hold)throw std::runtime_error("a ratchet body freewheels one way and holds nothing; set hold false"+where);
+        if(body.ratchet_backdrive!="locked"&&body.ratchet_backdrive!="free")
+          throw std::runtime_error("ratchet_backdrive must be locked (a ratchet's pawl) or free"+where);
         if(body.ratchet_direction!=1&&body.ratchet_direction!=-1)
           throw std::runtime_error("ratchet_direction must be 1 or -1: the sign of the source command that engages the clutch"+where);
         const auto source=std::find_if(bodies.begin(),bodies.end(),[&](const auto& b){return b.name==body.ratchet_from;});
@@ -512,11 +582,40 @@ void Config::validate() const {
         if(!std::isfinite(output)||output==0||(body.joint=="hinge"&&std::abs(output)>20)||(body.joint=="slide"&&std::abs(output)>1))
           throw std::runtime_error("a ratchet body needs a finite, nonzero output_per_motor_rev within the gearbox limits"+where);
       }
+      if(body.has_spool){
+        const auto& sp=body.spool;
+        if(body.joint!="slide"||body.command.empty()||body.actuator!="motor")
+          throw std::runtime_error("a spool belongs on a motor-driven slide"+where);
+        if(!std::isfinite(sp.radius_m)||sp.radius_m<.001||sp.radius_m>.1)
+          throw std::runtime_error("spool radius_m must be 1 mm to 0.1 m"+where);
+        if(!std::isfinite(sp.growth_m_per_turn)||sp.growth_m_per_turn<0||sp.growth_m_per_turn>.005)
+          throw std::runtime_error("spool growth_m_per_turn must be 0 to 5 mm (one string thickness per layer turn at most)"+where);
+        if(!std::isfinite(sp.gear_ratio)||sp.gear_ratio<.05||sp.gear_ratio>50)
+          throw std::runtime_error("spool gear_ratio (motor turns per spool turn) must be 0.05 to 50"+where);
+        if(!std::isfinite(sp.backlash_deg)||sp.backlash_deg<0||sp.backlash_deg>90)
+          throw std::runtime_error("spool backlash_deg must be 0 to 90 degrees of motor rotation"+where);
+        if(sp.backlash_deg>0&&body.series_stiffness<=0)
+          throw std::runtime_error("spool backlash is slack in the string drive; it needs series_stiffness for the string's stretch"+where);
+      }
+      if(!std::isfinite(body.series_stiffness)||body.series_stiffness<0)
+        throw std::runtime_error("series_stiffness must be finite and not negative"+where);
+      if(body.series_stiffness>0&&(body.command.empty()||body.actuator!="motor"||body.continuous))
+        throw std::runtime_error("series_stiffness belongs on a motor-driven joint with end stops"+where);
+      if(body.series_stiffness>0&&body.reflected_inertia>0)
+        throw std::runtime_error("a series-elastic joint carries its rotor inertia on the motor side; remove reflected_inertia"+where);
       if(body.joint=="slide"&&(body.max-body.min)>2)
         throw std::runtime_error("slide travel must be at most 2 m"+where);
       if(!std::isfinite(body.damping)||body.damping<0)throw std::runtime_error("body damping must be finite and nonnegative"+where);
       if(body.actuator!="motor"&&body.actuator!="pneumatic")
         throw std::runtime_error("body actuator must be motor or pneumatic"+where);
+      if(!body.adi_port.empty()){
+        if(body.actuator!="pneumatic")
+          throw std::runtime_error("adi_port names the solenoid of a pneumatic body; this body is driven by a motor"+where);
+        if(body.adi_port.size()!=1||body.adi_port[0]<'A'||body.adi_port[0]>'H')
+          throw std::runtime_error("adi_port must be one 3-wire port letter, A to H"+where);
+        for(const auto& other:bodies)if(&other!=&body&&other.adi_port==body.adi_port)
+          throw std::runtime_error("two pistons claim 3-wire port "+body.adi_port+where);
+      }
       if(body.actuator=="pneumatic"){
         if(body.command.empty())throw std::runtime_error("a pneumatic body needs a command for its button to fire"+where);
         if(body.joint!="hinge"&&body.joint!="slide")throw std::runtime_error("a pneumatic body needs a hinge or slide joint"+where);
@@ -580,7 +679,21 @@ void Config::validate() const {
         const auto leader=std::find_if(bodies.begin(),bodies.end(),[&](const auto& b){return b.name==body.linked_to;});
         const bool mixed=leader!=bodies.end()&&leader->joint!=body.joint;
         const double low=mixed?.001:.05,high=mixed?1000.:20.;
-        if(!std::isfinite(body.link_ratio)||std::abs(body.link_ratio)<low||std::abs(body.link_ratio)>high)
+        if(!body.link_polynomial.empty()){
+          if(body.link_polynomial.size()<2||body.link_polynomial.size()>5)
+            throw std::runtime_error("body link_polynomial needs 2 to 5 coefficients: "+body.name);
+          for(double c:body.link_polynomial)if(!std::isfinite(c)||std::abs(c)>1000)
+            throw std::runtime_error("body link_polynomial coefficients must be finite and within +/-1000: "+body.name);
+          // The follower must start where the link puts it, or the solver snaps it there.
+          if(leader!=bodies.end()){
+            const double x=leader->start*(leader->joint=="slide"?1:3.14159265358979323846/180);
+            double y=0,power=1;for(double c:body.link_polynomial){y+=c*power;power*=x;}
+            const double start=body.start*(body.joint=="slide"?1:3.14159265358979323846/180);
+            if(std::abs(y-start)>(body.joint=="slide"?.001:.0175))
+              throw std::runtime_error("body start disagrees with its link_polynomial at the leader's start: "+body.name);
+          }
+        }
+        else if(!std::isfinite(body.link_ratio)||std::abs(body.link_ratio)<low||std::abs(body.link_ratio)>high)
           throw std::runtime_error(mixed?"body link_ratio between a hinge and a slide must be in [0.001, 1000] rad per metre: "+body.name
                                         :"body link_ratio magnitude must be in [0.05, 20]: "+body.name);
       }
@@ -732,8 +845,8 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
     // documented exception: they are notes for people, and nothing reads them.
     static const std::set<std::string> understood{
       "bearing_drag_nm_per_rad_s","bodies","brake","cad_preview","camera","chassis_inertia_kg_m2",
-      "code_reference","collision_boxes","collision_friction","com_offset_m","contact_time_s",
-      "control_period_s","controls","drive_friction","drive_keys","drivetrain_type","efficiency",
+      "code_reference","collision_boxes","collision_friction","com_offset_m","contact_response","contact_time_s",
+      "control_period_s","controls","drive_friction","drive_keys","drive_response","drivetrain_type","efficiency",
       "external_ratio","field_file","field_side_m","free_speed_rpm","gravity_m_s2","height_m",
       "input_scale","keep_upright","length_m","mass_kg","max_torque_nm","mechanism_keys",
       "mechanisms","model_cache","motors","name","nominal_voltage_v","physics","physics_threads",
@@ -816,6 +929,61 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
       GET(rolling_resistance); GET(resistance_speed_m_s);
     }
     GET(external_ratio);
+    if(j.contains("drive_response")){
+      // Fitted drivetrain response (Step 3). Allowed under standard physics too: it is
+      // a calibration with a stated source, not a quiet edit of a shared constant.
+      const auto& v=j.at("drive_response");
+      if(!v.is_object())throw std::runtime_error("drive_response must be an object");
+      static const std::set<std::string> fields{"source","torque_scale","free_speed_scale","friction_torque_nm",
+        "viscous_drag_nm_per_rad_s","brake_scale","command_delay_s","side_balance","yaw_inertia_scale"};
+      for(const auto& item:v.items()){
+        if(!item.key().empty()&&item.key().front()=='_')continue;
+        if(!fields.count(item.key()))throw std::runtime_error("unknown drive_response key '"+item.key()+"'");
+        if(item.key()!="source"&&!item.value().is_number())
+          throw std::runtime_error("drive_response."+item.key()+" must be a number");
+      }
+      if(!v.contains("source")||!v.at("source").is_string())
+        throw std::runtime_error("drive_response.source must say where the values came from (a string)");
+      auto& d=c.drive_response;
+      d.present=true;
+      d.source=v.at("source").get<std::string>();
+      d.torque_scale=v.value("torque_scale",d.torque_scale);
+      d.free_speed_scale=v.value("free_speed_scale",d.free_speed_scale);
+      d.friction_torque_nm=v.value("friction_torque_nm",d.friction_torque_nm);
+      d.viscous_drag_nm_per_rad_s=v.value("viscous_drag_nm_per_rad_s",d.viscous_drag_nm_per_rad_s);
+      d.brake_scale=v.value("brake_scale",d.brake_scale);
+      d.command_delay_s=v.value("command_delay_s",d.command_delay_s);
+      d.side_balance=v.value("side_balance",d.side_balance);
+      d.yaw_inertia_scale=v.value("yaw_inertia_scale",d.yaw_inertia_scale);
+    }
+    if(j.contains("contact_response")){
+      // Fitted contact calibration (Step 4). Each value present overrides the base
+      // value, which stays the uncalibrated reference in the profile file.
+      const auto& v=j.at("contact_response");
+      if(!v.is_object())throw std::runtime_error("contact_response must be an object");
+      static const std::set<std::string> fields{"source","drive_friction","roller_friction","slip_speed_m_s",
+        "roller_slip_speed_m_s","rolling_resistance","wall_friction"};
+      for(const auto& item:v.items()){
+        if(!item.key().empty()&&item.key().front()=='_')continue;
+        if(!fields.count(item.key()))throw std::runtime_error("unknown contact_response key '"+item.key()+"'");
+        if(item.key()!="source"&&!item.value().is_number())
+          throw std::runtime_error("contact_response."+item.key()+" must be a number");
+      }
+      if(!v.contains("source")||!v.at("source").is_string())
+        throw std::runtime_error("contact_response.source must say where the values came from (a string)");
+      auto& k=c.contact_response;
+      k.present=true;
+      k.source=v.at("source").get<std::string>();
+      const auto read=[&](const char* key,std::optional<double>& into){if(v.contains(key))into=v.at(key).get<double>();};
+      read("drive_friction",k.drive_friction); read("roller_friction",k.roller_friction);
+      read("slip_speed_m_s",k.slip_speed_m_s); read("roller_slip_speed_m_s",k.roller_slip_speed_m_s);
+      read("rolling_resistance",k.rolling_resistance); read("wall_friction",k.wall_friction);
+      if(k.drive_friction)c.drive_friction=*k.drive_friction;
+      if(k.roller_friction)c.roller_friction=*k.roller_friction;
+      if(k.slip_speed_m_s)c.slip_speed_m_s=*k.slip_speed_m_s;
+      if(k.roller_slip_speed_m_s)c.roller_slip_speed_m_s=*k.roller_slip_speed_m_s;
+      if(k.rolling_resistance)c.rolling_resistance=*k.rolling_resistance;
+    }
     OPT(start_x_m,0); OPT(start_y_m,0); OPT(start_z_m,.14); OPT(start_heading_deg,0); OPT(input_scale,.65);
 #undef OPT
 #undef GET
@@ -846,6 +1014,22 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
         imu.calibrate_s=v.value("calibrate_s",imu.calibrate_s);
         imu.seed=v.value("seed",imu.seed);
         imu.mounted_upside_down=v.value("mounted_upside_down",imu.mounted_upside_down);
+      }
+      if(sensors.contains("rotation")){
+        const auto& list=sensors.at("rotation");
+        if(!list.is_array())throw std::runtime_error("sensors.rotation must be an array of tracking wheels");
+        for(const auto& v:list){
+          if(!v.is_object())throw std::runtime_error("each sensors.rotation entry must be an object");
+          for(const auto& [key,_]:v.items())
+            if(key!="port"&&key!="x_m"&&key!="y_m"&&key!="angle_deg"&&key!="diameter_m"&&key!="_note")
+              throw std::runtime_error("unknown sensors.rotation key: "+key);
+          for(const char* key:{"port","x_m","y_m","diameter_m"})
+            if(!v.contains(key))throw std::runtime_error(std::string("sensors.rotation entry needs ")+key);
+          RotationSensorConfig sensor;
+          sensor.port=v.at("port").get<int>();sensor.x_m=v.at("x_m").get<double>();sensor.y_m=v.at("y_m").get<double>();
+          sensor.angle_deg=v.value("angle_deg",sensor.angle_deg);sensor.diameter_m=v.at("diameter_m").get<double>();
+          c.rotation_sensors.push_back(sensor);
+        }
       }
       if(sensors.contains("odometry")){
         const auto& v=sensors.at("odometry");auto& odometry=c.odometry;
@@ -932,11 +1116,11 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
         if(!entry.is_object())throw std::runtime_error("each bodies entry must be an object");
         if(standard)for(const char* key:{"efficiency","damping","reflected_inertia"})if(entry.contains(key))
           throw std::runtime_error(std::string("physics \"standard\" fixes body ")+key+"; remove it from the profile");
-        static const std::set<std::string> understood_body{"axis","cartridge_rpm","collision_boxes",
+        static const std::set<std::string> understood_body{"axis","cartridge_rpm","collision_boxes","collision_cylinders",
           "com_offset_m","command","damping","efficiency","hold","hold_kd","hold_kp","inertia_size_m",
           "joint","link_ratio","linked_to","mass_kg","max","min","motors","name","output_per_motor_rev","actuator","pneumatic_force",
           "parent","pivot_m","reflected_inertia","rest_rotation_deg","start","motor_power_w","continuous",
-          "ratchet_from","ratchet_direction"};
+          "ratchet_from","ratchet_direction","ratchet_backdrive","series_stiffness","spool","link_polynomial","adi_port"};
         for(const auto& field:entry.items()){
           if(!field.key().empty()&&field.key().front()=='_')continue;
           if(!understood_body.count(field.key()))
@@ -956,13 +1140,27 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
         if(entry.contains("inertia_size_m"))body.inertia_size_m=entry.at("inertia_size_m").get<std::array<double,3>>();
         if(entry.contains("collision_boxes")){
           const auto& boxes=entry.at("collision_boxes");
-          if(!boxes.is_array()||boxes.size()>8)throw std::runtime_error("body collision_boxes must be an array of at most 8 proxies");
-          for(const auto& box:boxes)body.collision_boxes.push_back({box.at("size_m").get<std::array<double,3>>(),
-            box.at("position_m").get<std::array<double,3>>(),box.value("heading_deg",0.)});
+          if(!boxes.is_array()||boxes.size()>24)throw std::runtime_error("body collision_boxes must be an array of at most 24 proxies");
+          for(const auto& box:boxes){
+            body.collision_boxes.push_back({box.at("size_m").get<std::array<double,3>>(),
+              box.at("position_m").get<std::array<double,3>>(),box.value("heading_deg",0.)});
+            if(box.contains("rotation_deg"))body.collision_boxes.back().rotation_deg=box.at("rotation_deg").get<std::array<double,3>>();
+          }
+        }
+        if(entry.contains("collision_cylinders")){
+          const auto& cylinders=entry.at("collision_cylinders");
+          if(!cylinders.is_array()||cylinders.size()>8)throw std::runtime_error("body collision_cylinders must be an array of at most 8 proxies");
+          for(const auto& cylinder:cylinders){
+            for(const auto& key:cylinder.items())if(key.key()!="from_m"&&key.key()!="to_m"&&key.key()!="radius_m"&&key.key().front()!='_')
+              throw std::runtime_error("unknown key '"+key.key()+"' in a collision cylinder; expected from_m, to_m and radius_m");
+            body.collision_cylinders.push_back({cylinder.at("from_m").get<std::array<double,3>>(),
+              cylinder.at("to_m").get<std::array<double,3>>(),cylinder.at("radius_m").get<double>()});
+          }
         }
         body.command=entry.value("command",std::string{});
         body.actuator=entry.value("actuator",body.actuator);
         body.pneumatic_force=entry.value("pneumatic_force",body.pneumatic_force);
+        body.adi_port=entry.value("adi_port",body.adi_port);
         body.motors=entry.value("motors",body.motors);
         body.cartridge_rpm=entry.value("cartridge_rpm",body.cartridge_rpm);
         body.output_per_motor_rev=entry.value("output_per_motor_rev",body.output_per_motor_rev);
@@ -973,10 +1171,32 @@ Config load_config(const std::filesystem::path& path, bool omit_visual_meshes) {
         body.reflected_inertia=entry.value("reflected_inertia",0.);
         body.linked_to=entry.value("linked_to",std::string{});
         body.link_ratio=entry.value("link_ratio",body.link_ratio);
+        if(entry.contains("link_polynomial")){
+          if(entry.contains("link_ratio"))throw std::runtime_error("give link_ratio or link_polynomial, not both: "+body.name);
+          body.link_polynomial=entry.at("link_polynomial").get<std::vector<double>>();
+        }
         body.motor_power_w=entry.value("motor_power_w",body.motor_power_w);
         body.continuous=entry.value("continuous",false);
         body.ratchet_from=entry.value("ratchet_from",std::string{});
         body.ratchet_direction=entry.value("ratchet_direction",0);
+        body.ratchet_backdrive=entry.value("ratchet_backdrive",body.ratchet_backdrive);
+        body.series_stiffness=entry.value("series_stiffness",0.);
+        if(entry.contains("spool")){
+          const auto& spool=entry.at("spool");
+          if(!spool.is_object())throw std::runtime_error("body spool must be an object");
+          for(const auto& key:spool.items())if(key.key().front()!='_'&&key.key()!="radius_m"&&key.key()!="growth_m_per_turn"&&
+              key.key()!="gear_ratio"&&key.key()!="backlash_deg")
+            throw std::runtime_error("unknown key '"+key.key()+"' in a body spool; expected radius_m, gear_ratio, growth_m_per_turn, backlash_deg");
+          if(entry.contains("output_per_motor_rev"))
+            throw std::runtime_error("a spool body takes its travel per motor turn from the spool; remove output_per_motor_rev");
+          body.has_spool=true;
+          body.spool.radius_m=spool.value("radius_m",0.);
+          body.spool.growth_m_per_turn=spool.value("growth_m_per_turn",0.);
+          body.spool.gear_ratio=spool.value("gear_ratio",1.);
+          body.spool.backlash_deg=spool.value("backlash_deg",0.);
+          // Travel per motor turn at the bottom of the winding; armature and limits use it.
+          if(body.spool.radius_m>0&&body.spool.gear_ratio>0)body.output_per_motor_rev=2*3.14159265358979323846*body.spool.radius_m/body.spool.gear_ratio;
+        }
         // The axis is stored normalised so every downstream consumer -- the MJCF
         // writer, the mapper's rest-pose check and the ratio maths -- reads the same
         // direction regardless of how the CAD stated it.

@@ -27,6 +27,9 @@ struct SavedAuton {
   bool code() const { return kind != "routine"; }
   // Mirrored source, generated port map and per-file objects of the build.
   std::filesystem::path cache() const { return executable.string() + ".cache"; }
+  // Edits made in the window's code editor (Step 10), laid over the mirrored
+  // source at build time; the team's own checkout is untouched.
+  std::filesystem::path edits() const { return executable.string() + ".edits"; }
 };
 // Reads autons.json beside the profile. Paths in it are relative to that file.
 // A missing file is an empty list; a malformed one throws with the reason.
@@ -76,7 +79,7 @@ class AutonBuild {
   std::thread worker_;
   std::atomic<Status> status_{Status::Idle};
   std::atomic<bool> cancel_{};
-  std::filesystem::path log_;
+  std::filesystem::path log_, mirror_;
   mutable std::mutex mutex_;
   Progress progress_;
   std::vector<std::string> errors_;

@@ -39,10 +39,10 @@ Fit rolling radius/reduction before torque efficiency, then driven/passive slip 
 | --- | --- | --- |
 | Mass /variation /COM | Weigh several halves and complete objects; balance each | Current 60 g Pin /45 g Cup and symmetric COM are estimates |
 | Wall/web/tip dimensions | Caliper or section a spare where appropriate | Cup uses 1.5 mm wall /2 mm web estimate; Pin density/inertia may differ |
-| Tip balance | Slowly tilt a board, then repeat dynamic knocks on foam | Modeled ~12.2° balance angle, stable 10° /falling 16° tests |
+| Tip balance | Slowly tilt a board, then repeat dynamic knocks on foam | Contact-only balance angles: Pin 11.8–12.2°, Cup 26.0° (docs/PIECE_TRIALS.md) |
 | Sliding /rolling /spin | Pull with a spring scale; video controlled roll/spin decay | Sliding coefficient plus separate broad and narrow-tip drag |
 | Drops and bounce | Video 10/25/50 cm drops in several orientations | Solver/contact damping, compliance and settling time |
-| Nesting depth | Measure Pin→Goal, Pin→Cup, Cup→Pin, one/two/four-pair stacks | Contact overlap and reach; current four-pair top 894.45 mm is modeled |
+| Nesting depth | Measure Pin→Goal, Pin→Cup, Cup→Pin, one/two/four-pair stacks | Contact seats Pin in Cup 83.3 mm, Pin 7.7 mm proud of a socket; four-pair centre-Goal top 0.895 m is modeled |
 | Flexwheel grip | Measure loaded slip, pull-out force, compression and eject speed | Current capped compliant retention/guiding is not rubber simulation |
 | Loader insertion | Pin, Cup and pair at several chute heights/orientations; obstruction tests | Mouth margins, sliding friction, delivery and reserve behavior |
 | Toggle mechanics | Measure shaft friction, angular stops/free travel, seating and detents | Unlimited rotary angle exists; seated-state physics is uncalibrated |

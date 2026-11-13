@@ -126,6 +126,15 @@ int main(int argc, char** argv) {
       refused("a continuous slide", [](auto& c) { body(c, "toggle").joint = "slide"; body(c, "toggle").min = 0;
                                                   body(c, "toggle").max = .1; body(c, "toggle").output_per_motor_rev = .01; });
       refused("a continuous hinge asked to hold a pose", [](auto& c) { body(c, "toggle").hold = true; });
+      // Step 6 additions: round proxies, rotated boxes, the pawl and series elasticity.
+      refused("a collision cylinder of zero length", [](auto& c) { body(c, "flex").collision_cylinders.push_back({{0, 0, 0}, {0, 0, 0}, .02}); });
+      refused("a collision cylinder with no radius", [](auto& c) { body(c, "flex").collision_cylinders.push_back({{0, 0, 0}, {0, 0, .02}, 0}); });
+      refused("a body box with both heading and rotation", [](auto& c) {
+        vexsim::CollisionBox box{{.01, .01, .01}, {0, 0, 0}, 30}; box.rotation_deg = {10, 0, 0}; body(c, "jaw").collision_boxes.push_back(box); });
+      refused("an unknown ratchet back-drive", [](auto& c) { body(c, "flex").ratchet_backdrive = "slips"; });
+      refused("series elasticity on a passive joint", [](auto& c) { body(c, "jaw_mirror").series_stiffness = 5; });
+      refused("series elasticity on a pneumatic joint", [](auto& c) { body(c, "claw").series_stiffness = 5; });
+      refused("negative series elasticity", [](auto& c) { body(c, "jaw").series_stiffness = -1; });
       // A 5.5 W motor has half the torque: a jaw an 11 W motor could hold is refused.
       refused("a 5.5 W joint too weak for its own mass", [](auto& c) {
         auto& jaw = body(c, "jaw"); jaw.mass_kg = 1.5; jaw.com_offset_m = {0, .05, 0}; c.mass_kg = 9; });

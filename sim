@@ -153,6 +153,9 @@ case "$mode" in
     sdk=pros
     if [[ "$mode" == vex-drive ]]; then sdk=vexcode; fi
     python3 tools/build-pros-program.py --sdk "$sdk" "$profile" "$@" --output build/pros/team-program
+    # The driver path loads the same bridge as pros-run; build it here too, or a fresh
+    # checkout has no build/pros/bridge.dylib to load.
+    ./tools/build-auton-plugin.sh build/pros/bridge.dylib src/pros_bridge.cpp
     export VEXSIM_PROS_EXECUTABLE="$(pwd)/build/pros/team-program"
     if [[ -n "$script" ]]; then exec ./build/vex-sim-headless "$profile" driver-plugin build/pros/bridge.dylib "$script"; fi
     exec ./build/vex-sim "$profile" --driver-plugin=build/pros/bridge.dylib

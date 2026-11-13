@@ -2,6 +2,7 @@
 """Original PROS source must command physics and read back virtual sensors."""
 import os
 from pathlib import Path
+import math
 import re
 import subprocess
 import sys
@@ -49,7 +50,9 @@ with tempfile.TemporaryDirectory(prefix='vexsim-pros-') as directory:
 
     # A team routine that never yields must not hang the simulator indefinitely.
     hanging = work / 'hanging.cpp'
-    hanging.write_text('void autonomous() { while (true) {} }\n')
+    # A side-effect-free `while (true) {}` is undefined behaviour that clang turns
+    # into a trap (SIGILL), so the loop must do observable work to really hang.
+    hanging.write_text('void autonomous() { volatile unsigned spin = 0; while (true) spin = spin + 1; }\n')
     hung_program = work / 'hanging-program'
     subprocess.run([sys.executable, str(root / 'tools/build-pros-program.py'),
                     str(profile), str(hanging), '--output', str(hung_program)], check=True)
@@ -57,7 +60,69 @@ with tempfile.TemporaryDirectory(prefix='vexsim-pros-') as directory:
                             capture_output=True, text=True,
                             env={**env, 'VEXSIM_PROS_EXECUTABLE': str(hung_program)}, timeout=5)
     assert failed.returncode != 0, failed.stdout
-    assert 'autonomous plug-in step failed' in failed.stderr, failed.stderr
+    assert 'stopped answering' in failed.stderr, failed.stderr
+
+    # A team program that crashes is reported with its signal, not as a hang.
+    crashing = work / 'crashing.cpp'
+    crashing.write_text('#include <cstdlib>\nvoid autonomous() { std::abort(); }\n')
+    crash_program = work / 'crashing-program'
+    subprocess.run([sys.executable, str(root / 'tools/build-pros-program.py'),
+                    str(profile), str(crashing), '--output', str(crash_program)], check=True)
+    failed = subprocess.run([str(headless), str(profile), 'auton-plugin', str(bridge), '3'],
+                            capture_output=True, text=True,
+                            env={**env, 'VEXSIM_PROS_EXECUTABLE': str(crash_program)}, timeout=10)
+    assert failed.returncode != 0, failed.stdout
+    assert 'team program crashed: signal 6' in failed.stderr, failed.stderr
+
+    # PROS 4 facade pieces LemLib and EZ-Template need (Step 11): MotorGroup, Rotation
+    # sensors on sensors.rotation tracking wheels, IMU status and acceleration, a
+    # static/ asset through a GNU-ld-style ASSET() header, include/<dir>/ quoted
+    # headers for src/<dir>/ sources, and bits/stdc++.h.
+    lem_profile = root / 'tests/profiles/compat/lemlib_example.json'
+    rot = work / 'rotation-repo'
+    (rot / 'src/fixturelib').mkdir(parents=True)
+    (rot / 'include/fixturelib').mkdir(parents=True)
+    (rot / 'static').mkdir()
+    (rot / 'project.pros').write_text('TARGET=V5\n')
+    (rot / 'include/main.h').write_text('#include "api.h"\n')
+    (rot / 'static/path.txt').write_text('0, 0, 100\n1, 2, 100\n')
+    # The guard and GNU ld absolute-symbol form LemLib's asset.hpp uses.
+    (rot / 'include/fixturelib/asset.hpp').write_text(
+        '#pragma once\n#include <cstddef>\n#include <cstdint>\n#ifndef _ASSET_H_\n#define _ASSET_H_\n'
+        'extern "C" { typedef struct __attribute__((__packed__)) _asset { uint8_t* buf; size_t size; } asset; }\n'
+        '#define ASSET(x) extern "C" { extern uint8_t _binary_static_##x##_start[], _binary_static_##x##_size[]; '
+        'static asset x = {_binary_static_##x##_start, (size_t)_binary_static_##x##_size}; }\n#endif\n')
+    (rot / 'include/fixturelib/helper.hpp').write_text('#pragma once\nint fixture_helper();\n')
+    (rot / 'include/fixturelib/inner.hpp').write_text('#pragma once\ninline int inner_value() { return 42; }\n')
+    (rot / 'src/fixturelib/helper.cpp').write_text('#include "inner.hpp"\n#include "fixturelib/helper.hpp"\nint fixture_helper() { return inner_value(); }\n')
+    (rot / 'src/main.cpp').write_text((root / 'tests/fixtures/pros_rotation.cpp').read_text())
+    rot_program = work / 'rotation-program'
+    subprocess.run([sys.executable, str(root / 'tools/build-pros-program.py'), str(lem_profile), str(rot),
+                    '--output', str(rot_program)], check=True)
+    run = subprocess.run([str(headless), str(lem_profile), 'auton-plugin', str(bridge), '10'], check=True,
+                         capture_output=True, text=True, env={**env, 'VEXSIM_PROS_EXECUTABLE': str(rot_program)})
+    print(run.stdout.strip())
+    screen = dict(re.findall(r'^\s+(\d): (.*)$', run.stdout + run.stderr, re.M))
+    assert screen.get('0') == 'asset 20 0', screen  # the 20-byte static/path.txt
+    assert screen.get('1') == 'helper 42', screen
+    assert screen.get('2') == 'status 0 gears 600', screen
+    vertical, horizontal, accel = re.match(r'straight (-?\d+) (-?\d+) accel ([-\d.]+)', screen['3']).groups()
+    # The vertical wheel reads positive forward through the code's reversed port (-11),
+    # by exactly the ground-truth travel at its 2.75 in diameter; the horizontal one
+    # does not roll on a straight drive.
+    assert int(vertical) > 0 and abs(int(horizontal)) < 1500, screen["3"]  # 0.36 in: yaw during the drive
+    assert float(accel) > 0.1, screen['3']
+    turn_v, turn_h, imu_deg = re.match(r'turn (-?\d+) (-?\d+) imu ([-\d.]+)', screen['4']).groups()
+    # Counterclockwise in place: the IMU reads negative (clockwise positive), the wheel
+    # 2.5 in left of centre rolls backward (reads negative after the reversed port), and
+    # the horizontal wheel 5.75 in behind moves right, so its angle_deg 180 reads negative.
+    assert float(imu_deg) < -20 and int(turn_v) < 0 and int(turn_h) < 0, screen['4']
+    # Each wheel's arc is its offset times the turned angle (2.75 in wheels).
+    arc = lambda centideg: abs(centideg) / 36000 * math.pi * 2.75
+    turned = math.radians(abs(float(imu_deg)))
+    assert abs(arc(int(turn_h)) / (5.75 * turned) - 1) < 0.1, (arc(int(turn_h)), 5.75 * turned, screen['4'])
+    assert abs(arc(int(turn_v)) / (2.5 * turned) - 1) < 0.15, (arc(int(turn_v)), 2.5 * turned, screen['4'])
+    print('PASS rotation sensors, MotorGroup, IMU status/accel, static asset, include quote path, bits/stdc++.h')
 
     # Brake modes act at zero command through simulated motor physics: coast
     # keeps rolling, brake shorts the windings, and hold servoes the encoder

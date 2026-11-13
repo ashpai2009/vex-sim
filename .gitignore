@@ -22,3 +22,6 @@ __pycache__/
 
 # Robot Studio keeps each team's imported CAD, code and profile on their Mac.
 /robots/local/
+
+# Claude creates temporary nested Git worktrees here.
+/.claude/

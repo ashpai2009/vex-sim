@@ -38,9 +38,9 @@
       "friction": 0.65,
       "confirmed": false,
       "geometry_source": "CupSpecs.png: hollow ends, overall 164.5 mm, rim diameter 80.2 mm, waist diameter 59 mm",
-      "rolling_friction": 0.03,
+      "rolling_friction": 0.005,
       "torsional_friction": 0.01,
-      "_friction_note": "Provisional broad-side rolling friction 0.03 m: a 2 m/s transverse hit rolls a horizontal Cup about 0.34 m, while the full field still settles. Cup shell/web dimensions, mass and material friction need real drop/roll/nesting measurements."
+      "_friction_note": "Provisional rolling friction 0.005 m, the largest the simulator accepts for a Cup (Step 8, docs/PIECE_TRIALS.md): a standing Cup pivots on the same rims it rolls on, and MuJoCo's rolling friction is a static torque there, so 0.03 m (the earlier value) let a Cup rest leaning anywhere from 5 to 43 deg. Rolling decay of a lying Cup is set mostly by its eight-sided collision rim, not by this value. Fit against real tilt, roll and drop measurements."
     }
   },
   "pieces": [

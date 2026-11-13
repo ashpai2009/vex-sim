@@ -74,6 +74,16 @@ void Field::validate() const {
         throw std::runtime_error("piece torsional and rolling friction must be in [0, 1] m: " + type.name);
     if (!std::isfinite(type.com_fraction) || type.com_fraction <= 0 || type.com_fraction >= 1)
       throw std::runtime_error("piece com_fraction must be in (0, 1): " + type.name);
+    // A standing piece pivots on its ends: a Cup on its rims (the same geoms it
+    // rolls on lying down), a Pin on its narrow tips. MuJoCo's rolling friction is a
+    // static torque limit there, so it can hold the piece leaning within about
+    // value / sqrt(r^2 + h^2) radians of its balance angle: 0.005 m allows 3.1 deg for
+    // a Cup and 3.4 deg for a Pin. 0.03 m let a Cup rest anywhere from 5 to 43 deg
+    // (docs/PIECE_TRIALS.md). A real foam contact patch is a few millimetres wide.
+    if (type.shape == "override_cup" && type.rolling_friction > max_end_rolling_friction_m)
+      throw std::runtime_error("override_cup rolling_friction above 0.005 m lets a standing Cup rest leaning on its rim: " + type.name);
+    if (type.shape == "override_pin" && type.tip_rolling_friction > max_end_rolling_friction_m)
+      throw std::runtime_error("override_pin tip_rolling_friction above 0.005 m lets a standing Pin rest leaning on its tip: " + type.name);
     colour(type.rgba);
   }
   for (const auto& piece : pieces) {
@@ -250,6 +260,7 @@ Field override_skills_field(Field field) {
     if(!placed_pin)pieces.push_back(std::move(piece));
   }
   field.pieces=std::move(pieces);
+  field.skills_rules=true;
   return field;
 }
 void add_override_preloads(Field& field) {
@@ -343,14 +354,23 @@ std::string field_mjcf(const Field& field) {
   }
   for (const auto& t : field.toggles) {
     if(t.rotary){
-      const double yaw=std::atan2(t.axis[1],t.axis[0]);
+      // Official setup (Override manual v2.1 Appendix A side view and scoring-object
+      // field view, docs/RULES_CHECK.md): every Toggle starts seated, its red face upright
+      // against the wall-side mounts, yellow facing up into the field and blue down into
+      // it. The bar mesh's colours run blue, yellow, red counter-clockwise about +x, so
+      // the mount's local +y must point into the field (on two walls the axis alone left
+      // it pointing out, mirroring the colour order), and the bar starts turned -90
+      // degrees; start_angle_deg is a further offset from that seated pose.
+      double yaw=std::atan2(t.axis[1],t.axis[0]);
+      if(-std::sin(yaw)*t.position_m[0]+std::cos(yaw)*t.position_m[1]>0)yaw+=pi;
       x<<"<body name='"<<t.name<<"_mount' pos='"<<t.position_m[0]<<' '<<t.position_m[1]<<' '<<t.position_m[2]
        <<"' euler='0 0 "<<yaw<<"'>";
+      const double seated=-pi/2+t.start_angle_deg*pi/180;
       // The bearing blocks carry bit 128, which no bar geom answers, so the bar's
       // blades turn through their own mounts instead of hammering them once per
       // revolution. They still stop the robot (bit 4) and game pieces (bit 16).
       for(int side:{-1,1})x<<"<geom type='box' pos='"<<side*.300<<" 0 -.022' size='.019 .015 .032' rgba='.08 .085 .09 1' mass='0' contype='128' conaffinity='31'/>";
-      x<<"<body name='"<<t.name<<"' sleep='never'><joint name='"<<t.name<<"_hinge' type='hinge' axis='1 0 0' damping='"<<t.damping_nm_s<<"'/>"
+      x<<"<body name='"<<t.name<<"' euler='"<<seated<<" 0 0' sleep='never'><joint name='"<<t.name<<"_hinge' type='hinge' axis='1 0 0' damping='"<<t.damping_nm_s<<"'/>"
        <<"<inertial pos='0 0 0' mass='"<<t.mass_kg<<"' diaginertia='.0003 .022 .022'/>"<<override_toggle(t)<<"</body></body>";continue;
     }
     const double start = t.start_angle_deg * pi / 180;

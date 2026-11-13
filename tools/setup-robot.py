@@ -51,6 +51,10 @@ TEMPLATE = {
                        'driving a 72T wheel gear is 2.0.',
         'motors': None,
         '_motors_note': 'Leave null to count the drivetrain motors in your program.',
+        'wheels': None,
+        '_wheels_note': 'X-drive only: which motor variable drives each corner, '
+                        '{"front_left": .., "front_right": .., "rear_left": .., "rear_right": ..}. '
+                        'Left null, ports are given to wheels in numeric order and marked provisional.',
     },
     '_frame': 'Which way the robot faces in its own CAD. Nobody can derive this; look '
               'at the assembly and say. Only used with --bodies.',
@@ -58,7 +62,9 @@ TEMPLATE = {
     '_bodies_form': [
         'With --bodies the mechanisms below are keyed by the body names in your',
         'map-bodies.py manifest, and each one takes:',
-        '  motor     the variable name from your program that drives it',
+        '  motor     the variable name from your program that drives it, or a list',
+        '            of names when several motors drive it: ["arm_left", "arm_right"].',
+        '            Every motor no mechanism lists is taken as a drive motor.',
         '  mass_kg   weighed; null splits the robot total by bounding-box volume',
         '  buttons   {"up": "r1", "down": "r2"}; null takes the program\'s bindings',
         '  keys      {"up": "I", "down": "K"} for keyboard practice, optional',
@@ -120,11 +126,94 @@ TEMPLATE = {
 }
 
 
+def unnamed_motor_problem(name):
+    return (f'{name} is driven but the form does not say which motor drives it; a variable name '
+            f'in your program is a hint, not a mechanism. Set mechanisms.{name}.motor to its name, '
+            'or a list of names when several motors drive it (setup-robot.py --template --bodies '
+            'lists the motors your program declares)')
+
+
+def bodies_template(manifest, controls=None):
+    """The setup form for a robot described by a map-bodies.py manifest.
+
+    One mechanism entry per body that moves, keyed by the body's own name and saying
+    what the manifest already states about it (joint, command, travel, motor count),
+    so nobody has to translate the generic lift/intake/claw form into body names.
+    Fields only the team can answer stay null: which motor drives a body is a
+    judgement (a variable name is a hint, not a mechanism), and a weight is a
+    measurement. Bodies that need no motor (passive or linked joints) ask only for a
+    weight; a piston asks for its solenoid. Nothing here is filled in from a guess."""
+    form = {k: v for k, v in TEMPLATE.items()
+            if k not in ('_bodies_form', '_mechanisms', 'mechanisms', '_roles', 'roles')}
+    form['_bodies_form'] = [
+        'Mechanisms are keyed by the body names in your map-bodies.py manifest. Each driven',
+        'body takes:',
+        '  motor     the variable name from your program that drives it, or a list of',
+        '            names when several motors drive it: ["arm_left", "arm_right"].',
+        '            Every motor no mechanism lists is taken as a drive motor.',
+        '  mass_kg   weighed; null splits the robot total by bounding-box volume',
+        '  buttons   {"up": "r1", "down": "r2"}; null takes the program\'s bindings',
+        '  keys      {"up": "I", "down": "K"} for keyboard practice, optional',
+        '  presets   [{"buttons": ["r1","r2"], "target": 90}] -- a chord that asks for a',
+        '            pose and keeps it, rather than a jog that stops when you let go',
+        'A piston body takes `piston` (the solenoid\'s name in your program) instead of',
+        'a motor. Entries starting with "_" are notes and are ignored.',
+    ]
+    mechanisms = {}
+    for body in manifest.get('bodies', []):
+        if body.get('name') == 'chassis' or body.get('joint') in ('fixed', 'builtin'):
+            continue
+        units = 'm' if body.get('joint') == 'slide' else 'deg'
+        travel = (f'{body["min"]:g} .. {body["max"]:g} {units}'
+                  if body.get('min') is not None and body.get('max') is not None else 'not measured yet')
+        about = f'{body["joint"]}, travel {travel}'
+        if body.get('actuator') == 'pneumatic':
+            mechanisms[body['name']] = {'_body': f'piston: {about}, command "{body.get("command")}"',
+                                        'piston': None, 'mass_kg': None, 'buttons': None}
+        elif body.get('command'):
+            count = body.get('motors')
+            entry = {'_body': f'{about}, driven as "{body["command"]}"'
+                              + (f', {count} motor(s) in assignments.json' if count else ''),
+                     'motor': None, 'mass_kg': None, 'buttons': None}
+            if isinstance(count, int) and count > 1:
+                entry['_motor_note'] = f'{count} motors drive it: list every one, e.g. ["a", "b"]'
+            mechanisms[body['name']] = entry
+        else:
+            linked = f', follows {body["linked_to"]}' if body.get('linked_to') else ', passive'
+            mechanisms[body['name']] = {'_body': f'{about}{linked}: no motor to name', 'mass_kg': None}
+    form['_mechanisms'] = ('One entry per moving body in the manifest. motor null is refused for a '
+                           'driven body: only you know which motor drives it.')
+    form['mechanisms'] = mechanisms
+    if controls:
+        # What the program declares, so the names can be copied exactly. A listing,
+        # not an assignment: the form still has every motor field null.
+        listing = []
+        for motor in controls.get('motors', []):
+            ports = ','.join(str(port) for port in motor.get('ports', []))
+            buttons = sorted({b['button'].upper() for b in controls.get('bindings', [])
+                              if b.get('motor') == motor['name']})
+            listing.append(f'{motor["name"]}: port {ports}, {motor.get("cartridge") or "cartridge not stated"}'
+                           + (f', moved by {"/".join(buttons)}' if buttons else '')
+                           + (f', {motor["drive_side"]} drive side' if motor.get('drive_side') in ('left', 'right') else ''))
+        form['_program_motors'] = listing
+        pistons = [f'{piston["name"]}: port {piston.get("port")}, '
+                   + ('/'.join(f'{b["button"].upper()} {b["action"]}' for b in controls.get('piston_bindings', [])
+                               if b.get('piston') == piston['name']) or 'no button found')
+                   for piston in controls.get('pistons', [])]
+        if pistons:
+            form['_program_pistons'] = pistons
+    return form
+
+
 class Build:
     def __init__(self):
         self.provisional = []
         self.problems = []
         self.notes = []
+        # Checked and look wrong, but do not stop a profile being built.
+        self.warnings = []
+        # Questions neither the CAD nor the program can answer; a person must.
+        self.unknown = []
 
     def need(self, value, default, name):
         """Use the measured value, or fall back and record that it is not measured."""
@@ -220,7 +309,7 @@ def bindings_to_roles(controls, mechanism_motors):
         motor = binding['motor']
         role = None
         for mechanism, name in mechanism_motors.items():
-            if name != motor:
+            if motor not in ([name] if isinstance(name, str) else name):
                 continue
             if mechanism == 'lift':
                 role = 'lift_up' if binding['direction'] > 0 else 'lift_down'
@@ -250,10 +339,15 @@ def build(answers, proposal, controls, build_state, manifest=None, meshes_dir=No
         b.provisional += ['motors.port', 'motors.cartridge_rpm']
     drivetrain = answers.get('drivetrain') or {}
     mechanisms_in = answers.get('mechanisms') or {}
+    # A mechanism may name one motor or several. Each entry is checked and normalised
+    # to a list once, here, so the drivetrain pool is "whatever no mechanism claimed"
+    # either way and a malformed entry is refused by name rather than half-used.
+    for name, spec in mechanisms_in.items():
+        if isinstance(spec, dict) and spec.get('motor') is not None:
+            names = motor_list(spec['motor'], name, b)
+            spec['motor'] = names[0] if len(names) == 1 else names
     mechanism_motors = {name: (spec or {}).get('motor')
                         for name, spec in mechanisms_in.items() if (spec or {}).get('motor')}
-    # A mechanism may name one motor or several; flatten once so the drivetrain pool
-    # is "whatever no mechanism claimed" either way.
     mechanism_motor_names = set()
     for named in mechanism_motors.values():
         mechanism_motor_names.update([named] if isinstance(named, str) else named)
@@ -268,6 +362,7 @@ def build(answers, proposal, controls, build_state, manifest=None, meshes_dir=No
         return None
     if not answers.get('width_m'):
         b.notes.append('width and length taken from the CAD envelope, not a sizing box')
+    import_checks(proposal, controls, b)
     # Height is the drive base, not the whole robot. The CAD envelope's height includes
     # the lift tower and the claw at whatever pose they were exported in, and using it
     # as the chassis collision box makes the robot drag its belly on the tiles: a
@@ -296,6 +391,14 @@ def build(answers, proposal, controls, build_state, manifest=None, meshes_dir=No
 
     centres = dt_proposal.get('centres_m') or []
     axles = dt_proposal.get('axles') or []
+    if not dt_proposal.get('wheels_robot') and any(axle is None for axle in axles):
+        b.problems.append(f'the CAD proposal could not establish the axle of wheel(s) '
+                          f'{dt_proposal.get("axles_unresolved") or "?"}. Established: where each wheel is '
+                          'and its size. Not established: which way it rolls. Next: re-export so each '
+                          'wheel is one part with its own geometry and run propose-mechanisms.py again, '
+                          'or check the wheels in the CAD and state drivetrain.axles in proposal.json '
+                          '(one unit vector per wheel, CAD axes); propose-mechanisms.py says why each failed')
+        return None
     if dt_proposal.get('wheels_robot'):
         # An importer that already knows the robot's frame (mates-to-bodies.py) states
         # each wheel in it, in the engine's order, with any chain between wheels.
@@ -326,6 +429,14 @@ def build(answers, proposal, controls, build_state, manifest=None, meshes_dir=No
                           'check the assembly is centred on its own origin')
         return None
 
+    # A driven body with no motor named is the root cause of the drivetrain refusals
+    # that follow (its motors land in the drive pool), so it is said first, by name.
+    for body in (manifest or {}).get('bodies', []):
+        if (body.get('command') and body.get('actuator') != 'pneumatic'
+                and body.get('joint') not in ('fixed', 'builtin')
+                and not (mechanisms_in.get(body['name']) or {}).get('motor')):
+            b.problems.append(unnamed_motor_problem(body['name']))
+
     # --- drivetrain motor and cartridge, from the program where possible --------
     drive_pool = drive_motors_from(controls, mechanism_motor_names)
     cartridge = drivetrain.get('cartridge')
@@ -335,8 +446,11 @@ def build(answers, proposal, controls, build_state, manifest=None, meshes_dir=No
             cartridge = stated.pop()
             b.notes.append(f'drivetrain cartridge {cartridge} read from your program')
         elif len(stated) > 1:
-            b.problems.append(f'drivetrain motors state different cartridges {sorted(stated)}; '
-                              'set drivetrain.cartridge')
+            listed = ', '.join(f'{m["name"]} ({m["cartridge"]})' for m in drive_pool)
+            b.problems.append(f'drivetrain motors state different cartridges {sorted(stated)}: {listed}. '
+                              'Every motor no mechanism lists is taken as a drive motor')
+            for problem in stray_mechanism_motors(drive_pool, controls, mechanism_motors):
+                b.problems.append(problem)
     if cartridge not in CARTRIDGE_RPM:
         b.problems.append('drivetrain cartridge unknown: set drivetrain.cartridge to red, '
                           'green or blue')
@@ -554,8 +668,9 @@ def build(answers, proposal, controls, build_state, manifest=None, meshes_dir=No
     }
     if drive_ports:
         profile['_ports'] = {'drivetrain': drive_ports,
-                             **{name: next((m['ports'] for m in (controls or {}).get('motors', [])
-                                            if m['name'] == motor), None)
+                             **{name: [p for m in (controls or {}).get('motors', [])
+                                       if m['name'] in ([motor] if isinstance(motor, str) else motor)
+                                       for p in m['ports']] or None
                                 for name, motor in mechanism_motors.items()}}
     profile['provisional'] = compact_provisional(b.provisional, b)
     profile['_setup'] = {'tool': VERSION,
@@ -623,6 +738,118 @@ def port_reversed(motor, port):
     return port < 0 or port in (motor.get('reversed_ports') or []) or bool(motor.get('reversed'))
 
 
+SG1_LIMIT_M = 18 * .0254   # V5RC SG1: a Robot starts within 18 x 18 x 18 in
+
+
+def import_checks(proposal, controls, b):
+    """Warnings about the robot as imported, kept apart from what cannot be known."""
+    envelope = (proposal or {}).get('envelope_m')
+    if envelope:
+        over = [f'{label} {size * 1000:.0f} mm' for label, size in zip(('x', 'y', 'z'), envelope)
+                if size > SG1_LIMIT_M + .0005]
+        if over:
+            b.warnings.append('the CAD envelope ' + ' x '.join(f'{v * 1000:.0f}' for v in envelope)
+                              + f' mm (CAD x, y, z) exceeds the 18 in (457 mm) starting size of SG1 in '
+                              + ', '.join(over) + '. Established: the parts as exported span that much. '
+                              'Not established: whether that is the starting pose (an arm exported raised '
+                              'or a mechanism folded out adds to it). Next: measure the robot in its '
+                              'starting configuration; over 18 in it cannot start a match. The simulator '
+                              'does not enforce SG1, and a long robot may start against a wall')
+        b.unknown.append('whether the CAD is in the starting configuration: the envelope covers every '
+                         'part as exported, and a folded or expanded mechanism changes it')
+    else:
+        b.unknown.append('the robot\'s size: no CAD envelope, so SG1 (18 in start) was not checked')
+    cad = (proposal or {}).get('motors')
+    if cad is None or controls is None:
+        b.unknown.append('whether every motor in the program is drawn in the CAD (needs both the '
+                         'CAD proposal and the program)')
+        return
+    cad_by = {}
+    unstated = 0
+    for motor in cad:
+        rpm = motor.get('free_rpm')
+        if rpm is None:
+            unstated += 1
+        else:
+            cad_by[rpm] = cad_by.get(rpm, 0) + 1
+    code_by, code_names = {}, {}
+    for motor in controls.get('motors', []):
+        rpm = CARTRIDGE_RPM.get(motor.get('cartridge'))
+        code_by[rpm] = code_by.get(rpm, 0) + len(motor.get('ports') or [])
+        code_names.setdefault(rpm, []).append(motor['name'])
+    declared = sum(code_by.values())
+    if declared > len(cad):
+        b.warnings.append(f'your program declares {declared} motor port(s) but the CAD draws '
+                          f'{len(cad)} V5 motor(s); a declared motor is missing from the CAD. '
+                          'Not established: which one (see "cannot establish" below). Next: add the '
+                          'missing motor to the CAD, or confirm the extra declaration is not on the '
+                          'robot; its mass and position are not in the model until it is drawn')
+    for rpm, count in sorted(code_by.items(), key=lambda kv: kv[0] or 0):
+        if rpm is None:
+            continue
+        drawn = cad_by.get(rpm, 0)
+        if count > drawn + unstated:
+            names = ', '.join(code_names[rpm])
+            b.warnings.append(f'{count - drawn} {rpm} rpm motor(s) in your program have no {rpm} rpm '
+                              f'motor in the CAD (program: {names}; CAD: {drawn}). Next: check those '
+                              'motors are drawn, and that the CAD part names state their cartridges')
+            b.unknown.append(f'which of {names} is the one not drawn: the CAD names a motor\'s '
+                             'cartridge, not which variable drives it')
+    if unstated:
+        b.unknown.append(f'the cartridge of {unstated} CAD motor(s) whose part name does not state it')
+    if declared < len(cad):
+        b.warnings.append(f'the CAD draws {len(cad)} V5 motor(s) but your program declares {declared} '
+                          'port(s); a drawn motor is driven by nothing in the program. Next: find the '
+                          'file that declares it, or confirm the motor is unused; an undeclared motor '
+                          'is mass in the model and moves nothing')
+
+
+def stray_mechanism_motors(drive_pool, controls, claimed=None):
+    """Motors left for the drivetrain that look like mechanism motors nobody listed:
+    the program moves them with buttons and puts them on no drive side. `claimed`
+    maps each mechanism to its listed motor(s), to name the likely owner."""
+    problems = []
+    for motor in drive_pool:
+        bound = bindings_for(controls, motor['name']) if controls else []
+        if motor.get('drive_side') or not bound:
+            continue
+        buttons = {binding['button'] for binding in bound}
+        shown = '/'.join(sorted(b.upper() for b in buttons))
+        owners = []
+        for mechanism, named in (claimed or {}).items():
+            names = [named] if isinstance(named, str) else list(named or [])
+            if any(buttons & {binding['button'] for binding in bindings_for(controls, n)} for n in names):
+                owners.append((mechanism, names))
+        if len(owners) == 1:
+            mechanism, names = owners[0]
+            listed = ', '.join(f'"{n}"' for n in names + [motor['name']])
+            problems.append(f'motor "{motor["name"]}" is left over for the drivetrain, but your program '
+                            f'moves it with {shown}, like {mechanism}\'s motor. If both drive {mechanism}, '
+                            f'list them together: mechanisms.{mechanism}.motor = [{listed}]')
+        else:
+            problems.append(f'motor "{motor["name"]}" is left over for the drivetrain, but your program '
+                            f'moves it with {shown} and puts it on no drive side. If it drives a '
+                            'mechanism, list it with that mechanism\'s other motors, e.g. '
+                            f'"motor": ["<its other motor>", "{motor["name"]}"]')
+    return problems
+
+
+def motor_list(named, mechanism, b):
+    """A mechanism's motor: one variable name, or a list of them for a mechanism several
+    motors drive together (two arm motors, a MotorGroup written as separate motors)."""
+    if named is None:
+        return []
+    if isinstance(named, str):
+        return [named] if named.strip() else []
+    if not isinstance(named, list) or not all(isinstance(n, str) and n.strip() for n in named):
+        b.problems.append(f'mechanisms.{mechanism}.motor must be a variable name or a list of names, '
+                          f'not {named!r}')
+        return []
+    if len(set(named)) != len(named):
+        b.problems.append(f'mechanisms.{mechanism}.motor lists a motor twice: {named}')
+    return list(dict.fromkeys(named))
+
+
 def motor_named(controls, name):
     for motor in (controls or {}).get('motors', []):
         if motor['name'] == name:
@@ -671,6 +898,85 @@ def fitted_boxes(boxes, limit, grid_m=.06):
     return boxes
 
 
+def triangle_samples(triangles, spacing_m):
+    """Points covering every triangle (n x 3 x 3, metres) no farther apart than spacing_m."""
+    import numpy as np
+    triangles = np.asarray(triangles, dtype=float).reshape(-1, 3, 3)
+    longest = np.max(np.linalg.norm(triangles - np.roll(triangles, 1, axis=1), axis=2), axis=1)
+    steps = np.maximum(1, np.ceil(longest / spacing_m)).astype(int)
+    points = []
+    for n in np.unique(steps):
+        group = triangles[steps == n]
+        i, j = np.meshgrid(np.arange(n + 1), np.arange(n + 1), indexing='ij')
+        keep = i + j <= n
+        a, b = i[keep] / n, j[keep] / n
+        weights = np.stack([1 - a - b, a, b], axis=1)           # k x 3
+        points.append(np.einsum('kv,tvc->tkc', weights, group).reshape(-1, 3))
+    return np.concatenate(points) if points else np.zeros((0, 3))
+
+
+def surface_fitted_boxes(points_m, limit, cell_m=.005):
+    """At most `limit` axis-aligned boxes covering a sampled CAD surface.
+
+    `fitted_boxes` works from part bounding boxes, which for an angled plate or a
+    V-shaped claw arm fill the open space between the arms. Here the surface itself
+    is voxelised (cell_m), runs of cells are joined along x, and the pair whose
+    union adds the least empty volume is merged until `limit` boxes remain, so an
+    opening the CAD leaves free stays free unless the budget forces it shut."""
+    import numpy as np
+    points = np.asarray(points_m, dtype=float).reshape(-1, 3)
+    if not len(points):
+        return []
+    cells = np.unique(np.floor(points / cell_m).astype(int), axis=0)
+    lows, highs = [], []
+    order = np.lexsort((cells[:, 0], cells[:, 1], cells[:, 2]))
+    run = None
+    for c in cells[order]:
+        if run is not None and c[1] == run[1][1] and c[2] == run[1][2] and c[0] == run[1][0] + 1:
+            run = (run[0], c)
+            continue
+        if run is not None:
+            lows.append(run[0]); highs.append(run[1] + 1)
+        run = (c, c)
+    lows.append(run[0]); highs.append(run[1] + 1)
+    low = np.array(lows, dtype=float) * cell_m
+    high = np.array(highs, dtype=float) * cell_m
+    filled = np.prod(high - low, axis=1)        # occupied volume each box stands for
+    while len(low) > limit:
+        ul = np.minimum(low[:, None, :], low[None, :, :])
+        uh = np.maximum(high[:, None, :], high[None, :, :])
+        cost = np.prod(uh - ul, axis=2) - filled[:, None] - filled[None, :]
+        np.fill_diagonal(cost, np.inf)
+        i, k = np.unravel_index(np.argmin(cost), cost.shape)
+        keep = np.ones(len(low), dtype=bool); keep[[i, k]] = False
+        merged_low, merged_high = np.minimum(low[i], low[k]), np.maximum(high[i], high[k])
+        merged_fill = filled[i] + filled[k]
+        low = np.vstack([low[keep], merged_low]); high = np.vstack([high[keep], merged_high])
+        filled = np.append(filled[keep], merged_fill)
+    return [(list(map(float, a)), list(map(float, b))) for a, b in zip(low, high)]
+
+
+def surface_fitted_proxies(points_m, limit, cell_m=.005, frame=None):
+    """Profile `collision_boxes` entries for a sampled surface, fitted in `frame`.
+
+    `frame` is a 3x3 rotation whose rows are the fitting axes in body coordinates
+    (for example a tilted claw's own plate directions). The boxes are axis-aligned
+    in that frame and carry `rotation_deg` back to the body frame, so an angled arm
+    is covered by boxes along its edges instead of a staircase across it."""
+    import numpy as np
+    R = np.eye(3) if frame is None else np.asarray(frame, dtype=float)
+    local = np.asarray(points_m, dtype=float).reshape(-1, 3) @ R.T
+    proxies = []
+    rotation = None if frame is None else [round(v, 6) for v in euler_xyz(R.T.tolist())]
+    for lo, hi in surface_fitted_boxes(local, limit, cell_m=cell_m):
+        centre = R.T @ ((np.array(lo) + np.array(hi)) / 2)
+        entry = {'size_m': round3([max(hi[a] - lo[a], .004) for a in range(3)]), 'position_m': round3(list(centre))}
+        if rotation is not None and any(abs(v) > 1e-9 for v in rotation):
+            entry['rotation_deg'] = rotation
+        proxies.append(entry)
+    return proxies
+
+
 def euler_xyz(matrix):
     """MuJoCo's default intrinsic x-y-z Euler angles, in degrees, of a rotation matrix."""
     sy = max(-1., min(1., matrix[0][2]))
@@ -684,6 +990,33 @@ def euler_xyz(matrix):
 
 
 
+X_DRIVE_WHEELS = ('front_left', 'front_right', 'rear_left', 'rear_right')
+
+
+def wheel_form(drive_pool, wheels, b):
+    """The setup form's `drivetrain.wheels` -- which program motor drives which
+    corner of an X-drive -- applied to the drive motors, so the wiring can be stated
+    in the form a team edits instead of in controls.json. A variable name such as
+    FrontLeft is a hint and is never read as a position."""
+    if not wheels:
+        return drive_pool
+    if not isinstance(wheels, dict) or set(wheels) != set(X_DRIVE_WHEELS):
+        b.problems.append('drivetrain.wheels must name the motor at each of '
+                          + ', '.join(X_DRIVE_WHEELS))
+        return drive_pool
+    names = {motor['name']: motor for motor in drive_pool}
+    position_of = {}
+    for position, name in wheels.items():
+        if name not in names:
+            b.problems.append(f'drivetrain.wheels.{position}: "{name}" is not one of the drive motors '
+                              f'({", ".join(names) or "none"})')
+        elif name in position_of:
+            b.problems.append(f'drivetrain.wheels: "{name}" is named at both {position_of[name]} and {position}')
+        else:
+            position_of[name] = position
+    return [dict(motor, wheel=position_of.get(motor['name'], motor.get('wheel'))) for motor in drive_pool]
+
+
 def x_drive_port_order(drive_pool, report):
     """Keep explicit wheel-to-port wiring instead of silently sorting port numbers."""
     roles = {'front_left': 0, 'front_right': 1, 'rear_left': 2,
@@ -692,8 +1025,10 @@ def x_drive_port_order(drive_pool, report):
     ports = [port for motor in drive_pool for port in motor['ports']]
     if not explicit:
         report.provisional.append('drivetrain.port_to_wheel')
-        report.notes.append('X-drive ports were assigned to wheels in numeric order; '
-                            "state each motor's wheel in controls.json to verify wiring")
+        report.notes.append('X-drive ports were assigned to wheels in numeric order, which is a '
+                            'guess: a program whose front-left motor is not its lowest port drives '
+                            'the wrong corners. Name each corner\'s motor in setup.json '
+                            'drivetrain.wheels (front_left, front_right, rear_left, rear_right)')
         return list(enumerate(sorted(ports)[:4]))
     if len(explicit) != len(drive_pool):
         report.problems.append('some X-drive motors name a wheel and others do not; '
@@ -741,6 +1076,7 @@ def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm, w
 
     bodies, motors, actions = [], [], []
     used_names = set()
+    motor_owner = {}
     for body in manifest['bodies']:
         name = body['name']
         pivot_robot = to_robot(matrix, [body.get('pivot_m', [0, 0, 0])[a] - origin[a] for a in range(3)])
@@ -816,10 +1152,11 @@ def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm, w
         # It is the right order of magnitude and it is not this robot's measurement,
         # so every joint that leans on it says so at every run rather than letting one
         # guessed constant stand for all hardware.
-        if body.get('command') and not body.get('reflected_inertia'):
+        if body.get('command') and not body.get('reflected_inertia') and body.get('actuator') != 'pneumatic':
             b.provisional.append(f'bodies.{name}.reflected_inertia')
         for key in ('command', 'cartridge_rpm', 'efficiency', 'damping', 'hold',
-                    'output_per_motor_rev', 'linked_to', 'link_ratio', 'actuator', 'pneumatic_force'):
+                    'output_per_motor_rev', 'linked_to', 'link_ratio', 'actuator', 'pneumatic_force',
+                    'continuous'):
             if body.get(key) is not None:
                 entry[key] = body[key]
         if entry.get('actuator') == 'pneumatic':
@@ -830,6 +1167,18 @@ def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm, w
                 b.provisional.append(f'bodies.{name}.pneumatic_force')
             piston = form.get('piston')
             fired = [p for p in (controls or {}).get('piston_bindings', []) if p['piston'] == piston]
+            declared = next((p for p in (controls or {}).get('pistons', []) if p['name'] == piston), None)
+            if piston and declared is None:
+                b.problems.append(f'{name}: your program declares no piston called "{piston}"')
+            elif declared and str(declared.get('port', '')).upper() in tuple('ABCDEFGH'):
+                # Team code's digital_out on this port then fires this body. Which way
+                # the valve is plumbed is not in the CAD or the code: set(true) is taken
+                # to extend the cylinder towards the joint's maximum, and said to be a guess.
+                entry['adi_port'] = str(declared['port']).upper()
+                b.provisional.append(f'bodies.{name}.adi_polarity')
+                b.notes.append(f'{name}: team code fires it through 3-wire port {entry["adi_port"]} '
+                               f'("{piston}"); set(true) is taken to extend it towards {body["max"]:g}, which '
+                               'depends on how the valve is plumbed: check it on the robot')
             buttons = form.get('buttons') or {}
             if buttons.get('toggle'):
                 actions.append({'action': entry['command'], 'buttons': [buttons['toggle']], 'toggle': True})
@@ -854,10 +1203,15 @@ def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm, w
             # MotorGroup of two, or two separately named motors that happen to move
             # together, so the form takes a name or a list of names.
             named = form.get('motor')
-            motor_names = [named] if isinstance(named, str) else list(named or [])
+            motor_names = motor_list(named, name, b)
             if not motor_names:
-                b.problems.append(f'{name} is driven but the form does not say which motor drives '
-                                  'it; a variable name in your program is a hint, not a mechanism')
+                b.problems.append(unnamed_motor_problem(name))
+            for motor_name in motor_names:
+                other = motor_owner.get(motor_name)
+                if other and other != name:
+                    b.problems.append(f'motor "{motor_name}" is listed under both {other} and {name}; '
+                                      'one motor drives one mechanism')
+                motor_owner[motor_name] = name
             wired = []
             cartridges = set()
             for motor_name in motor_names:
@@ -883,6 +1237,14 @@ def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm, w
                                   f'{sorted(cartridges)}; geared together they would fight')
             elif cartridges:
                 entry['cartridge_rpm'] = CARTRIDGE_RPM[next(iter(cartridges))]
+            stated = body.get('motors')
+            if wired and isinstance(stated, int) and stated != len(wired):
+                listed = ', '.join(f'"{m}"' for m in motor_names)
+                b.problems.append(f'{name}: the assignment file says {stated} motor(s) drive it, but '
+                                  f'the form names {listed}, which is {len(wired)} port(s). For a '
+                                  'mechanism with several motors list every one, e.g. '
+                                  f'"motor": ["{name}_left", "{name}_right"]; any motor left out '
+                                  'would otherwise be counted as a drive motor')
             if wired:
                 entry['motors'] = len(wired)
                 for wire, port, reverse in wired:
@@ -949,9 +1311,18 @@ def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm, w
     # are four whose cartridge is not the one the rest of the profile was built
     # around: the free speed, the stall torque and the motor law all follow from it.
     drive_cartridges = {motor.get('cartridge') for motor in drive_pool}
+    # A motor the program moves with buttons and that has no drive side is almost
+    # always a mechanism motor nobody listed: name it, rather than leave a team to
+    # work out why the drivetrain suddenly has the wrong cartridge.
+    claimed_by = {body['name']: (forms.get(body['name']) or {}).get('motor') for body in manifest['bodies']
+                  if (forms.get(body['name']) or {}).get('motor')}
+    for problem in stray_mechanism_motors(drive_pool, controls, claimed_by):
+        if problem not in b.problems:
+            b.problems.append(problem)
     if len(drive_cartridges) > 1:
+        listed = ', '.join(f'{motor["name"]} ({motor.get("cartridge")})' for motor in drive_pool)
         b.problems.append(f'the motors left for the drivetrain state different cartridges '
-                          f'{sorted(c for c in drive_cartridges if c)}; four wheels geared '
+                          f'{sorted(c for c in drive_cartridges if c)}: {listed}; four wheels geared '
                           'together cannot run at two speeds')
     stated = next(iter(drive_cartridges), None) if len(drive_cartridges) == 1 else None
     if stated and CARTRIDGE_RPM[stated] != free_rpm:
@@ -1014,6 +1385,7 @@ def build_imported(answers, manifest, controls, proposal, b, wheels, free_rpm, w
             b.problems.append(f'drive motor(s) {unsided} are on neither side; set drivetrain.left_motors '
                               'and right_motors in the setup form')
     else:
+        drive_pool = wheel_form(drive_pool, (answers.get('drivetrain') or {}).get('wheels'), b)
         for index, port in x_drive_port_order(drive_pool, b):
             source = port_motor.get(port, {})
             motors.append({'name': f'drive{index}', 'assignment': f'wheel{index}', 'port': abs(port),
@@ -1092,8 +1464,12 @@ def main():
     if args.template:
         if args.template.exists():
             raise SystemExit(f'{args.template} exists; choose a new filename')
-        args.template.write_text(json.dumps(TEMPLATE, indent=2) + '\n')
-        print(f'blank setup form written to {args.template}')
+        manifest = load(args.bodies) if args.bodies else None
+        form = bodies_template(manifest, load(args.controls)) if manifest else TEMPLATE
+        args.template.write_text(json.dumps(form, indent=2) + '\n')
+        print(f'blank setup form written to {args.template}'
+              + (f', with {len(form["mechanisms"])} mechanism(s) keyed by the body names in {args.bodies}'
+                 if manifest else ''))
         print('Fill in mass_kg, the drivetrain ratio, and each mechanism\'s travel and angles.')
         return 0
     if not args.answers:
@@ -1110,9 +1486,18 @@ def main():
     if profile is not None and profile['provisional']:
         print('  provisional (printed by the simulator at every run): '
               + ' '.join(profile['provisional']))
+        print(f'    {len(profile["provisional"])} value(s) above are guesses, shares or readings from CAD or '
+              'code, not measurements. Next: give each measured value in setup.json or assignments.json '
+              '(docs/IMPORT_YOUR_ROBOT.md "The measurements"; docs/TEAM_PHYSICAL_MEASUREMENTS.md for '
+              'how) and rebuild; or record that a person accepted them with robot-package.py seal '
+              '--accept-review. Until then the simulator is not evidence about the real robot')
+    for warning in state.warnings:
+        print(f'  warning: {warning}')
+    for unknown in state.unknown:
+        print(f'  cannot establish: {unknown}')
     if state.problems:
         print('\nthis form is not complete enough to build a profile:')
-        for problem in state.problems:
+        for problem in dict.fromkeys(state.problems):
             print(f'  - {problem}')
         return 1
     if args.out:

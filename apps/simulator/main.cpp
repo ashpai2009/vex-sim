@@ -10,7 +10,17 @@
 #include "vexsim/start_placement.hpp"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#define GLFW_EXPOSE_NATIVE_COCOA
+#include <GLFW/glfw3native.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include "ui_paint.hpp"
+#include "code_panel.hpp"
+#include "vexsim/code_workspace.hpp"
+#include <ctime>
+#include <cctype>
+#include <sstream>
+#include <string_view>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -106,13 +116,35 @@ struct App {
   // saved on the way out.
   mjvCamera orbit_saved{};
   bool orbit_framed{};
+  // The automatic orbit framing is kept up to date as the window is resized until
+  // the driver moves the camera; then their view is theirs.
+  bool orbit_auto{};
+  double orbit_robot[2]{};
+  int ui_w{1200},ui_h{800};
   void save_orbit(){ if(view==View::Orbit){orbit_saved=camera;orbit_framed=true;} }
+  // The window fractions the HUD covers: the imported-mechanism panel (410 points
+  // wide, drawn when the profile has bodies) and the footer (18 + 56 points tall).
+  vexsim::OrbitLayout orbit_layout() const {
+    vexsim::OrbitLayout layout;
+    layout.aspect=double(ui_w)/std::max(1,ui_h);
+    layout.left=sim.config().bodies.empty()?0.:410./std::max(1,ui_w);
+    layout.bottom=(18.+56.+8.)/std::max(1,ui_h);
+    layout.fovy_deg=sim.model()->vis.global.fovy;
+    layout.wall_height_m=sim.config().wall_height_m;
+    return layout;
+  }
+  void frame_orbit(){
+    camera=vexsim::field_orbit_camera(sim.config().field_side_m,orbit_robot[0],orbit_robot[1],orbit_layout());
+  }
   void orbit() {
     save_orbit();
     camera.type=mjCAMERA_FREE;
     if(orbit_framed)camera=orbit_saved;
-    else {camera.lookat[0]=camera.lookat[1]=camera.lookat[2]=0;
-      camera.distance=sim.config().field_side_m*1.4;camera.azimuth=90;camera.elevation=-42;}
+    else {
+      const auto state=sim.state();
+      orbit_robot[0]=state.x_m;orbit_robot[1]=state.y_m;
+      frame_orbit();orbit_auto=true;
+    }
     camera.type=mjCAMERA_FREE;third_person=false;view=View::Orbit;
   }
   const char* view_name() const {
@@ -156,6 +188,154 @@ struct App {
   std::string saved_build_title, saved_build_text;
   double saved_selected_at{}, saved_build_done_at{};
   bool saved_building() const { return saved_pending>=0&&saved_build.status()==vexsim::AutonBuild::Status::Building; }
+  // Step 10 code panel (code_panel.hpp, docs/CODE_WORKSPACE.md): edit, build, run
+  // and trace one Saved Auton without leaving the window.
+  codeui::Panel code;
+  bool code_build_only{};            // the pending build came from Cmd+B: do not run it
+  bool code_tracing{};               // the running program was started by the panel
+  bool code_skip_char{};             // the key that opened the panel also types a character
+  std::uint64_t code_trace_ticks{};  // sim.ticks() when that run started
+  double code_trace_start_s{};       // and its simulated time
+  int code_routine_step{-1};
+  double code_time() const { return double(sim.ticks()-code_trace_ticks)*sim.config().timestep_s; }
+  std::string pose_text(std::optional<vexsim::State> at={}) const {
+    const auto s=at?*at:sim.state();char text[96];
+    std::snprintf(text,sizeof text,"x %.3f m, y %.3f m, heading %.1f deg",s.x_m,s.y_m,s.heading_rad*180/vexsim::pi);
+    return text;
+  }
+  void open_code(int index){
+    const double now=glfwGetTime();
+    try{saved_autons=vexsim::load_saved_autons(profile_path,repo_root);}
+    catch(const std::exception& e){notice=e.what();notice_until=now+6;return;}
+    if(saved_open)close_saved();
+    if(saved_autons.empty()){
+      code.open=true;code.auton_index=-1;code.files.clear();code.buffer.load("");
+      code.say("No Saved Autons yet. Cmd+N creates a routine; ./sim save-auton NAME SOURCE adds team code",now,30);
+      return;
+    }
+    index=std::clamp(index,0,int(saved_autons.size())-1);
+    saved_cursor=size_t(index);
+    if(code.open&&code.auton_index==index)return;
+    if(code.buffer.dirty())code.save(now,true);
+    code.open_auton(saved_autons[size_t(index)],index,now);
+  }
+  void code_request(codeui::Request request){
+    const double now=glfwGetTime();
+    switch(request){
+      case codeui::Request::None:return;
+      case codeui::Request::Close:code.open=false;return;
+      case codeui::Request::Build:code_build(false);return;
+      case codeui::Request::Run:code_build(true);return;
+      case codeui::Request::Stop:code_stop();return;
+      case codeui::Request::NewRoutine:code_new_routine();return;
+      case codeui::Request::ExportTrace:{
+        if(code.trace.entries().empty()){code.say("The trace is empty; run something first",now);return;}
+        std::string name=code.auton_index>=0?saved_autons[size_t(code.auton_index)].name:"trace";
+        for(auto& ch:name)if(!std::isalnum(static_cast<unsigned char>(ch)))ch='-';
+        char stamp[32];const std::time_t t=std::time(nullptr);std::strftime(stamp,sizeof stamp,"%Y%m%d-%H%M%S",std::localtime(&t));
+        const auto path=repo_root/"build/traces"/(name+"-"+stamp+".csv");
+        std::error_code ignored;std::filesystem::create_directories(path.parent_path(),ignored);
+        std::ofstream out(path);out<<code.trace.csv();
+        code.say(out?"Trace written to "+path.string():"Could not write "+path.string(),now,8);
+        return;
+      }
+    }
+  }
+  // Cmd+B checks or builds; Cmd+R does that and then runs. A routine's build is
+  // its JSON and robot check; team code goes through the same cached builder as
+  // the Saved Autons list, with the panel's edit copy laid over the mirror.
+  void code_build(bool run){
+    const double now=glfwGetTime();
+    if(code.auton_index<0||size_t(code.auton_index)>=saved_autons.size()){
+      code.say("Nothing open to build. Cmd+N creates a routine",now);return;
+    }
+    if(code.buffer.dirty()&&!code.save(now,true))return;
+    const auto& entry=saved_autons[size_t(code.auton_index)];
+    if(run){code.trace.clear();code_tracing=false;}
+    if(!entry.code()){
+      std::string text;
+      try{text=code.workspace.read(code.current());}catch(const std::exception& e){code.say(e.what(),now,8);return;}
+      auto found=vexsim::check_routine_text(text,code.current().generic_string());
+      if(found.empty())try{
+        const auto program=vexsim::load_auton(entry.source);
+        vexsim::AutonRunner checked(program,sim.state(),&sim.config());(void)checked;
+      }catch(const std::exception& e){
+        found.push_back({code.current().generic_string(),0,0,"error",std::string("does not fit this robot: ")+e.what()});
+      }
+      code.set_diagnostics(found);
+      code.trace.event(0,"build",found.empty()?"routine checked against this robot: no problems":"routine check failed: "+found[0].text());
+      code.phase=found.empty()?codeui::Phase::Built:codeui::Phase::BuildFailed;
+      if(!found.empty()){code.say(std::to_string(found.size())+" problem(s); Cmd+E goes to the first",now);return;}
+      if(run)code_run();else code.say("Routine checked: no problems",now);
+      return;
+    }
+    if(saved_building()){code.say("A build is already running; Cmd+. cancels it",now);return;}
+    code.set_diagnostics({});
+    code.phase=codeui::Phase::Building;
+    code.trace.event(0,"build","building "+entry.name+" with "+std::to_string(code.workspace.edited_files().size())+" edited file(s)");
+    if(run){code_build_only=false;code_run();return;} // builds first when anything changed
+    code_build_only=true;
+    saved_build.start(entry,profile_path,repo_root);saved_pending=code.auton_index;saved_failed=-1;
+    saved_build_title.clear();
+  }
+  // Every panel run starts from a fresh field: Auton Sim's chosen pose, else the
+  // profile's start, so two runs of the same text give the same trace.
+  void code_run(){
+    if(session_mode!=SessionMode::Auton){sim.reset();accumulator=0;chase.recenter(sim.state());driver.reset(sim.state());}
+    plugin_running=false;auton.reset();code_tracing=false;saved_driver_request=false;
+    launch_saved(size_t(code.auton_index));
+  }
+  // Called by launch_saved once it has tried to start the panel's program.
+  void code_started(const vexsim::SavedAuton& entry){
+    const double now=glfwGetTime();
+    if(plugin_running||auton){
+      code_tracing=true;code_trace_ticks=sim.ticks();code_trace_start_s=sim.state().time_s;code_routine_step=-1;code.phase=codeui::Phase::Running;
+      code.trace.event(0,"start",std::string(entry.code()?"autonomous() started":"routine started")+" at "+pose_text());
+      code.trace.sample(0,sim.state(),vexsim::Command{});
+    }else{
+      code.phase=codeui::Phase::Failed;
+      code.trace.event(0,"error","did not start: "+notice);
+      code.diagnostics.push_back({"",0,0,"error","run: "+notice});
+      code.say("Run did not start: "+notice,now,8);
+    }
+  }
+  // `at`, when given, is the state at the tick the program ended.
+  void code_finished(bool failed,const std::string& why,std::optional<vexsim::State> at={}){
+    if(!code_tracing)return;
+    code_tracing=false;
+    const double t=at?at->time_s-code_trace_start_s:code_time();
+    if(failed){
+      code.phase=codeui::Phase::Failed;code.trace.event(t,"error",why+"; robot at "+pose_text(at));
+      code.diagnostics.push_back({"",0,0,"error","run at "+std::to_string(t).substr(0,5)+" s: "+why});
+      code.diagnostic=code.diagnostics.size()-1;code.show_trace=true;
+    }else{code.phase=codeui::Phase::Finished;code.trace.event(t,"finish",why+"; robot at "+pose_text(at));}
+  }
+  void code_stop(){
+    const double now=glfwGetTime();
+    if(saved_building()&&code.phase==codeui::Phase::Building){saved_build.cancel();code.say("Build cancelled",now);return;}
+    if(!code_tracing){code.say("Nothing from this panel is running",now,3);return;}
+    plugin_running=false;auton.reset();
+    code_tracing=false;code.phase=codeui::Phase::Stopped;
+    code.trace.event(code_time(),"stop","stopped from the panel at "+pose_text());
+  }
+  void code_new_routine(){
+    const double now=glfwGetTime();
+    try{saved_autons=vexsim::load_saved_autons(profile_path,repo_root);}catch(const std::exception& e){code.say(e.what(),now,8);return;}
+    for(int n=1;n<1000;++n){
+      const std::string name=n==1?"New routine":"New routine "+std::to_string(n);
+      if(std::any_of(saved_autons.begin(),saved_autons.end(),[&](const auto& e){return e.name==name;}))continue;
+      try{
+        const auto made=vexsim::create_routine_auton(profile_path,repo_root,name);
+        saved_autons=vexsim::load_saved_autons(profile_path,repo_root);
+        for(size_t i=0;i<saved_autons.size();++i)if(saved_autons[i].name==made.name){
+          if(code.buffer.dirty())code.save(now,true);
+          code.open_auton(saved_autons[i],int(i),now);saved_cursor=i;
+          code.say("Created "+made.source.filename().string()+" and added it to Saved Autons",now,6);
+        }
+      }catch(const std::exception& e){code.say(e.what(),now,8);}
+      return;
+    }
+  }
   std::string auton_value_label(const vexsim::AutonStep& step) const {
     if(step.action=="wait"||step.action=="score")return "--";
     if(step.action=="load")return step.pair?"Cup+Pin":step.cups?"Cup":"Pin";
@@ -507,6 +687,7 @@ struct App {
     const double starting_at=glfwGetTime();
     begin_driving();
     key(GLFW_KEY_Y); // starts from the chosen pose
+    if(code.open&&code.auton_index==int(index)&&!code_tracing)code_started(entry);
     const double now=glfwGetTime();
     std::cout<<"Saved auton '"<<entry.name<<"': "<<(plugin_running||auton?"running":"not running")
              <<" after startup "<<int((now-starting_at)*1000)<<" ms";
@@ -523,6 +704,25 @@ struct App {
     if(status==vexsim::AutonBuild::Status::Idle){saved_pending=-1;launch_saved(size_t(index));return;}
     const auto progress=saved_build.progress();
     saved_build_done_at=glfwGetTime();
+    const bool panel=code.open&&code.auton_index==index&&index<int(saved_autons.size());
+    std::vector<vexsim::BuildDiagnostic> found;
+    if(panel){
+      std::ifstream log(saved_build.log());std::stringstream text;text<<log.rdbuf();
+      found=vexsim::parse_build_diagnostics(text.str(),saved_autons[size_t(index)].cache()/"mirror");
+      code.build_status.clear();
+    }
+    if(status==vexsim::AutonBuild::Status::Failed&&panel){
+      // The panel shows the problems at file:line instead of the overlay.
+      if(std::none_of(found.begin(),found.end(),[](const auto& d){return d.severity=="error"||d.severity=="fatal error";}))
+        found.insert(found.begin(),{"",0,0,"error",saved_build.failure()});
+      int errors=0;for(const auto& d:found)errors+=d.severity!="warning"&&d.severity!="note";
+      code.set_diagnostics(found);code.phase=codeui::Phase::BuildFailed;code.show_trace=false;
+      code.trace.event(0,"build","build failed after "+std::to_string(int(progress.elapsed_s))+" s: "+std::to_string(errors)+" error(s); log "+saved_build.log().string());
+      code.say(std::to_string(errors)+" error(s). Cmd+E goes to the first",glfwGetTime(),8);
+      std::cout<<"Code panel build failed:\n";for(const auto& d:found)std::cout<<"  "<<d.text()<<"\n";
+      saved_failed=index;saved_pending=-1;saved_build_done_at=0;saved_build.acknowledge();saved_build_title.clear();code_build_only=false;
+      return;
+    }
     if(status==vexsim::AutonBuild::Status::Failed){
       saved_failed=index;
       saved_build_title="Build failed after "+std::to_string(int(progress.elapsed_s))+" s: "+
@@ -534,6 +734,11 @@ struct App {
     std::cout<<"Saved auton build finished in "<<progress.elapsed_s<<" s (log: "<<saved_build.log().string()<<")\n";
     saved_pending=-1;saved_build.acknowledge();saved_build_title.clear();
     if(index<int(saved_fresh.size()))saved_fresh[size_t(index)]=vexsim::AutonFreshness::Ready;
+    if(panel){
+      code.set_diagnostics(found);code.phase=codeui::Phase::Built;
+      code.trace.event(0,"build","built in "+std::to_string(progress.elapsed_s).substr(0,4)+" s, "+std::to_string(found.size())+" warning(s)/note(s)");
+    }
+    if(panel&&code_build_only){code_build_only=false;code.say("Build succeeded",glfwGetTime(),4);return;}
     launch_saved(size_t(index),true);
   }
   void begin_selected(){
@@ -572,6 +777,7 @@ struct App {
       else if(key==GLFW_KEY_DOWN&&saved_cursor+1<saved_autons.size())++saved_cursor;
       else if(key==GLFW_KEY_ENTER||key==GLFW_KEY_KP_ENTER){saved_driver_request=false;launch_saved(saved_cursor);}
       else if(key==GLFW_KEY_D){saved_driver_request=true;launch_saved(saved_cursor);}
+      else if(key==GLFW_KEY_E){open_code(int(saved_cursor));code_skip_char=true;}
       return;
     }
     if(key==GLFW_KEY_L){open_saved();return;}
@@ -747,6 +953,7 @@ struct App {
   vexsim_controller_input driver_controller(GLFWwindow* window){
     if(scripted_controller)return *scripted_controller;
     vexsim_controller_input out{};
+    if(code.open){out.connected=1;return out;} // typing in the panel never drives
     if(v5||(v5_usb&&v5_usb->device_present())){
       out.connected=v5_frame.connected;
       if(out.connected){for(int i=0;i<4;++i)out.analog[i]=v5_frame.sticks[i];out.buttons=v5_frame.buttons;}
@@ -787,7 +994,7 @@ struct App {
     return out;
   }
   vexsim::Command input(GLFWwindow* window,double dt){
-    if(auton_editor_open)return neutral();
+    if(auton_editor_open||code.open)return neutral();
     const bool focused=glfwGetWindowAttrib(window,GLFW_FOCUSED)!=0;
     if(!focused){had_focus_=false;return neutral();}
     if(!had_focus_){had_focus_=true;return neutral();}
@@ -910,16 +1117,33 @@ mjrRect saved_button_bounds(mjrRect setup,mjrRect map){
   const int side=map.left+map.width+22;
   return {side,map.bottom+map.height-178,setup.left+setup.width-side-24,44};
 }
-void key_callback(GLFWwindow* w,int key,int,int action,int){
+void key_callback(GLFWwindow* w,int key,int,int action,int mods){
+  auto& a=app(w);
+  if(a.code.open&&!a.auton_editor_open){
+    if(action==GLFW_RELEASE)return;
+    if(key==GLFW_KEY_F8&&action==GLFW_PRESS){a.code_request(a.code.key(GLFW_KEY_ESCAPE,0,glfwGetTime()));return;}
+    a.code_request(a.code.key(key,mods,glfwGetTime()));return;
+  }
   if(action!=GLFW_PRESS)return;
+  if(key==GLFW_KEY_F8&&!a.auton_editor_open){a.open_code(a.saved_active>=0?a.saved_active:int(a.saved_cursor));return;}
   if(key==GLFW_KEY_ESCAPE&&!app(w).auton_editor_open&&!app(w).saved_open&&app(w).saved_build_title.empty()&&
      !(app(w).ready_screen&&app(w).setup_stage!=App::SetupStage::Mode))
     glfwSetWindowShouldClose(w,1);
   else app(w).key(key);
 }
+void char_callback(GLFWwindow* w,unsigned int codepoint){
+  auto& a=app(w);
+  if(a.code_skip_char){a.code_skip_char=false;return;}
+  if(a.code.open&&!a.auton_editor_open)a.code.character(codepoint);
+}
 void menu_click_callback(GLFWwindow* window,int button,int action,int){
   if(button!=GLFW_MOUSE_BUTTON_LEFT||action!=GLFW_PRESS)return;
-  auto& a=app(window);if(!a.paused||a.show_help||a.show_telemetry||a.auton_editor_open||a.sim.config().cad_preview)return;
+  auto& a=app(window);
+  if(a.code.open){
+    int width,height;glfwGetWindowSize(window,&width,&height);
+    double x,y;glfwGetCursorPos(window,&x,&y);
+    if(codeui::click(a.code,width,height,x,height-y,glfwGetTime()))return;
+  }if(!a.paused||a.show_help||a.show_telemetry||a.auton_editor_open||a.sim.config().cad_preview)return;
   int width,height;glfwGetWindowSize(window,&width,&height);
   double x,y;glfwGetCursorPos(window,&x,&y);y=height-y;
   const auto panel=menu_panel_bounds(width,height);
@@ -973,6 +1197,7 @@ void cursor_callback(GLFWwindow* w,double x,double y){
   auto& a=app(w);int width,height;glfwGetWindowSize(w,&width,&height);
   const double dx=x-a.mouse_x,dy=y-a.mouse_y;a.mouse_x=x;a.mouse_y=y;
   if(height<=0 || width<=0)return;
+  if(a.code.open&&codeui::inside(codeui::layout(width,height).panel,x,height-y))return;
   const bool left=glfwGetMouseButton(w,GLFW_MOUSE_BUTTON_LEFT)==GLFW_PRESS;
   const bool right=glfwGetMouseButton(w,GLFW_MOUSE_BUTTON_RIGHT)==GLFW_PRESS;
   const bool middle=glfwGetMouseButton(w,GLFW_MOUSE_BUTTON_MIDDLE)==GLFW_PRESS;
@@ -983,11 +1208,14 @@ void cursor_callback(GLFWwindow* w,double x,double y){
   // eye. A middle-drag zoom is not a look-around, so it stays in the station view.
   if(a.view==App::View::Driver&&action!=mjMOUSE_ZOOM)a.view=App::View::Orbit;
   // Camera rotation/panning in explicit world units.
+  if(!a.third_person)a.orbit_auto=false;
   if(action==mjMOUSE_ROTATE_V){if(a.third_person)a.chase.orbit(dx,dy);else {a.camera.azimuth-=dx*.3;a.camera.elevation=std::clamp(a.camera.elevation-dy*.3,-89.9,-5.0);}}
   else if(action==mjMOUSE_ZOOM){if(a.third_person)a.chase.zoom(dy*.01);else a.camera.distance=std::clamp(a.camera.distance*std::exp(dy*.01),.5,20.0);}
   else {a.view=App::View::Orbit;a.third_person=false;a.camera.lookat[0]-=dx/height*a.camera.distance;a.camera.lookat[1]+=dy/height*a.camera.distance;}
 }
-void scroll_callback(GLFWwindow* w,double,double y){auto& a=app(w);if(a.third_person)a.chase.zoom(-y*.1);else a.camera.distance=std::clamp(a.camera.distance*std::exp(-y*.1),.5,20.0);}
+void scroll_callback(GLFWwindow* w,double,double y){auto& a=app(w);
+  if(a.code.open){int width,height;glfwGetWindowSize(w,&width,&height);
+    if(codeui::scroll(a.code,width,height,a.mouse_x,height-a.mouse_y,y))return;}if(!a.third_person)a.orbit_auto=false;if(a.third_person)a.chase.zoom(-y*.1);else a.camera.distance=std::clamp(a.camera.distance*std::exp(-y*.1),.5,20.0);}
 // A framebuffer artifact for the app's own smoke run; no desktop capture.
 void save_frame(const mjrContext& context,int width,int height,const char* path){
   std::vector<unsigned char> rgb(static_cast<size_t>(width)*height*3);
@@ -1008,7 +1236,8 @@ int main(int argc,char** argv){
     std::string v5_port,audit_dir;
     std::string auton_path,auton_plugin_path;
     bool driver_plugin=false,smoke_driver=false;
-    bool smoke_saved=false;
+    int window_w=0,window_h=0;
+    bool smoke_saved=false,smoke_code=false,no_vsync=false,smoke_mode_switch=false,smoke_fullscreen=false;std::filesystem::path smoke_code_dir;
     bool smoke_field=false,smoke=false,smoke_menu=false,smoke_plugin=false,smoke_resize=false,skills_mode=false,high_quality=false,fast_lighting=false,serial_physics=false,show_smoke=false,controls_open=false,telemetry_open=false,native_resolution=false,large_window=false,uncapped=false,station_view=false,overlap_render=false;
     for(int i=2;i<argc;++i){const std::string arg=argv[i];
       if(arg=="--v5-port"){
@@ -1023,6 +1252,7 @@ int main(int argc,char** argv){
       else if(arg=="--smoke-menu"){smoke=true;smoke_menu=true;}
       else if(arg=="--smoke-field"){smoke=true;smoke_field=true;}
       else if(arg=="--smoke-resize"){smoke=true;smoke_resize=true;}
+      else if(arg=="--smoke-fullscreen"){smoke=true;smoke_resize=true;smoke_fullscreen=true;}
       else if(arg=="--controls")controls_open=true;
       else if(arg=="--telemetry")telemetry_open=true;
       else if(arg=="--skills")skills_mode=true;
@@ -1032,9 +1262,16 @@ int main(int argc,char** argv){
       else if(arg=="--show-smoke")show_smoke=true;
       else if(arg=="--native-resolution")native_resolution=true;
       else if(arg=="--large-window")large_window=true;
+      else if(arg.rfind("--window=",0)==0){
+        // Window size in points, for layout checks at a chosen aspect: --window=1600x900.
+        if(std::sscanf(arg.c_str()+9,"%dx%d",&window_w,&window_h)!=2||window_w<760||window_h<560||window_w>3840||window_h>2400)
+          throw std::runtime_error("--window takes WIDTHxHEIGHT in points, at least 760x560");
+      }
       else if(arg=="--driver-view")station_view=true;
       else if(arg=="--overlap-render")overlap_render=true;
       else if(arg=="--uncapped")uncapped=true;
+      else if(arg=="--no-vsync")no_vsync=true;
+      else if(arg=="--bitmap-text")ui::bitmap_text()=true; // comparison: MuJoCo glBitmap text // diagnostic: frame cost without waiting for the display
       else if(arg.rfind("--auton=",0)==0)auton_path=arg.substr(8);
       else if(arg.rfind("--auton-plugin=",0)==0)auton_plugin_path=arg.substr(15);
       else if(arg.rfind("--driver-plugin=",0)==0){auton_plugin_path=arg.substr(16);driver_plugin=true;}
@@ -1042,11 +1279,16 @@ int main(int argc,char** argv){
       else if(arg=="--smoke-plugin"){smoke=true;smoke_plugin=true;}
       else if(arg=="--smoke-plugin-menu"){smoke=true;smoke_plugin=true;smoke_menu=true;}
       else if(arg=="--smoke-saved"){smoke=true;smoke_saved=true;}
+      else if(arg=="--smoke-mode-switch"){smoke=true;smoke_mode_switch=true;}
+      else if(arg.rfind("--smoke-code=",0)==0){smoke=true;smoke_code=true;smoke_code_dir=arg.substr(13);}
       else throw std::runtime_error("Unknown option: "+arg);
     }
     if(high_quality&&fast_lighting)throw std::runtime_error("Choose either --high-quality or --fast-lighting");
     if(!auton_path.empty()&&!auton_plugin_path.empty())
       throw std::runtime_error("Choose either --auton=ROUTINE or --auton-plugin=LIBRARY");
+    // Unthrottled frames into a multisampled window stall the AMD driver for seconds per
+    // frame (found while profiling Step 12); --no-vsync is a single-sample diagnostic.
+    if(no_vsync&&(high_quality||native_resolution))throw std::runtime_error("--no-vsync is a diagnostic for the balanced single-sample window; drop --high-quality/--native-resolution");
     if(smoke_plugin&&auton_plugin_path.empty())throw std::runtime_error("--smoke-plugin needs --auton-plugin=LIBRARY");
     if(smoke_driver&&!driver_plugin)throw std::runtime_error("--smoke-driver needs --driver-plugin=LIBRARY");
     auto config=vexsim::load_config(argv[1]);
@@ -1066,7 +1308,7 @@ int main(int argc,char** argv){
     a.auton_draft_file=std::filesystem::current_path()/"routines/draft-auton.json";
     a.repo_root=std::filesystem::current_path();
     a.profile_path=std::filesystem::absolute(argv[1]);
-    a.ready_screen=(!smoke||smoke_menu||smoke_saved)&&audit_dir.empty()&&!sim.config().cad_preview;
+    a.ready_screen=(!smoke||smoke_menu||smoke_saved||smoke_mode_switch)&&audit_dir.empty()&&!sim.config().cad_preview;
     if(a.ready_screen)a.paused=true;
     glfwSetErrorCallback([](int code,const char* message){std::cerr<<"GLFW "<<code<<": "<<message<<'\n';});
     if(!glfwInit())throw std::runtime_error("GLFW initialization failed; run from a macOS desktop session");
@@ -1096,11 +1338,13 @@ int main(int argc,char** argv){
     if(!r.window)throw std::runtime_error("Could not create OpenGL window");
     glfwSetWindowSizeLimits(r.window,760,560,GLFW_DONT_CARE,GLFW_DONT_CARE);
     if(large_window)glfwSetWindowSize(r.window,1600,1000);
-    if(smoke&&(controls_open||smoke_menu)&&!large_window)glfwSetWindowSize(r.window,760,560);
+    if(window_w)glfwSetWindowSize(r.window,window_w,window_h);
+    if(smoke&&(controls_open||smoke_menu)&&!large_window&&!window_w)glfwSetWindowSize(r.window,760,560);
     const bool smoke_visible=show_smoke||!smoke;
     if(audit_dir.empty()&&(!smoke||show_smoke))glfwFocusWindow(r.window);
-    glfwMakeContextCurrent(r.window);glfwSwapInterval(1);glfwSetWindowUserPointer(r.window,&a);
-    glfwSetKeyCallback(r.window,key_callback);glfwSetMouseButtonCallback(r.window,menu_click_callback);glfwSetCursorPosCallback(r.window,cursor_callback);glfwSetScrollCallback(r.window,scroll_callback);
+    glfwMakeContextCurrent(r.window);glfwSwapInterval(no_vsync?0:1);
+    if(smoke)std::cout<<"GL renderer: "<<reinterpret_cast<const char*>(glGetString(GL_RENDERER))<<"\n";glfwSetWindowUserPointer(r.window,&a);
+    glfwSetKeyCallback(r.window,key_callback);glfwSetMouseButtonCallback(r.window,menu_click_callback);glfwSetCursorPosCallback(r.window,cursor_callback);glfwSetScrollCallback(r.window,scroll_callback);glfwSetCharCallback(r.window,char_callback);
     mjv_makeScene(sim.model(),&r.scene,5000);mjr_makeContext(sim.model(),&r.context,high_quality?mjFONTSCALE_200:mjFONTSCALE_100);
     std::cout<<"INFO: MuJoCo "<<mj_versionString()<<" | "<<sim.config().name<<'\n';
     if(sim.config().has_field){
@@ -1346,17 +1590,20 @@ int main(int argc,char** argv){
     // step - runs after finish_physics(), so at most one task exists at a time.
     std::unique_ptr<vexsim::FrameWorker> worker;
     if(!serial_physics)worker=std::make_unique<vexsim::FrameWorker>();
+    // Code panel trace samples, taken inside the physics loop at exact ticks so the
+    // trace of a run does not depend on the frame rate.
+    struct TraceSample {double time_s;vexsim::State state;vexsim::Command command;};
     struct PhysicsFrame {double remainder,seconds,input_age;
       vexsim::Command plugin_command;int plugin_event{};std::string plugin_error;
-      vexsim::State plugin_end;}; // event: 1 finished (state at that tick), 2 failed
+      vexsim::State plugin_end;std::vector<TraceSample> trace;}; // event: 1 finished (state at that tick), 2 failed
     // Per-frame samples, not just running means: a mean hides the stalls a driver
     // actually feels. The first frames are excluded because they carry one-time
     // texture upload, shader compilation and page-in costs.
-    struct FrameSample {double frame,physics,render,swap,copy,scene,graphics{},state_age{},input_age{};};
+    struct FrameSample {double frame,physics,render,swap,copy,scene,graphics{},state_age{},input_age{},input_to_present{};};
     std::vector<FrameSample> samples;samples.reserve(4096);
     constexpr int warmup_frames=30;
     double physics_total=0,render_total=0,swap_total=0,copy_total=0,scene_total=0;int measured_frames=0;
-    double frame_physics=0,frame_render=0,frame_swap=0,frame_copy=0,frame_scene=0;
+    double frame_physics=0,frame_render=0,frame_swap=0,frame_copy=0,frame_scene=0,frame_input_present=0;
     int last_scene_width=0,last_scene_height=0,last_width=0,last_height=0;
     // The setup picker pauses the model. Retain its offscreen 3D image while
     // the UI changes, instead of submitting the full CAD on every menu frame.
@@ -1364,29 +1611,57 @@ int main(int argc,char** argv){
     int setup_scene_width=0,setup_scene_height=0,setup_scene_lighting=-1;
     bool setup_scene_collision_shapes=false;
     mjvCamera setup_scene_camera{};
-    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false,resize_requested=false,resize_verified=false,plugin_finished=false,plugin_failed=false;int smoke_editor_state=0,smoke_setup_state=0,smoke_plugin_setup_state=0,smoke_saved_state=0;bool smoke_saved_building_frame=false;int smoke_driver_state=0;vexsim::State smoke_driver_start;vexsim::State smoke_saved_end,plugin_end;double smoke_saved_frame=0;std::array<bool,3> captured_help{};
+    double previous=glfwGetTime(),fps_start=previous;const double smoke_start=previous;int frames=0;bool smoke_checked=false,resize_requested=false,resize_verified=false,plugin_finished=false,plugin_failed=false;int smoke_editor_state=0,smoke_setup_state=0,smoke_plugin_setup_state=0,smoke_saved_state=0,smoke_code_state=0;bool smoke_saved_building_frame=false;int smoke_driver_state=0;vexsim::State smoke_driver_start;vexsim::State smoke_saved_end,plugin_end;double smoke_saved_frame=0;std::array<bool,3> captured_help{};
     bool model_skills=skills_mode;
+    std::future<std::unique_ptr<vexsim::Simulation>> rebuild;bool rebuild_skills{};double rebuild_started{};
     while(!glfwWindowShouldClose(r.window)){
       const double now=glfwGetTime(),elapsed=now-previous;previous=now;glfwPollEvents();
       if(smoke_resize&&!resize_requested&&measured_frames>=30){
-        glfwSetWindowSize(r.window,1600,1000);resize_requested=true;
+        if(smoke_fullscreen){
+          // macOS full screen, exactly as the window's green button does it (a Space at
+          // the display's Retina resolution), not GLFW's exclusive mode, which switches
+          // the display to a non-Retina mode no driver uses.
+          id window=glfwGetCocoaWindow(r.window);
+          reinterpret_cast<void(*)(id,SEL,id)>(objc_msgSend)(window,sel_registerName("toggleFullScreen:"),nullptr);
+          std::cout<<"native full screen requested\n";
+        }else glfwSetWindowSize(r.window,1600,1000);
+        resize_requested=true;
       }
-      if(a.mode_rebuild_requested){
-        a.mode_rebuild_requested=false;
-        if(a.skills!=model_skills){
-          // Build before replacing the live model, so a bad profile leaves the
-          // current session usable. App and DriverInput reference `sim` itself;
-          // moving a new Simulation into it keeps those references valid.
-          auto selected=practice_config;
-          if(a.skills){
-            selected.field=vexsim::override_skills_field(std::move(selected.field));
-            if(selected.claw.enabled)vexsim::add_override_preloads(selected.field);
-          }
-          vexsim::Simulation replacement(std::move(selected));
-          replacement.select_preload(a.skills?replacement.config().field.skills_alliance:
-            (a.start_quadrant==vexsim::StartQuadrant::R1||a.start_quadrant==vexsim::StartQuadrant::R2?"red":"blue"));
+      if(a.mode_rebuild_requested&&a.skills==model_skills&&!rebuild.valid())a.mode_rebuild_requested=false;
+      else if(a.mode_rebuild_requested&&!rebuild.valid()){
+        // Build before replacing the live model, so a bad profile leaves the
+        // current session usable. The build runs on a worker: compiling a large CAD
+        // model takes ~40 s when it is not in the model cache (1516X tank, 2026-11-09),
+        // and doing it here froze the window for that long. App and DriverInput
+        // reference `sim` itself; moving the new Simulation into it keeps those
+        // references valid.
+        auto selected=practice_config;
+        if(a.skills){
+          selected.field=vexsim::override_skills_field(std::move(selected.field));
+          if(selected.claw.enabled)vexsim::add_override_preloads(selected.field);
+        }
+        const std::string preload=a.skills?selected.field.skills_alliance:
+          (a.start_quadrant==vexsim::StartQuadrant::R1||a.start_quadrant==vexsim::StartQuadrant::R2?"red":"blue");
+        rebuild_skills=a.skills;rebuild_started=now;
+        rebuild=std::async(std::launch::async,[selected=std::move(selected),preload]() mutable {
+          auto built=std::make_unique<vexsim::Simulation>(std::move(selected));
+          built->select_preload(preload);
+          return built;
+        });
+      }else if(rebuild.valid()&&rebuild.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+        std::unique_ptr<vexsim::Simulation> replacement;
+        try{replacement=rebuild.get();}
+        catch(const std::exception& e){
+          a.notice=std::string("Could not build the ")+(rebuild_skills?"Skills":"Practice")+" field: "+e.what();a.notice_until=now+8;
+          a.skills=model_skills;a.session_mode=model_skills?App::SessionMode::Skills:App::SessionMode::Practice;
+          a.mode_rebuild_requested=false;a.mode_start_pending=false;
+        }
+        if(replacement&&rebuild_skills!=a.skills)replacement.reset(); // the choice changed meanwhile: build again
+        if(replacement){
+          a.mode_rebuild_requested=false;
+          std::cout<<(rebuild_skills?"Skills":"Practice")<<" field built in "<<now-rebuild_started<<" s off the UI thread\n";
           mjr_freeContext(&r.context);mjv_freeScene(&r.scene);
-          sim=std::move(replacement);
+          sim=std::move(*replacement);
           mjv_makeScene(sim.model(),&r.scene,5000);
           mjr_makeContext(sim.model(),&r.context,high_quality?mjFONTSCALE_200:mjFONTSCALE_100);
           setup_scene_cached=false;
@@ -1423,6 +1698,12 @@ int main(int argc,char** argv){
         const double auton_dt=std::max(0.0,auton_state.time_s-a.auton_last_time_s);
         a.auton_last_time_s=auton_state.time_s;
         command=a.auton->advance(auton_state,auton_dt,&auton_loader,&auton_cups,&auton_pair);
+        if(a.code_tracing&&a.auton->running()&&int(a.auton->step_index())!=a.code_routine_step){
+          a.code_routine_step=int(a.auton->step_index());
+          const auto& step=a.auton->program().steps[a.auton->step_index()];
+          a.code.trace.event(a.code_time(),"step",std::to_string(a.code_routine_step+1)+"/"+std::to_string(a.auton->program().steps.size())+
+            " "+step.action+(step.joint.empty()?"":" "+step.joint)+" "+a.auton_value_label(step)+" (limit "+std::to_string(step.timeout_s).substr(0,4)+" s)");
+        }
         if(loading){
           if(auton_loader<0)auton_loader=a.nearest_loader();
           if(auton_loader>=0){
@@ -1435,9 +1716,10 @@ int main(int argc,char** argv){
           a.notice="Autonomous done: "+std::to_string(outcome.completed)+" step(s), "
                   +std::to_string(outcome.timed_out)+" timed out";
           a.notice_until=now+5;a.auton_finished=true;a.auton.reset();command={};
+          a.code_finished(false,"routine done: "+std::to_string(outcome.completed)+" step(s) completed, "+std::to_string(outcome.timed_out)+" timed out");
         }
       }
-      if(smoke&&!smoke_plugin&&!smoke_saved&&!smoke_driver&&(!smoke_menu||!a.ready_screen))command=sim.state().time_s>.25?
+      if(smoke&&!smoke_plugin&&!smoke_saved&&!smoke_driver&&!smoke_code&&!smoke_mode_switch&&(!smoke_menu||!a.ready_screen))command=sim.state().time_s>.25?
         vexsim::Command{.forward=.4,.strafe=.15,.turn=.05}:vexsim::Command{};
       if(a.ready_screen)command={};
       if(a.skills){
@@ -1482,8 +1764,10 @@ int main(int argc,char** argv){
       // Sampled once per rendered frame, like every other input; each control
       // tick in this frame's physics batch reads the same controller state.
       const vexsim_controller_input controller=plugin&&plugin->driver()?a.driver_controller(r.window):vexsim_controller_input{};
+      const bool tracing=a.code_tracing;const std::uint64_t trace_start=a.code_trace_ticks;
+      const auto trace_every=static_cast<std::uint64_t>(std::max(1L,std::lround(.1/sim.config().timestep_s)));
       auto advance=[&sim,command,paused,single,remaining,input_at,plugin,controller,plugin_command=a.plugin_command,
-                    plugin_start=a.plugin_start_ticks]() mutable {
+                    plugin_start=a.plugin_start_ticks,tracing,trace_start,trace_every]() mutable {
           const auto start=std::chrono::steady_clock::now();double rest=remaining;
           const double age=std::chrono::duration<double>(start-input_at).count();
           PhysicsFrame frame{};
@@ -1499,9 +1783,14 @@ int main(int argc,char** argv){
                   if(load.kind==3)sim.introduce_match_pair(load.loader);
                   else if(load.kind)sim.introduce_match_load(load.loader,load.kind==2);
                 }else{frame.plugin_event=1;frame.plugin_end=sim.state();plugin=nullptr;plugin_command={};}
-              }catch(const std::exception& e){frame.plugin_event=2;frame.plugin_error=e.what();plugin=nullptr;plugin_command={};}
+              }catch(const std::exception& e){frame.plugin_event=2;frame.plugin_error=e.what();frame.plugin_end=sim.state();plugin=nullptr;plugin_command={};}
             }
-            sim.step(plugin?plugin_command:frame.plugin_event?vexsim::Command{}:command);
+            const vexsim::Command applied=plugin?plugin_command:frame.plugin_event?vexsim::Command{}:command;
+            sim.step(applied);
+            // Stop at the tick the program ended, not at the end of this frame's batch,
+            // so the trace does not depend on how many steps a frame happens to run.
+            if(tracing&&!frame.plugin_event&&(sim.ticks()-trace_start)%trace_every==0)
+              frame.trace.push_back({double(sim.ticks()-trace_start)*sim.config().timestep_s,sim.state(),applied});
           };
           if(single)step_once();
           int catchup=0;
@@ -1517,6 +1806,9 @@ int main(int argc,char** argv){
       auto publish_physics=[&](const PhysicsFrame& result){
         a.accumulator=result.remainder;a.lag_s=result.remainder;
         if(a.plugin_running)a.plugin_command=result.plugin_command;
+        if(a.code_tracing)for(const auto& t:result.trace)a.code.trace.sample(t.time_s,t.state,t.command);
+        if(result.plugin_event==1)a.code_finished(false,a.plugin_driver?"opcontrol() returned":"autonomous() returned",result.plugin_end);
+        else if(result.plugin_event==2)a.code_finished(true,result.plugin_error,result.plugin_end);
         if(result.plugin_event==1){a.plugin_running=false;plugin_finished=true;plugin_end=result.plugin_end;
           a.notice=a.plugin_driver?"Driver code returned from opcontrol()":"Autonomous finished";a.notice_until=glfwGetTime()+5;}
         else if(result.plugin_event==2){a.plugin_running=false;plugin_failed=true;
@@ -1590,6 +1882,10 @@ int main(int argc,char** argv){
         }else{setup_scene_cached=false;mjr_render(viewport,&r.scene,&r.context);}
         int ui_width,ui_height;glfwGetWindowSize(r.window,&ui_width,&ui_height);
         ui_width=std::max(1,ui_width);ui_height=std::max(1,ui_height);
+        if(ui_width!=a.ui_w||ui_height!=a.ui_h){
+          a.ui_w=ui_width;a.ui_h=ui_height;
+          if(a.view==App::View::Orbit&&!a.third_person&&a.orbit_auto)a.frame_orbit();
+        }
         const int font_scale=50*std::clamp(int(std::lround(2.*width/ui_width)),2,6);
         if(r.context.fontScale!=font_scale)mjr_changeFont(font_scale,&r.context);
         auto ui_pixels=[&](mjrRect bounds){return mjrRect{bounds.left*width/ui_width,bounds.bottom*height/ui_height,
@@ -1615,15 +1911,26 @@ int main(int argc,char** argv){
         // MuJoCo's bitmap overlay font contains ASCII glyphs only.
         std::string robot_name;
         for(unsigned char ch:sim.config().name)if(ch<128)robot_name+=char(ch);
-        if(robot_name.size()>42)robot_name=robot_name.substr(0,39)+"...";
+        // A long name wraps at its parenthetical instead of being cut: the cut fell on
+        // "provisional, not calibrated", the one part a driver must not miss. Each line
+        // is still capped at 42 characters, which is what the card's width holds.
+        int title_lines=1;
+        if(robot_name.size()>42){
+          const auto open=robot_name.find(" (");
+          const auto cap=[](std::string text){return text.size()>42?text.substr(0,39)+"...":text;};
+          if(open!=std::string::npos&&open>0){
+            robot_name=cap(robot_name.substr(0,open))+"\n"+cap(robot_name.substr(open+1));title_lines=2;
+          }else robot_name=cap(robot_name);
+        }
+        const int title_extra=(title_lines-1)*16;
         char header[384],robot_status[320],footer[512];
         const char* response=a.low_latency?"LIVE":"OVERLAP";
         if(a.skills)std::snprintf(header,sizeof(header),"%s\n%s  |  %s  |  %.1f s %s\n%s view  |  %.0f FPS  |  %s",
           robot_name.c_str(),a.paused?"Paused":"Running",source,a.skills_remaining_s,a.skills_done?"Run complete":"Practice timer",view,a.fps,response);
         else std::snprintf(header,sizeof(header),"%s\n%s  |  %s\n%s view  |  %.0f FPS  |  %s",
           robot_name.c_str(),sim.config().cad_preview?"CAD preview":a.paused?"Paused":"Running",source,view,a.fps,response);
-        const bool field_hud=!a.paused&&!a.show_help&&!a.show_telemetry&&!a.auton_editor_open;
-        if(field_hud)card({18,ui_height-100,std::min(320,ui_width-305),82},header,
+        const bool field_hud=!a.paused&&!a.show_help&&!a.show_telemetry&&!a.auton_editor_open&&!a.code.open;
+        if(field_hud)card({18,ui_height-100-title_extra,std::min(320,ui_width-305),82+title_extra},header,
           std::array<float,3>{.15f,.83f,.58f});
         if(field_hud && !sim.config().cad_preview && sim.config().claw.enabled) {
           const auto& m=s.mechanisms;
@@ -1660,26 +1967,49 @@ int main(int argc,char** argv){
           // robot with a dozen joints gets its six and a count of the rest rather
           // than a panel down the whole side of the window.
           const size_t shown=std::min<size_t>(s.joints.size(),6);
-          std::string panel="MECHANISM        NOW /   ASK  RANGE";
+          // Columns are drawn at fixed positions: the UI font is proportional, so
+          // padding with spaces (as before) left the numbers ragged, and a 10-character
+          // name cut made lift_stage1 and lift_stage2 read the same.
+          const auto range=[](double low,double high){
+            char text[48];const int digits=std::abs(high-low)<2?1:0;
+            std::snprintf(text,sizeof text,"%.*f..%.*f",digits,low,digits,high);return std::string(text);
+          };
+          std::vector<std::array<std::string,4>> rows{{"MECHANISM","NOW","ASK","RANGE"}};
           for(size_t i=0;i<shown;++i){
             const auto& joint=s.joints[i];
             const bool slide=sim.config().bodies[i].joint=="slide";
             const double scale=slide?1/.0254:1;
-            char line[128];
-            // A driven joint is marked, because a joint holding a pose and a joint
-            // being driven to one read identically from position alone.
-            std::snprintf(line,sizeof(line),"\n%c%-10.10s %+6.1f /%+6.1f %s %.0f..%.0f",
-              joint.driven?'>':' ',joint.name.c_str(),joint.position*scale,joint.target*scale,
-              slide?"in":"dg",joint.min*scale,joint.max*scale);
-            panel+=line;
+            std::string name=(joint.driven?"> ":"  ")+joint.name;
+            if(name.size()>16)name=name.substr(0,11)+"~"+name.substr(name.size()-4);
+            char now[24],ask[24];
+            const auto shown_value=[](double v){return std::abs(v)<.05?0.:v;}; // no "-0.0"
+            std::snprintf(now,sizeof now,"%+.1f",shown_value(joint.position*scale));std::snprintf(ask,sizeof ask,"%+.1f",shown_value(joint.target*scale));
+            rows.push_back({name,now,ask,range(joint.min*scale,joint.max*scale)+(slide?" in":" deg")});
           }
-          if(s.joints.size()>shown){
-            char more[48];
-            std::snprintf(more,sizeof(more),"\n  +%d more in [F4] DATA",int(s.joints.size()-shown));
-            panel+=more;
+          // Every line, the "+N more" one included, is drawn here at one pitch and the box
+          // is sized from that pitch. The "more" line used to be the card's own text at
+          // the card's line spacing inside a box sized at 16 points a line, so it hung on
+          // (and at small windows below) the panel's lower edge.
+          const bool more=s.joints.size()>shown;
+          const int line=ui::line_height(r.context,mjFONT_NORMAL);const double pitch=line*1.18;
+          const int table_rows=int(rows.size())+(more?1:0);
+          const int box_height=int(std::ceil(9+table_rows*pitch/unit+line*.3/unit+9));
+          const mjrRect box{18,ui_height-100-title_extra-box_height,392,box_height};
+          card(box," ",{.42f,.72f,.98f});
+          const auto outer=ui_pixels(box);
+          const double columns[4]{18,160,222,284};
+          for(size_t row=0;row<rows.size();++row){
+            const double baseline=outer.bottom+outer.height-9*unit-line*.82-row*pitch;
+            for(int c=0;c<4;++c)
+              ui::text(r.context,mjFONT_NORMAL,rows[row][size_t(c)],outer.left+columns[c]*unit,baseline,
+                       row==0?ui::Color{.95f,.97f,.99f,1}:ui::Color{.72f,.78f,.85f,1},width,height);
           }
-          const int lines=int(shown)+(s.joints.size()>shown?1:0);
-          card({18,ui_height-150-lines*16,318,58+lines*16},panel.c_str(),{.42f,.72f,.98f});
+          if(more){
+            char text[48];
+            std::snprintf(text,sizeof(text),"+%d more in [F4] DATA",int(s.joints.size()-shown));
+            ui::text(r.context,mjFONT_NORMAL,text,outer.left+(columns[0]+8)*unit,
+                     outer.bottom+outer.height-9*unit-line*.82-double(rows.size())*pitch,{.72f,.78f,.85f,1},width,height);
+          }
         }
         if(field_hud&&!sim.config().cad_preview&&a.nearest_loader()>=0){
           const int loader=a.nearest_loader();char loading[360];
@@ -1689,11 +2019,22 @@ int main(int argc,char** argv){
           card({ui_width-304,ui_height-344,286,128},loading,{.18f,.55f,.98f});
         }
         const bool focused=glfwGetWindowAttrib(r.window,GLFW_FOCUSED);
-        const std::string placements=sim.config().has_field?
+        // Override fields show the manual v2.1 SC2-SC6 score (src/override_scoring.cpp);
+        // other fields keep the practice placement count.
+        std::string placements=sim.config().has_field?
           std::string(a.session_mode==App::SessionMode::Skills?"Skills":
                       a.session_mode==App::SessionMode::Auton?"Auton":"Free practice")+
             " placements "+std::to_string(s.field.scored):"No field loaded";
-        std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [F7] AUTON EDITOR   [O] CAMERA: %s   [P] PAUSE\n%s  |  %s  |  %s%s%s",
+        if(sim.config().has_field&&s.field.official&&s.field.official_skills_rules){
+          char score[120];std::snprintf(score,sizeof score,"Skills %.0f  (manual 2.1 RSC3)  Toggles %c%c%c%c",
+            s.field.official_skills,s.field.toggle_set[0],s.field.toggle_set[1],s.field.toggle_set[2],s.field.toggle_set[3]);
+          placements=score;
+        }else if(sim.config().has_field&&s.field.official){
+          char score[120];std::snprintf(score,sizeof score,"Red %.0f  Blue %.0f  (manual 2.1 rules, no Auton Bonus)  Toggles %c%c%c%c",
+            s.field.official_red,s.field.official_blue,s.field.toggle_set[0],s.field.toggle_set[1],s.field.toggle_set[2],s.field.toggle_set[3]);
+          placements=score;
+        }
+        std::snprintf(footer,sizeof(footer),"[F1] CONTROLS   [F4] DATA   [F7] ROUTINE   [F8] CODE   [O] CAMERA: %s   [P] PAUSE\n%s  |  %s  |  %s%s%s",
           a.view_name(),
           focused?"Click / drag to look around":"Click simulator window to drive",a.native_resolution?"Native scene resolution":a.lighting==2?"Studio reflections":a.lighting==1?"Studio shadows":"Fast lighting",
           placements.c_str(),
@@ -1776,7 +2117,7 @@ int main(int argc,char** argv){
             "[P/Space] Pause  [N] Step  [R] Reset\n"
             "[B] Brake/coast  [F2] Input source\n"
             "[F3] Lighting: fast mode improves speed  [F5] Resolution\n"
-            "[F4] Telemetry  [F7] Autonomous editor\n"
+            "[F4] Telemetry  [F7] Routine steps  [F8] Code\n"
             "[Y] Run or stop a loaded routine  [V] Colliders\n\n"
             "Joint masses and contact values may be estimates.");
           else std::snprintf(help,sizeof(help),
@@ -1787,15 +2128,30 @@ int main(int argc,char** argv){
             "[P/Space] Pause   [N] Step   [R] Reset\n"
             "[B] Brake/coast   [F2] Input source\n"
             "[F3] Lighting: fast/studio/reflections   [F5] Resolution\n"
-            "[F4] Telemetry   [F7] Autonomous editor\n"
+            "[F4] Telemetry   [F7] Routine steps   [F8] Code\n"
             "[Y] Run or stop the loaded routine\n"
             "[V] Collision shapes\n\n"
             "Placements are practice diagnostics.\n"
             "Physics calibration pending.");
           if(std::string(help).size()>=500)throw std::runtime_error("Controls page "+std::to_string(a.help_page+1)+
             " exceeds the renderer text limit ("+std::to_string(std::string(help).size())+" characters)");
-          card({18,104,std::min(ui_width-36,760),ui_height-218},help,
-            a.help_page==1?std::array<float,3>{.18f,.55f,.98f}:std::array<float,3>{.20f,.83f,.67f});
+          {
+            // Sized to its text and opaque: a translucent card the full window width
+            // left half of it empty and let the field show through behind the keys.
+            int widest=0,lines=0;
+            for(std::string_view rest=help;;){
+              const auto end=rest.find('\n');
+              widest=std::max(widest,ui::text_width(r.context,mjFONT_NORMAL,std::string(rest.substr(0,end))));++lines;
+              if(end==std::string_view::npos)break;
+              rest.remove_prefix(end+1);
+            }
+            const double pitch=ui::line_height(r.context,mjFONT_NORMAL)*1.18/unit;
+            const int w=std::min(ui_width-36,int(widest/unit)+48),h=std::min(ui_height-122,int(lines*pitch)+24);
+            const mjrRect box{18,std::max(104,ui_height-18-h),w,h};
+            {const auto backing=ui_pixels(box);ui::Scope paint(width,height);
+             ui::rounded_rect(backing.left,backing.bottom,backing.width,backing.height,10*unit,{.035f,.045f,.06f,1});}
+            card(box,help,a.help_page==1?std::array<float,3>{.18f,.55f,.98f}:std::array<float,3>{.20f,.83f,.67f});
+          }
           if(smoke&&controls_open&&s.time_s>=2*a.help_page+1&&!captured_help[a.help_page]){
             const auto path="/private/tmp/vex-sim-help-"+std::to_string(a.help_page+1)+".ppm";
             save_frame(r.context,width,height,path.c_str());captured_help[a.help_page]=true;
@@ -2020,6 +2376,23 @@ int main(int argc,char** argv){
                 }catch(const std::exception&){} // The side card reports an invalid choice.
               }
             }
+            // The map is turned so the red station is below it, which puts field -x
+            // at the bottom; without names a driver reading "Wall West, X -1.60 m"
+            // beside it had no way to match the two. Each edge is named through the
+            // same to_map that draws the robot, so the labels cannot disagree with it.
+            {
+              // A label is 100 UI units wide across the North and South edges, so those
+              // sit further in than East and West, whose labels run along their edge.
+              const double half=sim.config().field_side_m/2,inset=.13*half,side_inset=.34*half;
+              const std::array<std::tuple<double,double,const char*>,4> walls{{
+                {0,half-side_inset,"North  +y"},{0,-half+side_inset,"South  -y"},
+                {half-inset,0,"East  +x"},{-half+inset,0,"West  -x"}}};
+              for(const auto& [wx,wy,label]:walls){
+                if(stage==1&&wx==0)continue; // the B2 and R2 buttons sit on those edges
+                const auto at=to_map(wx,wy);
+                words({int(at[0])-50,int(at[1])-9,100,18},mjFONT_NORMAL,label,muted_ink);
+              }
+            }
             if(stage==1){
               const std::array<std::pair<vexsim::StartQuadrant,const char*>,4> quadrants{{
                 {vexsim::StartQuadrant::R1,"1   R1  Red"},
@@ -2047,7 +2420,7 @@ int main(int argc,char** argv){
               button(saved_button_bounds(panel,map),"L   Saved Programs",Look::Selected);
             else lines({side+4,map.bottom+map.height-186,side_width-8,56},
               a.session_mode==App::SessionMode::Skills?
-                "Override Skills\nRed station quadrant only":"Start requirements\nPins, Cups and Toggles may touch",
+                "Override Skills\nRed station quadrant only":"Practice placement, not SG1\nPins, Cups and Toggles may touch",
               accent_ink,body_ink);
             if(stage>1){
               try{const auto pose=a.selected_start();
@@ -2130,7 +2503,11 @@ int main(int argc,char** argv){
           words({panel.left+40,panel.bottom+198,panel.width-80,28},mjFONT_NORMAL,a.input_source(),title_ink,ui::Align::Right);
           words({panel.left+40,panel.bottom+166,panel.width-80,28},mjFONT_NORMAL,"Controls",muted_ink,ui::Align::Left);
           char keyboard_hint[90];const auto& drive_keys=sim.config().drive_keys;
-          std::snprintf(keyboard_hint,sizeof(keyboard_hint),"%c/%c drive   %c/%c strafe   %c/%c turn",
+          // A tank cannot strafe, so its hint leaves the strafe keys out.
+          if(sim.config().drivetrain_type=="tank")
+            std::snprintf(keyboard_hint,sizeof(keyboard_hint),"%c/%c drive   %c/%c turn",
+              drive_keys[0],drive_keys[1],drive_keys[4],drive_keys[5]);
+          else std::snprintf(keyboard_hint,sizeof(keyboard_hint),"%c/%c drive   %c/%c strafe   %c/%c turn",
             drive_keys[0],drive_keys[1],drive_keys[3],drive_keys[2],drive_keys[4],drive_keys[5]);
           const bool keyboard_input=std::string(a.input_source()).find("Keyboard")!=std::string::npos;
           words({panel.left+40,panel.bottom+166,panel.width-80,28},mjFONT_NORMAL,
@@ -2185,12 +2562,28 @@ int main(int argc,char** argv){
             ui::label(r.context,mjFONT_NORMAL,status,ui_pixels(pill),
                       ready?ui::Color{.48f,.92f,.74f,1}:ui::Color{.99f,.79f,.42f,1},width,height);
           }
-          ui::label(r.context,mjFONT_NORMAL,"Enter: autonomous    D: driver control    Esc: back",
+          ui::label(r.context,mjFONT_NORMAL,"Enter: autonomous    D: driver control    E: edit code    Esc: back",
                     ui_pixels({list.left+20,list.bottom+12,list.width-40,30}),{.50f,.57f,.65f,1},width,height);
+        }
+        if(rebuild.valid()){
+          char text[200];std::snprintf(text,sizeof text,"Preparing the %s field  (%.0f s)\nA robot not in the model cache compiles its CAD once (about 40 s for the tank);\nthe current field keeps running until it is ready.",
+            rebuild_skills?"Skills":"Practice",now-rebuild_started);
+          const mjrRect box{18,ui_height-110,std::min(ui_width-36,640),92};
+          {const auto backing=ui_pixels(box);ui::Scope paint(width,height);
+           ui::rounded_rect(backing.left,backing.bottom,backing.width,backing.height,10*unit,{.035f,.045f,.06f,1});}
+          card(box,text,{.20f,.86f,.67f});
+        }
+        if(a.code.open){
+          if(a.saved_building()){
+            const auto progress=a.saved_build.progress();
+            a.code.build_status=progress.stage+(progress.total>0?" "+std::to_string(progress.done)+"/"+std::to_string(progress.total):"")+
+              (progress.detail.empty()?"":": "+progress.detail);
+          }
+          codeui::draw(a.code,{r.context,width,height,ui_width,ui_height,unit},now);
         }
         // Saved auton build: what the builder is doing now and for how long, or
         // why it failed and where the full log is. Drawn above everything else.
-        if(!a.saved_build_title.empty()){
+        if(!a.saved_build_title.empty()&&!a.code.open){
           std::string text=a.saved_build_title;
           double fraction=-1;
           if(a.saved_building()){
@@ -2251,25 +2644,45 @@ int main(int argc,char** argv){
         if(a.auton_editor_open){
           mjr_rectangle({0,0,width,height},.008f,.012f,.022f,.94f);
           const int panel_width=std::min(ui_width-36,760);
-          std::string rows="AUTONOMOUS EDITOR  /  "+a.auton_draft.name+
-            "\n    STEP  ACTION                  TARGET       TIME  POWER";
+          // Columns are drawn at fixed positions, as in the mechanism panel: the UI font
+          // is proportional, so padding with spaces left TARGET, TIME and POWER drifting
+          // from row to row with the width of each action name.
           const size_t first=a.auton_selected>3?a.auton_selected-3:0;
           const size_t last=std::min(a.auton_draft.steps.size(),first+8);
-          for(size_t i=first;i<last;++i){const auto& step=a.auton_draft.steps[i];char line[120];
+          std::vector<std::array<std::string,5>> table{{"STEP","ACTION","TARGET","TIME","POWER"}};
+          for(size_t i=first;i<last;++i){const auto& step=a.auton_draft.steps[i];
             const std::string action=step.joint.empty()?step.action:step.action+" "+step.joint;
-            const auto target=a.auton_value_label(step);
-            char power[12];
+            char power[12],number[8],time[16];
             if(step.action=="drive"||step.action=="strafe"||step.action=="turn"||
                step.action=="collect"||step.action=="score")
               std::snprintf(power,sizeof(power),"%.0f%%",step.power*100);
             else std::snprintf(power,sizeof(power),"--");
-            std::snprintf(line,sizeof(line),"\n%c %02d  %-22.22s  %-10.10s  %4.1fs  %5s",
-              i==a.auton_selected?'>':' ',int(i+1),action.c_str(),target.c_str(),step.timeout_s,power);
-            rows+=line;
+            std::snprintf(number,sizeof(number),"%c %02d",i==a.auton_selected?'>':' ',int(i+1));
+            std::snprintf(time,sizeof(time),"%.1fs",step.timeout_s);
+            table.push_back({number,action.size()>22?action.substr(0,22):action,a.auton_value_label(step),time,power});
           }
-          if(last<a.auton_draft.steps.size())rows+="\n... more steps below";
-          const int rows_height=79+int(last-first)*21+(last<a.auton_draft.steps.size()?20:0);
-          card({18,ui_height-18-rows_height,panel_width,rows_height},rows.c_str(),{.19f,.82f,.72f});
+          const bool more=last<a.auton_draft.steps.size();
+          const int rows_height=79+int(last-first)*21+(more?20:0);
+          const mjrRect box{18,ui_height-18-rows_height,panel_width,rows_height};
+          // The card draws the frame and the title; blank lines keep its height.
+          std::string rows="AUTONOMOUS EDITOR  /  "+a.auton_draft.name+std::string(table.size(),'\n');
+          if(more)rows+="\n";
+          card(box,rows.c_str(),{.19f,.82f,.72f});
+          const auto outer=ui_pixels(box);
+          const int line=ui::line_height(r.context,mjFONT_NORMAL);const double pitch=line*1.18;
+          const double columns[5]{18,70,250,362,430};
+          for(size_t row=0;row<=table.size();++row){
+            const double baseline=outer.bottom+outer.height-9*unit-line*.82-(row+1)*pitch;
+            if(row==table.size()){
+              if(more)ui::text(r.context,mjFONT_NORMAL,"... more steps below",outer.left+columns[0]*unit,baseline,
+                               {.72f,.78f,.85f,1},width,height);
+              continue;
+            }
+            const bool selected_row=row>0&&first+row-1==a.auton_selected;
+            const ui::Color ink=row==0?ui::Color{.95f,.97f,.99f,1}:selected_row?ui::Color{.20f,.86f,.67f,1}:ui::Color{.72f,.78f,.85f,1};
+            for(int c=0;c<5;++c)
+              ui::text(r.context,mjFONT_NORMAL,table[row][size_t(c)],outer.left+columns[c]*unit,baseline,ink,width,height);
+          }
           const auto& selected=a.auton_draft.steps[a.auton_selected];
           const std::string selected_action=selected.joint.empty()?selected.action:selected.action+" "+selected.joint;
           char options[480];std::snprintf(options,sizeof(options),
@@ -2285,8 +2698,10 @@ int main(int argc,char** argv){
           card({18,30,panel_width,165},options,{.96f,.69f,.13f});
         }
         frame_render=frame_scene+glfwGetTime()-render_start;render_total+=frame_render;++measured_frames;
-        if(smoke_resize&&!resize_verified&&measured_frames>=80){
-          if(width<1500||height<900)throw std::runtime_error("resize smoke did not enlarge the framebuffer");
+        // Full screen animates in over about a second; wait for the display-sized buffer.
+        const bool fullscreen_pending=smoke_fullscreen&&width<=2400&&measured_frames<900;
+        if(smoke_resize&&!resize_verified&&measured_frames>=80&&!fullscreen_pending){
+          if(width<1500||height<900||(smoke_fullscreen&&width<=2400))throw std::runtime_error("resize smoke did not enlarge the framebuffer");
           int red=0;
           for(int py=1;py<=3;++py)for(int px=1;px<=3;++px){
             unsigned char rgb[3]{};
@@ -2294,11 +2709,12 @@ int main(int argc,char** argv){
             red+=(rgb[0]>245&&rgb[1]<10&&rgb[2]<10);
           }
           if(red>=5)throw std::runtime_error("large framebuffer lost its 3D scene after resize");
+          std::cout<<"resized framebuffer "<<width<<"x"<<height<<" verified with the 3D scene present\n";
           resize_verified=true;
         }
         // Every smoke assertion below reads live simulation state or drives the
         // keyboard, so the physics task is joined before any of them run.
-        if(smoke&&(s.time_s>=6||sim.config().cad_preview))finish_physics();
+        if(smoke&&(s.time_s>=6||sim.config().cad_preview||smoke_code))finish_physics();
         if(smoke_plugin&&smoke_menu&&a.ready_screen&&measured_frames>=30){
           if(smoke_plugin_setup_state==0)a.key(GLFW_KEY_3);
           else if(smoke_plugin_setup_state==1)a.key(GLFW_KEY_1);
@@ -2400,6 +2816,145 @@ int main(int argc,char** argv){
             }else if(s.time_s-smoke_driver_start.time_s>4)throw std::runtime_error("opcontrol() did not see the X button");
           }
         }
+        // Choosing Skills on the ready screen rebuilds the field off the UI thread: the
+        // window must keep presenting frames until the new field is swapped in.
+        if(smoke_mode_switch&&measured_frames>=30){
+          static int stage=0;static int frames_during=0;static double began=0;
+          if(stage==0){a.key(GLFW_KEY_2);began=now;stage=1;
+            if(!a.mode_rebuild_requested)throw std::runtime_error("choosing Skills did not request a field rebuild");}
+          else if(stage==1){
+            if(rebuild.valid()||a.mode_rebuild_requested)++frames_during;
+            else{
+              std::cout<<"mode switch: Skills field swapped in after "<<now-began<<" s; "<<frames_during<<" frames presented meanwhile\n";
+              if(!model_skills||!a.skills)throw std::runtime_error("Skills field was not swapped in");
+              if(now-began>1&&frames_during<10)throw std::runtime_error("window stopped presenting frames during the field rebuild");
+              std::cout<<"PASS: field rebuild keeps the window responsive\n";
+              smoke_checked=true;glfwSetWindowShouldClose(r.window,1);stage=2;
+            }
+            if(now-began>300)throw std::runtime_error("Skills field rebuild did not finish in 300 s");
+          }
+        }
+        // Step 10 code panel, driven through its own keys as a user would: open the
+        // first code auton, type a compile error, build, jump to it, fix it, build,
+        // run twice (identical traces), stop a run, crash a run, save to source only
+        // on the second press, then create, break, fix and run a routine.
+        if(smoke_code&&measured_frames>=30){
+          const double t_now=glfwGetTime();
+          auto press=[&](int key,int mods=0){a.code_request(a.code.key(key,mods,t_now));};
+          auto type=[&](const std::string& text){for(unsigned char ch:text)a.code.character(ch);};
+          auto frame=[&](const char* name){save_frame(r.context,width,height,(smoke_code_dir/name).string().c_str());
+            std::cout<<"code smoke frame "<<(smoke_code_dir/name).string()<<"\n";};
+          auto fail=[&](const std::string& why){throw std::runtime_error("code panel smoke: "+why);};
+          auto read=[](const std::filesystem::path& path){std::ifstream in(path);std::stringstream t;t<<in.rdbuf();return t.str();};
+          static std::string original_text;static int auton_line=-1;static std::string first_signature;static double state_since=0;
+          static int code_index=-1;
+          constexpr int cmd=GLFW_MOD_SUPER;
+          const auto phase=a.code.phase;
+          const bool busy=phase==codeui::Phase::Building||a.saved_building();
+          if(t_now-smoke_start>900)fail("timed out in state "+std::to_string(smoke_code_state));
+          bool hold=false;
+          switch(smoke_code_state){
+            case 0:{
+              const auto list=vexsim::load_saved_autons(a.profile_path,a.repo_root);
+              for(size_t i=0;i<list.size()&&code_index<0;++i)if(list[i].code())code_index=int(i);
+              if(code_index<0)fail("the profile's autons.json lists no code auton");
+              a.open_code(code_index);
+              if(!a.code.open||!a.code.has_file()||a.code.current()!="src/main.cpp")fail("panel did not open src/main.cpp first");
+              original_text=read(a.code.workspace.original("src/main.cpp"));
+              for(size_t i=0;i<a.code.buffer.lines().size();++i)if(a.code.buffer.lines()[i].find("void autonomous")!=std::string::npos){auton_line=int(i)+1;break;}
+              if(auton_line<0)fail("no autonomous() in src/main.cpp");
+              a.code.buffer.go_to(auton_line,1);press(GLFW_KEY_RIGHT,cmd);press(GLFW_KEY_ENTER);type("int broken = ;");
+              break;
+            }
+            case 1:frame("code-edit.ppm");press(GLFW_KEY_B,cmd);break;
+            case 2:{
+              if(busy){hold=true;break;}
+              if(phase!=codeui::Phase::BuildFailed)fail("a compile error did not fail the build");
+              const auto at=std::find_if(a.code.diagnostics.begin(),a.code.diagnostics.end(),[&](const auto& d){
+                return d.file=="src/main.cpp"&&d.line==auton_line+1&&d.severity=="error";});
+              if(at==a.code.diagnostics.end()){for(const auto& d:a.code.diagnostics)std::cout<<"  "<<d.text()<<"\n";
+                fail("no error at src/main.cpp:"+std::to_string(auton_line+1));}
+              std::cout<<"code smoke: build failed at "<<at->text()<<"\n";
+              if(read(a.code.workspace.original("src/main.cpp"))!=original_text)fail("the build changed the team checkout");
+              if(!a.code.workspace.edited("src/main.cpp"))fail("the edit was not kept in the overlay");
+              a.code.buffer.go_to(1,1);press(GLFW_KEY_E,cmd);
+              if(a.code.buffer.row()!=auton_line)fail("Cmd+E did not go to the error line");
+              frame("code-build-failed.ppm");
+              press(GLFW_KEY_RIGHT,cmd);
+              for(size_t n=a.code.buffer.lines()[size_t(a.code.buffer.row())].size()+1;n>0;--n)press(GLFW_KEY_BACKSPACE);
+              press(GLFW_KEY_B,cmd);break;
+            }
+            case 3:
+              if(busy){hold=true;break;}
+              if(phase!=codeui::Phase::Built)fail("the fixed source did not build: "+(a.code.diagnostics.empty()?std::string():a.code.diagnostics[0].text()));
+              if(a.code.workspace.edited("src/main.cpp"))fail("text equal to the original still has an overlay copy");
+              press(GLFW_KEY_R,cmd);break;
+            case 4:case 5:{
+              if(busy||phase==codeui::Phase::Running){hold=true;break;}
+              if(phase!=codeui::Phase::Finished)fail(std::string("run ended as ")+codeui::phase_name(phase)+": "+(a.code.diagnostics.empty()?a.notice:a.code.diagnostics.back().text()));
+              const auto& e=a.code.trace.entries();
+              const auto samples=std::count_if(e.begin(),e.end(),[](const auto& x){return x.kind=="sample";});
+              if(e.empty()||samples<5||e.back().kind!="finish"||std::none_of(e.begin(),e.end(),[](const auto& x){return x.kind=="start";}))
+                fail("trace lacks start, samples or finish");
+              std::cout<<"code smoke: run "<<smoke_code_state-3<<" finished at "<<e.back().time_s<<" s with "<<samples<<" samples, signature "<<a.code.trace.signature()<<"\n";
+              if(smoke_code_state==4){
+                // Show the trace this frame; capture it on the next, once it is drawn.
+                if(!a.code.show_trace){first_signature=a.code.trace.signature();a.code.show_trace=true;hold=true;break;}
+                frame("code-run.ppm");press(GLFW_KEY_R,cmd);}
+              else{if(a.code.trace.signature()!=first_signature)fail("two runs of the same text gave different traces");press(GLFW_KEY_R,cmd);state_since=t_now;}
+              break;
+            }
+            case 6:
+              if(phase!=codeui::Phase::Running||a.code_time()<.2){if(phase==codeui::Phase::Finished)fail("run finished before it could be stopped");hold=true;break;}
+              press(GLFW_KEY_PERIOD,cmd);
+              if(a.code.phase!=codeui::Phase::Stopped||a.code.trace.entries().back().kind!="stop"||a.plugin_running)fail("Cmd+. did not stop the run");
+              std::cout<<"code smoke: stopped at "<<a.code.trace.entries().back().time_s<<" s\n";
+              a.code.buffer.go_to(auton_line,1);press(GLFW_KEY_RIGHT,cmd);press(GLFW_KEY_ENTER);type("__builtin_trap();");
+              press(GLFW_KEY_R,cmd);break;
+            case 7:
+              if(busy||phase==codeui::Phase::Running){hold=true;break;}
+              if(phase!=codeui::Phase::Failed)fail(std::string("a crashing program ended as ")+codeui::phase_name(phase));
+              if(a.code.diagnostics.empty()||a.code.diagnostics.back().message.find("crashed")==std::string::npos)fail("the crash is not a problem in the panel");
+              std::cout<<"code smoke: failed run reported as "<<a.code.diagnostics.back().text()<<"\n";
+              frame("code-run-failed.ppm");
+              press(GLFW_KEY_D,cmd);press(GLFW_KEY_D,cmd);
+              if(a.code.workspace.edited("src/main.cpp")||a.code.buffer.text()!=original_text)fail("Cmd+D twice did not discard the edit");
+              break;
+            case 8:{
+              press(GLFW_KEY_UP,cmd);type("// edited in the code panel");press(GLFW_KEY_ENTER);press(GLFW_KEY_S,cmd);
+              const auto source=a.code.workspace.original("src/main.cpp");
+              if(read(source)!=original_text||!a.code.workspace.edited("src/main.cpp"))fail("Cmd+S wrote outside the overlay");
+              press(GLFW_KEY_S,cmd|GLFW_MOD_SHIFT);
+              if(read(source)!=original_text)fail("one Cmd+Shift+S changed the team checkout");
+              press(GLFW_KEY_S,cmd|GLFW_MOD_SHIFT);
+              if(read(source).rfind("// edited in the code panel",0)!=0||a.code.workspace.edited("src/main.cpp"))fail("confirmed Save to Source did not write the checkout");
+              std::cout<<"code smoke: save to source wrote "<<source.string()<<" only on the second press\n";
+              std::ofstream(source)<<original_text;a.code.load_file(t_now);
+              press(GLFW_KEY_N,cmd);
+              if(!a.code.open||a.code.code()||a.code.files.size()!=1)fail("Cmd+N did not open a new routine");
+              press(GLFW_KEY_UP,cmd);type("x");press(GLFW_KEY_B,cmd);
+              break;
+            }
+            case 9:
+              if(phase!=codeui::Phase::BuildFailed||a.code.diagnostics.empty()||a.code.diagnostics[0].line!=1)fail("broken routine JSON not reported at line 1");
+              std::cout<<"code smoke: routine error "<<a.code.diagnostics[0].text()<<"\n";
+              frame("code-routine-error.ppm");
+              press(GLFW_KEY_BACKSPACE);press(GLFW_KEY_R,cmd);break;
+            case 10:{
+              if(phase==codeui::Phase::Running){hold=true;break;}
+              if(phase!=codeui::Phase::Finished)fail(std::string("routine run ended as ")+codeui::phase_name(phase));
+              const auto& e=a.code.trace.entries();
+              if(std::none_of(e.begin(),e.end(),[](const auto& x){return x.kind=="step";}))fail("routine trace has no step events");
+              press(GLFW_KEY_ESCAPE);
+              if(a.code.open)fail("Esc did not close the panel");
+              std::cout<<"PASS: code panel edit, build errors at file:line, run, stop, crash, save to source, routine\n";
+              smoke_checked=true;glfwSetWindowShouldClose(r.window,1);
+              break;
+            }
+          }
+          (void)state_since;
+          if(!hold)++smoke_code_state;
+        }
         // Saved Autons, as a team uses it: Auton Sim, a start pose, the list,
         // a run, then a re-run that must start from the same pose and end in
         // the same place.
@@ -2451,7 +3006,7 @@ int main(int argc,char** argv){
           }
           if(!hold)++smoke_saved_state;
         }
-        if(smoke&&!smoke_saved&&!smoke_driver&&!sim.config().cad_preview&&s.time_s>=6){
+        if(smoke&&!smoke_saved&&!smoke_driver&&!smoke_code&&!smoke_mode_switch&&!sim.config().cad_preview&&s.time_s>=6&&(!smoke_resize||resize_verified)){
           if(smoke_plugin&&(!plugin_finished||plugin_failed))
             throw std::runtime_error("graphical autonomous plug-in did not finish cleanly");
           if(std::hypot(s.x_m-sim.config().start_x_m,s.y_m-sim.config().start_y_m)<.05)throw std::runtime_error("drive smoke failure: robot did not move");
@@ -2622,13 +3177,18 @@ int main(int argc,char** argv){
           smoke_checked=true;glfwSetWindowShouldClose(r.window,1);
         }
         const double swap_start=glfwGetTime();glfwSwapBuffers(r.window);frame_swap=glfwGetTime()-swap_start;swap_total+=frame_swap;
+        // Software input-to-present: from this frame's input read to the return of the
+        // buffer swap (with vsync, when the frame is queued for the next refresh). It
+        // excludes USB/controller polling, compositor and display latency, so it is not
+        // controller-to-photon latency.
+        frame_input_present=std::chrono::duration<double>(std::chrono::steady_clock::now()-input_at).count();
       }
       finish_physics();
       // Charged after the join so a frame's physics time is complete, and only
       // once the one-time startup costs are behind us.
       if(measured_frames>warmup_frames)
         samples.push_back({glfwGetTime()-now,frame_physics,frame_render,frame_swap,frame_copy,frame_scene,0,
-          sim.state().time_s-s.time_s,frame_input_age});
+          sim.state().time_s-s.time_s,frame_input_age,frame_input_present});
       ++frames;if(now-fps_start>=.5){a.fps=frames/(now-fps_start);frames=0;fps_start=now;}
       if(width==0||height==0)glfwWaitEventsTimeout(.01);
       else if(!smoke&&!uncapped){
@@ -2657,6 +3217,8 @@ int main(int argc,char** argv){
         return values[index];
       };
       std::cout<<"Scene submitted "<<r.scene.ngeom<<" geoms of "<<r.scene.maxgeom<<" max on the last frame\n";
+      std::cout<<"Model: "<<sim.model()->nbody<<" bodies, "<<sim.model()->ngeom<<" geoms, arena "<<sim.model()->narena/1048576.<<" MB, "
+               <<sim.data()->ncon<<" contacts now, peak arena use "<<sim.data()->maxuse_arena/1048576.<<" MB\n";
       std::cout<<"Warm frame percentiles over "<<samples.size()<<" frames after "<<warmup_frames<<" warmup frames (ms)\n";
       // Render and swap are reported together as well as apart. The split between
       // them is an artifact of where the driver blocks waiting for the GPU: removing
@@ -2668,7 +3230,8 @@ int main(int argc,char** argv){
         {"graphics (render+swap)",&FrameSample::graphics},
         {"  render",&FrameSample::render},{"  of which scene update",&FrameSample::scene},
         {"  swap",&FrameSample::swap},{"copy",&FrameSample::copy},{"simulation state age",&FrameSample::state_age},
-        {"input age (read to first step)",&FrameSample::input_age}};
+        {"input age (read to first step)",&FrameSample::input_age},
+        {"input to present (read to swap return)",&FrameSample::input_to_present}};
       for(const auto& [name,field]:fields)
         std::cout<<"  "<<name<<": median="<<quantile(field,.5)<<" p95="<<quantile(field,.95)
           <<" p99="<<quantile(field,.99)<<" max="<<quantile(field,1.)<<"\n";

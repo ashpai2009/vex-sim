@@ -103,7 +103,10 @@ def finite_positive(value):
 def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24, skip_unmeshed_below_mm2=0., inventory_only=False):
     source = Path(source).resolve(strict=True)
     output = Path(output)
-    if output.exists():
+    # A robot package's cad/ already holds the STEP it was created with
+    # (robot-package.py new), and the import guide converts into that folder. Anything
+    # else in it may be an earlier conversion, which is never overwritten.
+    if output.exists() and any(entry.resolve() != source for entry in output.iterdir()):
         raise ValueError('output already exists; select a new directory: ' + str(output))
     if source.suffix.lower() not in ('.step', '.stp'):
         raise ValueError('source must be a STEP file')
@@ -208,7 +211,7 @@ def convert(source, output, linear_mm=.25, angular_deg=15., max_materials=24, sk
     palette = sorted(material_counts, key=lambda c: (-material_counts[c], c))[:max_materials]
     mapped = {c: min(range(len(palette)), key=lambda i: sum((c[k] - palette[i][k]) ** 2 for k in range(4)))
               for c in material_counts}
-    output.mkdir(parents=True)
+    output.mkdir(parents=True, exist_ok=True)
     if inventory_only:
         with source.open('rb') as source_stream:
             source_hash = hashlib.file_digest(source_stream, 'sha256').hexdigest()

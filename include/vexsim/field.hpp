@@ -60,6 +60,8 @@ struct Field {
   // zones count toward the reported total.
   double skills_duration_s{60};
   std::string skills_alliance{"red"};
+  // Set by override_skills_field: score with Robot Skills rules (RSC3) instead of SC3/SC5.
+  bool skills_rules{};
   bool confirmed{};
   double field_side_m{3.6576};
   std::vector<PieceType> piece_types;
@@ -73,7 +75,8 @@ struct Field {
   void validate() const;
 };
 Field load_field(const std::filesystem::path& path);
-// V5RC Override v2.0 RSC4 setup: empty Goals and the reduced Skills reserve.
+// V5RC Override RSC4 setup (unchanged in manual v2.1): empty Goals and the reduced
+// Skills reserve. Also switches scoring to RSC3 (skills_rules).
 Field override_skills_field(Field field);
 // Add one red/yellow and one blue/yellow start option. Both park outside the
 // field until Simulation selects the alliance's single held Preload.
@@ -90,6 +93,9 @@ std::vector<std::array<int,2>> match_load_cup_pin_pairs(const Field& field);
 // weld holding it together is authored with it, so nothing has to be rewritten at
 // runtime when a pair is dispensed.
 inline constexpr double nested_pin_seat_m = .0835;
+// Largest rolling friction (m) allowed where a standing Override piece pivots: the
+// Cup's rims and the Pin's tips (Field::validate, docs/PIECE_TRIALS.md).
+inline constexpr double max_end_rolling_friction_m = .005;
 std::string field_assets(const Field& field);
 std::string field_mjcf(const Field& field);
 }

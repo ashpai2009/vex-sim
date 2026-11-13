@@ -8,6 +8,7 @@
 #ifdef __APPLE__
 #define GL_SILENCE_DEPRECATION
 #include <OpenGL/gl.h>
+#include <OpenGL/glext.h>
 #else
 #include <GL/gl.h>
 #endif
@@ -156,16 +157,111 @@ inline int text_width(const mjrContext& con,int font,const std::string& value){
   return width;
 }
 inline int line_height(const mjrContext& con,int font){return font==mjFONT_BIG?con.charHeightBig:con.charHeight;}
+// MuJoCo draws text with glBitmap, one call per glyph. On the AMD driver of the
+// target Mac each call uploads texture data, so ~100 strings cost 20-35 ms a frame,
+// and into a multisampled window far more (Step 12 profile, 2026-11-09). Each font is
+// therefore rasterised once by MuJoCo itself into an atlas through a framebuffer
+// object, and text is drawn as textured quads at integer pixel positions with
+// nearest sampling: the same pixels as before, at a fraction of the cost.
+struct GlyphAtlas {
+  GLuint texture{};
+  int scale{-1}, line{}, cell_w{}, cell_h{}, base{}, width{}, height{};
+  const mjrContext* con{};
+  static constexpr int cols=16, rows=6, first=32, last=126;
+};
+inline bool build_atlas(GlyphAtlas& a,const mjrContext& con,int font){
+  const int line=line_height(con,font);int widest=0;
+  for(int ch=GlyphAtlas::first;ch<=GlyphAtlas::last;++ch)
+    widest=std::max(widest,font==mjFONT_BIG?con.charWidthBig[ch]:con.charWidth[ch]);
+  if(line<=0||widest<=0)return false;
+  a.line=line;a.cell_w=widest+8;a.cell_h=2*line;a.base=line/2;
+  a.width=GlyphAtlas::cols*a.cell_w;a.height=GlyphAtlas::rows*a.cell_h;
+  GLint previous=0;glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT,&previous);
+  GLuint target=0,fbo=0;
+  glGenTextures(1,&target);glBindTexture(GL_TEXTURE_2D,target);
+  glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,a.width,a.height,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+  glBindTexture(GL_TEXTURE_2D,0);
+  glGenFramebuffersEXT(1,&fbo);glBindFramebufferEXT(GL_FRAMEBUFFER_EXT,fbo);
+  glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT,GL_COLOR_ATTACHMENT0_EXT,GL_TEXTURE_2D,target,0);
+  const bool complete=glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT)==GL_FRAMEBUFFER_COMPLETE_EXT;
+  std::vector<unsigned char> rgba(static_cast<size_t>(a.width)*a.height*4);
+  if(complete){
+    glPushAttrib(GL_ALL_ATTRIB_BITS);
+    glMatrixMode(GL_PROJECTION);glPushMatrix();glMatrixMode(GL_MODELVIEW);glPushMatrix();
+    glViewport(0,0,a.width,a.height);glDisable(GL_SCISSOR_TEST);
+    glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT);
+    for(int ch=GlyphAtlas::first;ch<=GlyphAtlas::last;++ch){
+      const int i=ch-GlyphAtlas::first;const char glyph[2]{char(ch),0};
+      const int x=(i%GlyphAtlas::cols)*a.cell_w+4,y=(GlyphAtlas::rows-1-i/GlyphAtlas::cols)*a.cell_h+a.base;
+      mjr_text(font,glyph,&con,float(x)/a.width,float(y)/a.height,1,1,1);
+    }
+    glReadPixels(0,0,a.width,a.height,GL_RGBA,GL_UNSIGNED_BYTE,rgba.data());
+    glMatrixMode(GL_MODELVIEW);glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();
+    glPopAttrib();
+  }
+  glBindFramebufferEXT(GL_FRAMEBUFFER_EXT,static_cast<GLuint>(previous));
+  glDeleteFramebuffersEXT(1,&fbo);glDeleteTextures(1,&target);
+  if(!complete)return false;
+  std::vector<unsigned char> alpha(static_cast<size_t>(a.width)*a.height);
+  for(size_t i=0;i<alpha.size();++i)alpha[i]=std::max({rgba[4*i],rgba[4*i+1],rgba[4*i+2]});
+  if(!a.texture)glGenTextures(1,&a.texture);
+  glBindTexture(GL_TEXTURE_2D,a.texture);
+  glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+  glTexImage2D(GL_TEXTURE_2D,0,GL_ALPHA8,a.width,a.height,0,GL_ALPHA,GL_UNSIGNED_BYTE,alpha.data());
+  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+  glBindTexture(GL_TEXTURE_2D,0);
+  a.scale=con.fontScale;a.con=&con;
+  return true;
+}
+// The atlas for this context and font, rebuilt when the font scale changes; null if
+// the platform has no framebuffer objects (text then falls back to mjr_text).
+// --bitmap-text: draw with mjr_text as before the atlas, for comparison.
+inline bool& bitmap_text(){static bool value=false;return value;}
+inline GlyphAtlas* atlas(const mjrContext& con,int font){
+  if(bitmap_text())return nullptr;
+  static GlyphAtlas atlases[2];static bool failed[2]{};
+  const int k=font==mjFONT_BIG?1:0;auto& a=atlases[k];
+  if(failed[k])return nullptr;
+  if(a.texture&&a.scale==con.fontScale&&a.con==&con&&a.line==line_height(con,font))return &a;
+  if(!build_atlas(a,con,font)){failed[k]=true;return nullptr;}
+  return &a;
+}
 // One line with its baseline at y, in framebuffer pixels.
 inline void text(const mjrContext& con,int font,const std::string& value,double x,double y,Color color,
                  int width,int height,Align align=Align::Left){
   const std::string clean=ascii(value);if(clean.empty())return;
   if(align!=Align::Left){const int w=text_width(con,font,clean);x-=align==Align::Center?w/2.:w;}
   x=std::max(0.,x);y=std::max(0.,y);
+  GlyphAtlas* a=atlas(con,font);
   glPushAttrib(GL_ALL_ATTRIB_BITS);
   glMatrixMode(GL_PROJECTION);glPushMatrix();glMatrixMode(GL_MODELVIEW);glPushMatrix();
   glViewport(0,0,width,height);glDisable(GL_SCISSOR_TEST);
-  mjr_text(font,clean.c_str(),&con,float(std::round(x)/width),float(std::round(y)/height),color[0],color[1],color[2]);
+  if(!a){
+    mjr_text(font,clean.c_str(),&con,float(std::round(x)/width),float(std::round(y)/height),color[0],color[1],color[2]);
+  }else{
+    glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,width,0,height,-1,1);
+    glMatrixMode(GL_MODELVIEW);glLoadIdentity();
+    glDisable(GL_DEPTH_TEST);glDisable(GL_LIGHTING);glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,a->texture);
+    glTexEnvi(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,GL_MODULATE);
+    glColor4f(color[0],color[1],color[2],1);
+    const double u=1./a->width,v=1./a->height;
+    double px=std::round(x)-4;const double py=std::round(y)-a->base;
+    glBegin(GL_QUADS);
+    for(unsigned char ch:clean){
+      const int i=ch-GlyphAtlas::first;
+      const double cx=(i%GlyphAtlas::cols)*a->cell_w,cy=(GlyphAtlas::rows-1-i/GlyphAtlas::cols)*a->cell_h;
+      glTexCoord2d(cx*u,cy*v);glVertex2d(px,py);
+      glTexCoord2d((cx+a->cell_w)*u,cy*v);glVertex2d(px+a->cell_w,py);
+      glTexCoord2d((cx+a->cell_w)*u,(cy+a->cell_h)*v);glVertex2d(px+a->cell_w,py+a->cell_h);
+      glTexCoord2d(cx*u,(cy+a->cell_h)*v);glVertex2d(px,py+a->cell_h);
+      px+=font==mjFONT_BIG?con.charWidthBig[ch]:con.charWidth[ch];
+    }
+    glEnd();
+    glBindTexture(GL_TEXTURE_2D,0);
+  }
   glMatrixMode(GL_MODELVIEW);glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();
   glPopAttrib();
 }
